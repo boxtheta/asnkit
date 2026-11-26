@@ -690,7 +690,7 @@ fn the_forms_of_constraint_of_each_type_are_those_of_x680_51() {
     let types: [(&str, &str, &str); 24] = [
         ("BOOLEAN", "TRUE", "S"),
         ("INTEGER", "1", "SR"),
-        ("ENUMERATED { a, b }", "", "S"),
+        ("ENUMERATED { a, b }", "a", "S"),
         ("REAL", "1.5", "SRI"),
         ("BIT STRING", "'01'B", "SZ"),
         ("OCTET STRING", "'01'H", "SZ"),
@@ -1068,5 +1068,35 @@ fn a_real_number_with_an_exponent_and_no_fraction_is_read() {
         error_of("S ::= SEQUENCE { a INTEGER DEFAULT 1e5 }").starts_with(
             "The default of 'S.a' in module 'M' is 100000.0, which is not a value of INTEGER"
         )
+    );
+}
+
+/// A single value of an ENUMERATED in a constraint is an item of it, by
+/// its name, as `E (a | b)`, as a value of it is anywhere (X.680 20.10,
+/// 51.2): it was looked up as a value of the module, and refused when
+/// there was none. An item and a value of one name is the item (20.11).
+#[test]
+fn an_item_of_an_enumeration_is_a_single_value_of_it() {
+    compiles("E ::= ENUMERATED { a, b, c }\nE5 ::= E (a | b)");
+    compiles("E5 ::= ENUMERATED { a, b, c } (b)");
+    compiles("E ::= ENUMERATED { a, b, c }\nS ::= SEQUENCE { e E (a | c) DEFAULT c }");
+    compiles("E ::= ENUMERATED { a, b, c }\nx E ::= b\nE5 ::= E (x | a)");
+    compiles("E ::= ENUMERATED { a, b, c }\na INTEGER ::= 5\nE5 ::= E (a)");
+    compile(&Input::String(
+        "A DEFINITIONS ::= BEGIN\nE ::= ENUMERATED { a, b }\nEND\n\
+         B DEFINITIONS ::= BEGIN\nIMPORTS E FROM A;\nE5 ::= E (b)\nEND\n"
+            .to_string(),
+    ))
+    .unwrap();
+
+    assert_eq!(
+        error_of("E ::= ENUMERATED { a, b, c }\nE5 ::= E (a | d)"),
+        "The constraint of 'E5' in module 'M' has 'd', which is not an item of 'E' (ENUMERATED), \
+         and names no value"
+    );
+    assert_eq!(
+        error_of("E ::= ENUMERATED { a, b, c }\nS ::= SEQUENCE { e E (a | b) DEFAULT c }"),
+        "The default of 'S.e' in module 'M' is c, which the constraints of its type, 'E' \
+         (ENUMERATED), do not permit"
     );
 }

@@ -1507,9 +1507,21 @@ impl Compiler {
     }
 
     fn resolve_restricted_to(&self, type_: &mut Type, module: usize) -> CompileResult<()> {
-        let named_numbers: Vec<NamedNumber> = match self.resolve_type_descriptor(type_, module).body
-        {
-            Body::Integer(Some(numbers)) => numbers,
+        let descriptor = self.resolve_type_descriptor(type_, module).body;
+        let named_numbers: Vec<NamedNumber> = match &descriptor {
+            Body::Integer(Some(numbers)) => numbers.clone(),
+            _ => Vec::new(),
+        };
+        // The items of an ENUMERATED, which a name in its value notation
+        // is, before a value of the module of that name (X.680 20.11).
+        let items: Vec<&str> = match &descriptor {
+            Body::Enumerated(items) => items
+                .iter()
+                .filter_map(|item| match item {
+                    EnumItem::Number(item) => Some(item.name.as_str()),
+                    EnumItem::ExtensionMarker => None,
+                })
+                .collect(),
             _ => Vec::new(),
         };
 
@@ -1517,6 +1529,10 @@ impl Compiler {
             let Value::Identifier(name) = value else {
                 return Ok(value.clone());
             };
+
+            if items.contains(&name.as_str()) {
+                return Ok(value.clone());
+            }
 
             // A named number may be a reference to a value itself.
             let value = match named_numbers.iter().find(|n| &n.name == name) {

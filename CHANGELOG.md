@@ -325,6 +325,13 @@ security fixes.
   `P {INTEGER: v} ::= SEQUENCE { a INTEGER DEFAULT v }` with
   `v BOOLEAN ::= TRUE`, was taken for that value in a default, which
   `P {5}` was compiled with as TRUE: it is the parameter.
+- An item of an `ENUMERATED` as a single value of a constraint, as
+  `E5 ::= E (a | b)` where `E ::= ENUMERATED { a, b, c }`, was looked up
+  as a value of the module, and the specification was refused, as
+  `Value 'a' not found in module 'M'`. It is the item, before a value of
+  the module of the same name (X.680 20.10, 20.11), and a name that is
+  neither is an error that says so. `tests/files/x680.asn`, the examples
+  of X.680, compiles, which it did not.
 - A real number with an exponent and no decimal point, as `1e5` or
   `2E-3`, which X.680 12.9 permits, was a syntax error wherever it was
   written. It is read as the real number it is, as `1.0e5` was, and so
