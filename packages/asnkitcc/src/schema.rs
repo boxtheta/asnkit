@@ -722,9 +722,10 @@ impl JsonSchema<'_> {
                     object([("enum", names)])
                 }
             }
-            Kind::Sequence(members) | Kind::Set(members) | Kind::External(members) => {
-                self.members(members, path, depth)?
-            }
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members) => self.members(members, path, depth)?,
             Kind::SequenceOf(item) | Kind::SetOf(item) => {
                 let mut schema = object([
                     ("type", text("array")),
@@ -1254,7 +1255,10 @@ impl Dtd<'_> {
                     path
                 )?
             ),
-            Kind::Sequence(members) | Kind::Set(members) | Kind::External(members) => {
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members) => {
                 let mut particles = Vec::new();
 
                 for member in members.all() {
@@ -1814,7 +1818,10 @@ impl XmlSchema<'_> {
                 ),
             ),
             // The members of a SET in any order (X.693 9.3.5).
-            Kind::Sequence(members) | Kind::Set(members) | Kind::External(members) => {
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members) => {
                 let group = if matches!(types.kind(id), Kind::Set(_)) {
                     "all"
                 } else {

@@ -208,7 +208,10 @@ fn check_kind(types: &Types, id: TypeId, value: &Value, depth: usize) -> Result<
             Ok(())
         }
         (
-            Kind::Sequence(members) | Kind::Set(members) | Kind::External(members),
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members),
             Value::Map(map),
         ) => {
             for member in members.all() {
@@ -370,7 +373,8 @@ fn satisfies_inner(
             Kind::Sequence(members)
             | Kind::Set(members)
             | Kind::Choice(members)
-            | Kind::External(members),
+            | Kind::External(members)
+            | Kind::CharacterString(members),
             Value::Map(_) | Value::Choice(..),
         ) => {
             let component = |name: &str| match value {

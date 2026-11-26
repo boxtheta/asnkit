@@ -239,9 +239,10 @@ impl<'a> Coder<'a> {
 
                 Ok(())
             }
-            Kind::Sequence(members) | Kind::Set(members) | Kind::External(members) => {
-                self.encode_members(members, value, out, depth)
-            }
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members) => self.encode_members(members, value, out, depth),
             Kind::SequenceOf(element) | Kind::SetOf(element) => {
                 let Value::List(items) = value else {
                     return encode_error("Expected data of type list.");
@@ -477,9 +478,10 @@ impl<'a> Coder<'a> {
                     None => decode_error("Expected an enumeration value."),
                 }
             }
-            Kind::Sequence(members) | Kind::Set(members) | Kind::External(members) => {
-                self.decode_members(members, json, depth)
-            }
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members) => self.decode_members(members, json, depth),
             Kind::SequenceOf(element) | Kind::SetOf(element) => {
                 let Json::Array(items) = json else {
                     return decode_error("Expected a JSON array.");

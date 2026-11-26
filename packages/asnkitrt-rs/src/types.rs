@@ -193,6 +193,56 @@ pub enum Addition {
     Group(Vec<MemberInfo>),
 }
 
+/// The `string-value` of a value of a CHARACTER STRING of which the
+/// `identification` is fixed as `identification`, as PER and OER write
+/// it (X.691 31.2, X.696 28.2).
+pub(crate) fn predefined_string<'v>(
+    value: &'v Value<'_>,
+    identification: &Value<'_>,
+) -> Result<&'v [u8]> {
+    let Value::Map(map) = value else {
+        return Err(Error::encode("Expected data of type dict."));
+    };
+    let mut string = None;
+
+    for (name, member) in map {
+        match (name.as_ref(), member) {
+            ("identification", member) if member == identification => {}
+            ("identification", _) => {
+                return Err(Error::encode(
+                    "The identification of a CHARACTER STRING is not the one its constraints \
+                     fix, which PER and OER do not write.",
+                ));
+            }
+            ("string-value", Value::Bytes(bytes)) => string = Some(bytes.as_ref()),
+            ("string-value", _) => {
+                return Err(Error::encode("Expected data of type bytes or bytearray."));
+            }
+            // Others are left out, as of any SEQUENCE.
+            _ => {}
+        }
+    }
+
+    match (string, map.iter().any(|(name, _)| name == "identification")) {
+        (Some(string), true) => Ok(string),
+        _ => Err(Error::encode(
+            "A member is not found in the SEQUENCE or SET.",
+        )),
+    }
+}
+
+/// A value of a CHARACTER STRING of which PER or OER read only the
+/// `string-value`, with the `identification` its constraints fix.
+pub(crate) fn predefined_value<'a>(
+    identification: Value<'static>,
+    string: Cow<'a, [u8]>,
+) -> Value<'a> {
+    Value::Map(alloc::vec![
+        (Cow::Borrowed("identification"), identification),
+        (Cow::Borrowed("string-value"), Value::Bytes(string)),
+    ])
+}
+
 /// The members of a SEQUENCE, a SET or a CHOICE.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Members {
@@ -263,6 +313,12 @@ pub enum Kind {
     Choice(Box<Members>),
     /// EXTERNAL, a SEQUENCE with the tag 8.
     External(Box<Members>),
+    /// CHARACTER STRING, its associated type with the tag 29 (X.680
+    /// 44.5): a SEQUENCE of `identification` and `string-value`, as its
+    /// `data-value-descriptor` is always absent. PER and OER write only
+    /// its `string-value` where its `identification` is fixed by its
+    /// constraints, as [`Types::predefined`] tells.
+    CharacterString(Box<Members>),
     SequenceOf(TypeId),
     SetOf(TypeId),
     Str(StrKind),
@@ -408,6 +464,51 @@ impl Types {
     /// The kind of a type, past the references.
     pub fn kind(&self, id: TypeId) -> &Kind {
         &self.nodes[self.nodes[id].concrete].kind
+    }
+
+    /// The `identification` of every value of a CHARACTER STRING `id`, if
+    /// its constraints fix it, of which PER and OER then write only the
+    /// `string-value`, as an OCTET STRING (X.691 31.1, 31.2, X.696 28.1,
+    /// 28.2): `fixed`, where an inner type constraint that is not
+    /// extensible makes it the alternative of `identification` in each of
+    /// its alternatives (X.691 10.3.15, X.696 8.2.1 f, 8.2.2 g).
+    pub fn predefined(&self, id: TypeId) -> Option<Value<'static>> {
+        const OTHERS: [&str; 5] = [
+            "syntaxes",
+            "syntax",
+            "presentation-context-id",
+            "context-negotiation",
+            "transfer-syntax",
+        ];
+
+        let at = self.nodes[id].effective_inner?;
+        let Some(Inner::Components(alternatives)) = self.nodes[at].inner.as_deref() else {
+            return None;
+        };
+        let is_fixed = |alternative: &[ComponentCheck]| {
+            let presence = |name: &str| {
+                alternative
+                    .iter()
+                    .find(|component| component.name == name)
+                    .and_then(|component| component.presence)
+            };
+
+            presence("fixed") == Some(true)
+                || OTHERS.iter().all(|name| presence(name) == Some(false))
+        };
+        let fixed = !alternatives.is_empty()
+            && alternatives.iter().all(|alternative| {
+                alternative.iter().any(|component| {
+                    component.name == "identification"
+                        && matches!(
+                            &component.constraint.inner,
+                            Some(Inner::Components(inner))
+                                if !inner.is_empty() && inner.iter().all(|a| is_fixed(a))
+                        )
+                })
+            });
+
+        fixed.then(|| Value::Choice(Cow::Borrowed("fixed"), Box::new(Value::Null)))
     }
 
     /// The type of the value of a member, `id`, that is an ANY DEFINED BY
@@ -579,8 +680,11 @@ pub fn lower(spec: &Spec, codec: Codec, numeric_enums: bool, lenient: bool) -> R
 }
 
 fn element_name_of(element: &Type, given: Option<&str>) -> String {
-    match given {
-        Some(name) if !name.is_empty() => name.to_string(),
+    match (given, &element.body) {
+        (Some(name), _) if !name.is_empty() => name.to_string(),
+        // The name of the kind of its associated type (X.680 12.36,
+        // Table 4).
+        (_, Body::Builtin(Builtin::CharacterString)) => "SEQUENCE".to_string(),
         _ => element.kind_name().to_string(),
     }
 }
@@ -932,6 +1036,8 @@ impl<'a> Lowering<'a> {
         match &ty.body {
             // See `Lowering::external`.
             Body::Builtin(Builtin::External) => 7,
+            // See `Lowering::character_string`.
+            Body::Builtin(Builtin::CharacterString) => 12,
             Body::Referenced(name) if name.contains('&') => {
                 match self.field_type(name, module, ty.module_name.as_ref()) {
                     Ok((field, class_module)) => 1 + self.count_inside(field, class_module, depth),
@@ -1236,6 +1342,92 @@ impl<'a> Lowering<'a> {
         }
     }
 
+    /// The members of CHARACTER STRING, of its associated type in an
+    /// environment of AUTOMATIC TAGS (X.680 44.5), but for its
+    /// `data-value-descriptor`, which is always absent, of which
+    /// `string-value` keeps the tag [2].
+    fn character_string(&mut self) -> Members {
+        let mut add = |kind: Kind, number: u64, mode: TagMode| {
+            let mut node = placeholder();
+
+            node.kind = kind;
+            node.tag = Some(crate::node::Tag {
+                number,
+                class: TagClass::ContextSpecific,
+                mode: Some(mode),
+            });
+            self.nodes.push(node);
+
+            self.nodes.len() - 1
+        };
+        let member = |name: &str, ty| MemberInfo {
+            name: String::from(name),
+            ty,
+            optional: false,
+            default: None,
+            default_const: None,
+        };
+        let members = |root: Vec<MemberInfo>| {
+            Box::new(Members {
+                root,
+                additions: None,
+                order: Vec::new(),
+                addition_order: Vec::new(),
+                root_after_additions: 0,
+            })
+        };
+        let implicit = TagMode::Implicit;
+        let abstract_ = add(Kind::ObjectIdentifier, 0, implicit);
+        let transfer = add(Kind::ObjectIdentifier, 1, implicit);
+        let syntaxes = add(
+            Kind::Sequence(members(alloc::vec![
+                member("abstract", abstract_),
+                member("transfer", transfer),
+            ])),
+            0,
+            implicit,
+        );
+        let syntax = add(Kind::ObjectIdentifier, 1, implicit);
+        let context = add(Kind::Integer(Vec::new()), 2, implicit);
+        let negotiated_context = add(Kind::Integer(Vec::new()), 0, implicit);
+        let negotiated_transfer = add(Kind::ObjectIdentifier, 1, implicit);
+        let negotiation = add(
+            Kind::Sequence(members(alloc::vec![
+                member("presentation-context-id", negotiated_context),
+                member("transfer-syntax", negotiated_transfer),
+            ])),
+            3,
+            implicit,
+        );
+        let transfer_syntax = add(Kind::ObjectIdentifier, 4, implicit);
+        let fixed = add(Kind::Null, 5, implicit);
+        // A CHOICE is tagged explicitly (X.680 31.2.7).
+        let identification = add(
+            Kind::Choice(members(alloc::vec![
+                member("syntaxes", syntaxes),
+                member("syntax", syntax),
+                member("presentation-context-id", context),
+                member("context-negotiation", negotiation),
+                member("transfer-syntax", transfer_syntax),
+                member("fixed", fixed),
+            ])),
+            0,
+            TagMode::Explicit,
+        );
+        let string_value = add(Kind::OctetString, 2, implicit);
+
+        Members {
+            root: alloc::vec![
+                member("identification", identification),
+                member("string-value", string_value),
+            ],
+            additions: None,
+            order: Vec::new(),
+            addition_order: Vec::new(),
+            root_after_additions: 0,
+        }
+    }
+
     fn lower_builtin(&mut self, builtin: Builtin) -> Result<Kind> {
         Ok(match builtin {
             Builtin::Any => Kind::Any,
@@ -1266,7 +1458,8 @@ impl<'a> Lowering<'a> {
             Builtin::Universal => Kind::Str(StrKind::Universal),
             Builtin::Visible => Kind::Str(StrKind::Visible),
             Builtin::External => Kind::External(Box::new(self.external())),
-            Builtin::CharacterString | Builtin::EmbeddedPdv | Builtin::Unsupported => {
+            Builtin::CharacterString => Kind::CharacterString(Box::new(self.character_string())),
+            Builtin::EmbeddedPdv | Builtin::Unsupported => {
                 return bad("A type is not supported.");
             }
         })
@@ -1436,6 +1629,7 @@ fn universal_tag(kind: &Kind) -> Option<(u64, bool)> {
         Kind::Enumerated { .. } => (10, false),
         Kind::Sequence(_) | Kind::SequenceOf(_) => (16, true),
         Kind::External(_) => (8, true),
+        Kind::CharacterString(_) => (29, true),
         Kind::Set(_) | Kind::SetOf(_) => (17, true),
         Kind::Str(string) => (
             match string {
@@ -1481,7 +1675,11 @@ fn finish(types: &mut Types, sorted: &mut Vec<u32>) -> Result<()> {
     for id in 0..count {
         let mut kind = core::mem::replace(&mut types.nodes[id].kind, Kind::Null);
 
-        if let Kind::Sequence(members) | Kind::Set(members) | Kind::External(members) = &mut kind {
+        if let Kind::Sequence(members)
+        | Kind::Set(members)
+        | Kind::External(members)
+        | Kind::CharacterString(members) = &mut kind
+        {
             fill_defaults(types, members)?;
         }
 
@@ -1934,11 +2132,21 @@ pub(crate) fn twos_complement_of(negative: bool, magnitude: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// What a `DEFAULT` is as a value of a type.
+/// What a `DEFAULT` is as a value of a type: none if it is `Null`.
 fn default_value(types: &Types, ty: TypeId, constant: &Const) -> Result<Option<Value<'static>>> {
+    match constant {
+        Const::Null => Ok(None),
+        _ => value_of_default(types, ty, constant),
+    }
+}
+
+/// What a value in a `DEFAULT` is as a value of a type, as the default
+/// is or as an alternative, a member or an item in it.
+fn value_of_default(types: &Types, ty: TypeId, constant: &Const) -> Result<Option<Value<'static>>> {
     let kind = types.kind(ty);
 
     Ok(match (kind, constant) {
+        (Kind::Null, Const::Null) => Some(Value::Null),
         (_, Const::Null) => None,
         (Kind::Boolean, Const::Bool(value)) => Some(Value::Boolean(*value)),
         (Kind::Real, Const::Real(value)) => Some(Value::Real(*value)),
@@ -1977,6 +2185,24 @@ fn default_value(types: &Types, ty: TypeId, constant: &Const) -> Result<Option<V
         (Kind::ObjectIdentifier, Const::Text(text)) => {
             text.parse().ok().map(Value::ObjectIdentifier)
         }
+        // Of its arcs in braces, each a number (X.680 32.3).
+        (Kind::ObjectIdentifier, Const::List(arcs)) => {
+            let mut text = String::new();
+
+            for (index, arc) in arcs.iter().enumerate() {
+                let Const::Int(arc) = arc else {
+                    return Ok(None);
+                };
+
+                if index > 0 {
+                    text.push('.');
+                }
+
+                text.push_str(&arc.to_string());
+            }
+
+            text.parse().ok().map(Value::ObjectIdentifier)
+        }
         (_, Const::Text(text) | Const::Identifier(text)) => {
             Some(Value::Text(Cow::Owned(text.clone())))
         }
@@ -1984,13 +2210,16 @@ fn default_value(types: &Types, ty: TypeId, constant: &Const) -> Result<Option<V
         // own type.
         (Kind::Choice(members), Const::Named(name, value)) => {
             match members.all().find(|member| &member.name == name) {
-                Some(member) => default_value(types, member.ty, value)?
+                Some(member) => value_of_default(types, member.ty, value)?
                     .map(|value| Value::Choice(Cow::Owned(name.clone()), Box::new(value))),
                 None => None,
             }
         }
         (
-            Kind::Sequence(members) | Kind::Set(members) | Kind::External(members),
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members),
             Const::Sequence(values),
         ) => {
             let mut converted = Vec::new();
@@ -2000,7 +2229,7 @@ fn default_value(types: &Types, ty: TypeId, constant: &Const) -> Result<Option<V
                     return Ok(None);
                 };
 
-                match default_value(types, member.ty, value)? {
+                match value_of_default(types, member.ty, value)? {
                     Some(value) => converted.push((Cow::Owned(name.clone()), value)),
                     None => return Ok(None),
                 }
@@ -2012,7 +2241,7 @@ fn default_value(types: &Types, ty: TypeId, constant: &Const) -> Result<Option<V
             let mut converted = Vec::new();
 
             for item in items {
-                match default_value(types, *element, item)? {
+                match value_of_default(types, *element, item)? {
                     Some(value) => converted.push(value),
                     None => return Ok(None),
                 }

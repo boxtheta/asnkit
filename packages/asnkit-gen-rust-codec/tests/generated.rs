@@ -171,6 +171,29 @@ fn what_is_not_supported_is_an_error_unless_it_is_skipped() {
     assert!(!text.contains("pub struct Builtins"));
 }
 
+/// CHARACTER STRING is not supported yet: a type that is or holds one is
+/// an error, or is left out with the rest generated.
+#[test]
+fn a_character_string_is_not_supported_yet() {
+    let data = fs::read(root().join("../../tests/files/character_string.asni")).unwrap();
+    let error = generate(&data, Options::default()).unwrap_err();
+
+    assert!(error.0.contains("CHARACTER STRING"), "{error}");
+
+    let (text, _) = generate(
+        &data,
+        Options {
+            skip_unsupported: true,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+
+    assert!(text.contains("//   CharacterStrings.Members (CHARACTER STRING)"));
+    assert!(!text.contains("pub struct Members"));
+    assert!(text.contains("Number"));
+}
+
 fn certificates() -> Vec<(String, Vec<u8>)> {
     let mut found: Vec<_> = fs::read_dir(root().join("../asnkitrt-rs/tests/fixtures/x509"))
         .unwrap()

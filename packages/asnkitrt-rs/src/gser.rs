@@ -270,7 +270,10 @@ impl Encoder<'_> {
                     None => encode_error("Expected an enumeration value."),
                 }
             }
-            Kind::Sequence(members) | Kind::Set(members) | Kind::External(members) => {
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members) => {
                 self.encode_members(members, value, separator, out, depth)
             }
             Kind::SequenceOf(element) | Kind::SetOf(element) => {
@@ -719,9 +722,10 @@ impl<'a, 't> Decoder<'a, 't> {
                     Value::Text(Cow::Borrowed(name))
                 })
             }
-            Kind::Sequence(members) | Kind::Set(members) | Kind::External(members) => {
-                self.members(members, depth)
-            }
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members) => self.members(members, depth),
             Kind::SequenceOf(element) | Kind::SetOf(element) => {
                 self.expect("{")?;
                 let mut items = Vec::new();

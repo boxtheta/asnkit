@@ -1,0 +1,60 @@
+-- The unrestricted character string type, CHARACTER STRING (X.680 44),
+-- alone, constrained, as a member, mandatory, OPTIONAL and with a
+-- DEFAULT, tagged implicitly and explicitly, in a SEQUENCE OF and in a
+-- CHOICE. tests/files/character_string.json has what each codec makes
+-- of values of these types, worked out of the standards.
+
+CharacterStrings DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+
+CS ::= CHARACTER STRING
+
+-- Its identification is fixed: PER and OER write only its string-value
+-- (X.680 G.2.8, X.691 31.1, X.696 28.1).
+Fixed ::= CHARACTER STRING (WITH COMPONENTS {
+    identification (WITH COMPONENTS { fixed PRESENT }) })
+
+-- The same, as a partial specification that makes all the other
+-- alternatives absent.
+AlsoFixed ::= CHARACTER STRING (WITH COMPONENTS { ...,
+    identification (WITH COMPONENTS { ..., syntaxes ABSENT, syntax ABSENT,
+        presentation-context-id ABSENT, context-negotiation ABSENT,
+        transfer-syntax ABSENT }) })
+
+-- Extensible: not visible to PER and OER (X.691 10.3.15 and B.2.3, X.696
+-- 8.2.2 g), which write the identification.
+NotFixed ::= CHARACTER STRING (WITH COMPONENTS {
+    identification (WITH COMPONENTS { fixed PRESENT }) }, ...)
+
+-- A SIZE counts characters of its character abstract syntax (X.680
+-- 51.5.4), which no codec sees.
+Sized ::= CHARACTER STRING (SIZE (1..4))
+
+-- The string-value of at most three octets, and no syntax.
+Limited ::= CHARACTER STRING (WITH COMPONENTS { ...,
+    identification (WITH COMPONENTS { ..., syntax ABSENT }),
+    string-value (SIZE (0..3)) })
+
+Members ::= SEQUENCE {
+    mandatory CHARACTER STRING,
+    maybe CHARACTER STRING OPTIONAL,
+    usual CHARACTER STRING DEFAULT {
+        identification syntax : { 1 2 3 }, string-value '6869'H },
+    fixed Fixed DEFAULT { identification fixed : NULL, string-value ''H }
+}
+
+Tagged ::= SEQUENCE {
+    implicit [10] IMPLICIT CHARACTER STRING,
+    explicit [11] EXPLICIT CHARACTER STRING
+}
+
+List ::= SEQUENCE OF CHARACTER STRING
+
+Choice ::= CHOICE {
+    string CHARACTER STRING,
+    number INTEGER
+}
+
+-- No CHARACTER STRING in it, for what does not support one.
+Number ::= INTEGER (0..255)
+
+END

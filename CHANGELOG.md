@@ -104,8 +104,25 @@ security fixes.
   its `identification` one value are an error, a limit of asnkit, as
   PER and OER leave out an `identification` so constrained (X.691 31.1,
   X.696 28.1), which an `.asni` file can not tell yet.
+- The runtime for Rust, and so those for C, C++ and WebAssembly,
+  encode and decode a `CHARACTER STRING` with every codec, as a value of
+  its associated type, a map of `identification`, a choice, and
+  `string-value`, bytes: BER, DER, JER, XER and GSER as that type, with
+  the tag 29 (X.690 8.24, X.697 39, X.693 8.3.1); PER, UPER and OER as
+  that type with no bit-map, or only the `string-value` if its
+  constraints make the `identification` `fixed` (X.691 31, X.696 28).
+  Its inner subtyping is checked, but not its `SIZE`, which counts
+  characters a runtime can not count. `asnkit-gen-rust` makes a struct
+  of it, of its `identification`, an enum, and its `string-value`;
+  `asnkit-gen-rust-codec` does not support it yet, and refuses a type
+  that holds one, or leaves it out with `unsupported=skip`. `asnkitcc
+  schema` writes it as its associated type.
 
 ### Changed
+
+- `asnkitrt::types::Kind` has `CharacterString`, the members of the
+  associated type of a `CHARACTER STRING`, and `Types::predefined()`
+  tells the `identification` its constraints fix.
 
 - A value in braces nested more than 64 levels deep, in a value
   assignment, a `DEFAULT` or a setting, or after the names of
@@ -442,6 +459,11 @@ security fixes.
   where it is written, where it was read from a copy of its text.
 
 ### Fixed
+
+- The runtime for Rust took a default of an `OBJECT IDENTIFIER` in
+  braces, as `DEFAULT { 1 2 3 }`, and a default with a `NULL` in it, as
+  `DEFAULT fixed : NULL` of a `CHOICE`, as no default, and the member
+  had to be there. Each is the value it is.
 
 - A REAL of a mantissa, a base and an exponent, as `{ mantissa 1, base
   10, exponent 400 }`, was compared with the bounds of a constraint as a

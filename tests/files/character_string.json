@@ -1,0 +1,934 @@
+{
+ "comment": [
+  "Values of the types of tests/files/character_string.asn, compiled to",
+  "tests/files/character_string.asni, and what each codec makes of them, worked out by",
+  "hand of the standards, as 'why' tells, and not taken from a runtime. JSON values are",
+  "written as in tests/vectors (tests/vectors/values.py). 'encoded' of an error of JER or",
+  "XER is the hexadecimal of its text. Licensed under the Apache License 2.0, see",
+  "LICENSE-COMPILER."
+ ],
+ "cases": [
+  {
+   "type": "CS",
+   "value": {
+    "identification": {
+     "$choice": [
+      "syntaxes",
+      {
+       "abstract": "1.2",
+       "transfer": "1.3"
+      }
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "why": "syntaxes { abstract 1.2, transfer 1.3 }, 'abc'. 1.2 is the octet 1*40+2 = 2A, 1.3 2B (X.690 8.19.4). BER: 3D 0F { A0 08 { A0 06 { 80 01 2A, 81 01 2B } }, 82 03 61 62 63 }. OER: 80, 01 2A, 01 2B, 03 61 62 63. PER: index 0, 000, aligned to 00000000 = 00, then 01 2A, 01 2B, 03 61 62 63. UPER: 000 then 00000001 00101010 00000001 00101011 00000011 01100001 01100010 01100011 and 5 bits of padding: 00000000 00100101 01000000 00100101 01100000 01101100 00101100 01001100 01100000. BER and DER: the associated type of X.680 44.5 in an environment of AUTOMATIC TAGS, with the tag [UNIVERSAL 29] constructed, 3D (X.680 44.2, X.690 8.24.1): identification [0] EXPLICIT, as it is a CHOICE (X.680 31.2.7), A0; in it syntaxes [0], syntax [1], presentation-context-id [2], context-negotiation [3], transfer-syntax [4] and fixed [5], each IMPLICIT; data-value-descriptor [1], never there; string-value [2] IMPLICIT OCTET STRING, 82. DER is the same, with definite lengths and a primitive OCTET STRING (X.690 10.1, 10.2). OER: the general case, the associated type without the data-value-descriptor and so with no preamble (X.696 28.1 b, 28.3, 16.2); the identification as a CHOICE, the tag of the alternative in one octet, context class 10 and its number, 80 to 85 (X.696 20.1, 8.7.2); an OBJECT IDENTIFIER, an INTEGER with no bounds and an OCTET STRING after a length of one octet (X.696 21, 10.4 e, 14.2, 8.6.4); NULL nothing (X.696 15). PER: the general case (X.691 31.1 b, 31.3), no bit-map; the index of the alternative of six, a constrained whole number in 3 bits (X.691 23.6, 11.6.1); an OBJECT IDENTIFIER, an INTEGER with no bounds and an OCTET STRING with no SIZE each after a length, octet-aligned in the ALIGNED variant (X.691 24, 13.2.4, 17.8, 11.9.3.6). JER: the associated type as a JSON object, the CHOICE as an object of one member, an OBJECT IDENTIFIER as a string of its arcs, NULL as null, an OCTET STRING as hexadecimal (X.697 39, 27, 31, 32, 26, 25.3). XER: the XML value notation of the associated type, of which an OCTET STRING is hexadecimal and NULL an empty element (X.693 8.3.1, X.680 44.7). GSER: the value notation of the associated type (RFC 3641 3.11, 3.12).",
+   "ber": "3d0fa008a00680012a81012b8203616263",
+   "der": "3d0fa008a00680012a81012b8203616263",
+   "oer": "80012a012b03616263",
+   "per": "00012a012b03616263",
+   "uper": "00254025606c2c4c60",
+   "jer": "{\"identification\":{\"syntaxes\":{\"abstract\":\"1.2\",\"transfer\":\"1.3\"}},\"string-value\":\"616263\"}",
+   "xer": "<CS><identification><syntaxes><abstract>1.2</abstract><transfer>1.3</transfer></syntaxes></identification><string-value>616263</string-value></CS>",
+   "gser": "cs CS ::= { identification syntaxes : { abstract 1.2, transfer 1.3 }, string-value '616263'H }"
+  },
+  {
+   "type": "CS",
+   "value": {
+    "identification": {
+     "$choice": [
+      "syntax",
+      "1.2.3"
+     ]
+    },
+    "string-value": {
+     "$bytes": ""
+    }
+   },
+   "why": "syntax 1.2.3, an empty string-value. 1.2.3 is 2A 03. BER: 3D 08 { A0 04 { 81 02 2A 03 }, 82 00 }. OER: 81, 02 2A 03, 00. PER: index 1, 001 aligned, 20, then 02 2A 03, 00. UPER: 001 00000010 00101010 00000011 00000000 and 5 bits: 00100000 01000101 01000000 01100000 00000000. BER and DER: the associated type of X.680 44.5 in an environment of AUTOMATIC TAGS, with the tag [UNIVERSAL 29] constructed, 3D (X.680 44.2, X.690 8.24.1): identification [0] EXPLICIT, as it is a CHOICE (X.680 31.2.7), A0; in it syntaxes [0], syntax [1], presentation-context-id [2], context-negotiation [3], transfer-syntax [4] and fixed [5], each IMPLICIT; data-value-descriptor [1], never there; string-value [2] IMPLICIT OCTET STRING, 82. DER is the same, with definite lengths and a primitive OCTET STRING (X.690 10.1, 10.2). OER: the general case, the associated type without the data-value-descriptor and so with no preamble (X.696 28.1 b, 28.3, 16.2); the identification as a CHOICE, the tag of the alternative in one octet, context class 10 and its number, 80 to 85 (X.696 20.1, 8.7.2); an OBJECT IDENTIFIER, an INTEGER with no bounds and an OCTET STRING after a length of one octet (X.696 21, 10.4 e, 14.2, 8.6.4); NULL nothing (X.696 15). PER: the general case (X.691 31.1 b, 31.3), no bit-map; the index of the alternative of six, a constrained whole number in 3 bits (X.691 23.6, 11.6.1); an OBJECT IDENTIFIER, an INTEGER with no bounds and an OCTET STRING with no SIZE each after a length, octet-aligned in the ALIGNED variant (X.691 24, 13.2.4, 17.8, 11.9.3.6). JER: the associated type as a JSON object, the CHOICE as an object of one member, an OBJECT IDENTIFIER as a string of its arcs, NULL as null, an OCTET STRING as hexadecimal (X.697 39, 27, 31, 32, 26, 25.3). XER: the XML value notation of the associated type, of which an OCTET STRING is hexadecimal and NULL an empty element (X.693 8.3.1, X.680 44.7). GSER: the value notation of the associated type (RFC 3641 3.11, 3.12).",
+   "ber": "3d08a00481022a038200",
+   "der": "3d08a00481022a038200",
+   "oer": "81022a0300",
+   "per": "20022a0300",
+   "uper": "2045406000",
+   "jer": "{\"identification\":{\"syntax\":\"1.2.3\"},\"string-value\":\"\"}",
+   "xer": "<CS><identification><syntax>1.2.3</syntax></identification><string-value /></CS>",
+   "gser": "cs CS ::= { identification syntax : 1.2.3, string-value ''H }"
+  },
+  {
+   "type": "CS",
+   "value": {
+    "identification": {
+     "$choice": [
+      "presentation-context-id",
+      5
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "why": "presentation-context-id 5, 'abc'. BER: 3D 0A { A0 03 { 82 01 05 }, 82 03 61 62 63 }. OER: 82, 01 05, 03 61 62 63. PER: index 2, 010 aligned, 40, then 01 05, 03 61 62 63. UPER: 010 00000001 00000101 00000011 01100001 01100010 01100011 and 5 bits: 01000000 00100000 10100000 01101100 00101100 01001100 01100000. BER and DER: the associated type of X.680 44.5 in an environment of AUTOMATIC TAGS, with the tag [UNIVERSAL 29] constructed, 3D (X.680 44.2, X.690 8.24.1): identification [0] EXPLICIT, as it is a CHOICE (X.680 31.2.7), A0; in it syntaxes [0], syntax [1], presentation-context-id [2], context-negotiation [3], transfer-syntax [4] and fixed [5], each IMPLICIT; data-value-descriptor [1], never there; string-value [2] IMPLICIT OCTET STRING, 82. DER is the same, with definite lengths and a primitive OCTET STRING (X.690 10.1, 10.2). OER: the general case, the associated type without the data-value-descriptor and so with no preamble (X.696 28.1 b, 28.3, 16.2); the identification as a CHOICE, the tag of the alternative in one octet, context class 10 and its number, 80 to 85 (X.696 20.1, 8.7.2); an OBJECT IDENTIFIER, an INTEGER with no bounds and an OCTET STRING after a length of one octet (X.696 21, 10.4 e, 14.2, 8.6.4); NULL nothing (X.696 15). PER: the general case (X.691 31.1 b, 31.3), no bit-map; the index of the alternative of six, a constrained whole number in 3 bits (X.691 23.6, 11.6.1); an OBJECT IDENTIFIER, an INTEGER with no bounds and an OCTET STRING with no SIZE each after a length, octet-aligned in the ALIGNED variant (X.691 24, 13.2.4, 17.8, 11.9.3.6). JER: the associated type as a JSON object, the CHOICE as an object of one member, an OBJECT IDENTIFIER as a string of its arcs, NULL as null, an OCTET STRING as hexadecimal (X.697 39, 27, 31, 32, 26, 25.3). XER: the XML value notation of the associated type, of which an OCTET STRING is hexadecimal and NULL an empty element (X.693 8.3.1, X.680 44.7). GSER: the value notation of the associated type (RFC 3641 3.11, 3.12).",
+   "ber": "3d0aa0038201058203616263",
+   "der": "3d0aa0038201058203616263",
+   "oer": "82010503616263",
+   "per": "40010503616263",
+   "uper": "4020a06c2c4c60",
+   "jer": "{\"identification\":{\"presentation-context-id\":5},\"string-value\":\"616263\"}",
+   "xer": "<CS><identification><presentation-context-id>5</presentation-context-id></identification><string-value>616263</string-value></CS>",
+   "gser": "cs CS ::= { identification presentation-context-id : 5, string-value '616263'H }"
+  },
+  {
+   "type": "CS",
+   "value": {
+    "identification": {
+     "$choice": [
+      "context-negotiation",
+      {
+       "presentation-context-id": 7,
+       "transfer-syntax": "2.1"
+      }
+     ]
+    },
+    "string-value": {
+     "$bytes": ""
+    }
+   },
+   "why": "context-negotiation { presentation-context-id 7, transfer-syntax 2.1 }, an empty string-value. 2.1 is 2*40+1 = 51. BER: 3D 0C { A0 08 { A3 06 { 80 01 07, 81 01 51 } }, 82 00 }, the SEQUENCE of [3] with its members [0] and [1]. OER: 83, 01 07, 01 51, 00. PER: index 3, 011 aligned, 60, then 01 07, 01 51, 00. UPER: 011 00000001 00000111 00000001 01010001 00000000 and 5 bits: 01100000 00100000 11100000 00101010 00100000 00000000. BER and DER: the associated type of X.680 44.5 in an environment of AUTOMATIC TAGS, with the tag [UNIVERSAL 29] constructed, 3D (X.680 44.2, X.690 8.24.1): identification [0] EXPLICIT, as it is a CHOICE (X.680 31.2.7), A0; in it syntaxes [0], syntax [1], presentation-context-id [2], context-negotiation [3], transfer-syntax [4] and fixed [5], each IMPLICIT; data-value-descriptor [1], never there; string-value [2] IMPLICIT OCTET STRING, 82. DER is the same, with definite lengths and a primitive OCTET STRING (X.690 10.1, 10.2). OER: the general case, the associated type without the data-value-descriptor and so with no preamble (X.696 28.1 b, 28.3, 16.2); the identification as a CHOICE, the tag of the alternative in one octet, context class 10 and its number, 80 to 85 (X.696 20.1, 8.7.2); an OBJECT IDENTIFIER, an INTEGER with no bounds and an OCTET STRING after a length of one octet (X.696 21, 10.4 e, 14.2, 8.6.4); NULL nothing (X.696 15). PER: the general case (X.691 31.1 b, 31.3), no bit-map; the index of the alternative of six, a constrained whole number in 3 bits (X.691 23.6, 11.6.1); an OBJECT IDENTIFIER, an INTEGER with no bounds and an OCTET STRING with no SIZE each after a length, octet-aligned in the ALIGNED variant (X.691 24, 13.2.4, 17.8, 11.9.3.6). JER: the associated type as a JSON object, the CHOICE as an object of one member, an OBJECT IDENTIFIER as a string of its arcs, NULL as null, an OCTET STRING as hexadecimal (X.697 39, 27, 31, 32, 26, 25.3). XER: the XML value notation of the associated type, of which an OCTET STRING is hexadecimal and NULL an empty element (X.693 8.3.1, X.680 44.7). GSER: the value notation of the associated type (RFC 3641 3.11, 3.12).",
+   "ber": "3d0ca008a3068001078101518200",
+   "der": "3d0ca008a3068001078101518200",
+   "oer": "830107015100",
+   "per": "600107015100",
+   "uper": "6020e02a2000",
+   "jer": "{\"identification\":{\"context-negotiation\":{\"presentation-context-id\":7,\"transfer-syntax\":\"2.1\"}},\"string-value\":\"\"}",
+   "xer": "<CS><identification><context-negotiation><presentation-context-id>7</presentation-context-id><transfer-syntax>2.1</transfer-syntax></context-negotiation></identification><string-value /></CS>",
+   "gser": "cs CS ::= { identification context-negotiation : { presentation-context-id 7, transfer-syntax 2.1 }, string-value ''H }"
+  },
+  {
+   "type": "CS",
+   "value": {
+    "identification": {
+     "$choice": [
+      "transfer-syntax",
+      "1.3"
+     ]
+    },
+    "string-value": {
+     "$bytes": ""
+    }
+   },
+   "why": "transfer-syntax 1.3, an empty string-value. BER: 3D 07 { A0 03 { 84 01 2B }, 82 00 }. OER: 84, 01 2B, 00. PER: index 4, 100 aligned, 80, then 01 2B, 00. UPER: 100 00000001 00101011 00000000 and 5 bits: 10000000 00100101 01100000 00000000. BER and DER: the associated type of X.680 44.5 in an environment of AUTOMATIC TAGS, with the tag [UNIVERSAL 29] constructed, 3D (X.680 44.2, X.690 8.24.1): identification [0] EXPLICIT, as it is a CHOICE (X.680 31.2.7), A0; in it syntaxes [0], syntax [1], presentation-context-id [2], context-negotiation [3], transfer-syntax [4] and fixed [5], each IMPLICIT; data-value-descriptor [1], never there; string-value [2] IMPLICIT OCTET STRING, 82. DER is the same, with definite lengths and a primitive OCTET STRING (X.690 10.1, 10.2). OER: the general case, the associated type without the data-value-descriptor and so with no preamble (X.696 28.1 b, 28.3, 16.2); the identification as a CHOICE, the tag of the alternative in one octet, context class 10 and its number, 80 to 85 (X.696 20.1, 8.7.2); an OBJECT IDENTIFIER, an INTEGER with no bounds and an OCTET STRING after a length of one octet (X.696 21, 10.4 e, 14.2, 8.6.4); NULL nothing (X.696 15). PER: the general case (X.691 31.1 b, 31.3), no bit-map; the index of the alternative of six, a constrained whole number in 3 bits (X.691 23.6, 11.6.1); an OBJECT IDENTIFIER, an INTEGER with no bounds and an OCTET STRING with no SIZE each after a length, octet-aligned in the ALIGNED variant (X.691 24, 13.2.4, 17.8, 11.9.3.6). JER: the associated type as a JSON object, the CHOICE as an object of one member, an OBJECT IDENTIFIER as a string of its arcs, NULL as null, an OCTET STRING as hexadecimal (X.697 39, 27, 31, 32, 26, 25.3). XER: the XML value notation of the associated type, of which an OCTET STRING is hexadecimal and NULL an empty element (X.693 8.3.1, X.680 44.7). GSER: the value notation of the associated type (RFC 3641 3.11, 3.12).",
+   "ber": "3d07a00384012b8200",
+   "der": "3d07a00384012b8200",
+   "oer": "84012b00",
+   "per": "80012b00",
+   "uper": "80256000",
+   "jer": "{\"identification\":{\"transfer-syntax\":\"1.3\"},\"string-value\":\"\"}",
+   "xer": "<CS><identification><transfer-syntax>1.3</transfer-syntax></identification><string-value /></CS>",
+   "gser": "cs CS ::= { identification transfer-syntax : 1.3, string-value ''H }"
+  },
+  {
+   "type": "CS",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "why": "fixed, 'abc', of a type that does not fix the identification, which is then written. BER: 3D 09 { A0 02 { 85 00 }, 82 03 61 62 63 }. OER: 85, 03 61 62 63. PER: index 5, 101 aligned, A0, then 03 61 62 63. UPER: 101 00000011 01100001 01100010 01100011 and 5 bits: 10100000 01101100 00101100 01001100 01100000. BER and DER: the associated type of X.680 44.5 in an environment of AUTOMATIC TAGS, with the tag [UNIVERSAL 29] constructed, 3D (X.680 44.2, X.690 8.24.1): identification [0] EXPLICIT, as it is a CHOICE (X.680 31.2.7), A0; in it syntaxes [0], syntax [1], presentation-context-id [2], context-negotiation [3], transfer-syntax [4] and fixed [5], each IMPLICIT; data-value-descriptor [1], never there; string-value [2] IMPLICIT OCTET STRING, 82. DER is the same, with definite lengths and a primitive OCTET STRING (X.690 10.1, 10.2). OER: the general case, the associated type without the data-value-descriptor and so with no preamble (X.696 28.1 b, 28.3, 16.2); the identification as a CHOICE, the tag of the alternative in one octet, context class 10 and its number, 80 to 85 (X.696 20.1, 8.7.2); an OBJECT IDENTIFIER, an INTEGER with no bounds and an OCTET STRING after a length of one octet (X.696 21, 10.4 e, 14.2, 8.6.4); NULL nothing (X.696 15). PER: the general case (X.691 31.1 b, 31.3), no bit-map; the index of the alternative of six, a constrained whole number in 3 bits (X.691 23.6, 11.6.1); an OBJECT IDENTIFIER, an INTEGER with no bounds and an OCTET STRING with no SIZE each after a length, octet-aligned in the ALIGNED variant (X.691 24, 13.2.4, 17.8, 11.9.3.6). JER: the associated type as a JSON object, the CHOICE as an object of one member, an OBJECT IDENTIFIER as a string of its arcs, NULL as null, an OCTET STRING as hexadecimal (X.697 39, 27, 31, 32, 26, 25.3). XER: the XML value notation of the associated type, of which an OCTET STRING is hexadecimal and NULL an empty element (X.693 8.3.1, X.680 44.7). GSER: the value notation of the associated type (RFC 3641 3.11, 3.12).",
+   "ber": "3d09a00285008203616263",
+   "der": "3d09a00285008203616263",
+   "oer": "8503616263",
+   "per": "a003616263",
+   "uper": "a06c2c4c60",
+   "jer": "{\"identification\":{\"fixed\":null},\"string-value\":\"616263\"}",
+   "xer": "<CS><identification><fixed /></identification><string-value>616263</string-value></CS>",
+   "gser": "cs CS ::= { identification fixed : NULL, string-value '616263'H }"
+  },
+  {
+   "type": "Fixed",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "why": "fixed, 'abc', of a type that fixes it with WITH COMPONENTS: the predefined case of PER and OER, only the string-value as an OCTET STRING with no SIZE, 03 61 62 63 (X.691 31.1 a, 31.2, 10.3.15, 17.8; X.696 28.1 a, 28.2, 8.2.1 f, 14.2). UPER is the same, as nothing comes before it. BER, DER, JER, XER and GSER write the associated type as for CS (X.690 8.24.1, X.697 39, X.693 8.3.1, X.680 G.2.8).",
+   "ber": "3d09a00285008203616263",
+   "der": "3d09a00285008203616263",
+   "oer": "03616263",
+   "per": "03616263",
+   "uper": "03616263",
+   "jer": "{\"identification\":{\"fixed\":null},\"string-value\":\"616263\"}",
+   "xer": "<Fixed><identification><fixed /></identification><string-value>616263</string-value></Fixed>",
+   "gser": "fixed Fixed ::= { identification fixed : NULL, string-value '616263'H }"
+  },
+  {
+   "type": "AlsoFixed",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": ""
+    }
+   },
+   "why": "fixed, an empty string-value, of a type of which a partial WITH COMPONENTS makes every other alternative absent: the predefined case too, an empty OCTET STRING, a length of 0, 00 (X.691 31.1 a, X.696 28.1 a). BER: 3D 06 { A0 02 { 85 00 }, 82 00 }.",
+   "ber": "3d06a00285008200",
+   "der": "3d06a00285008200",
+   "oer": "00",
+   "per": "00",
+   "uper": "00",
+   "jer": "{\"identification\":{\"fixed\":null},\"string-value\":\"\"}",
+   "xer": "<AlsoFixed><identification><fixed /></identification><string-value /></AlsoFixed>",
+   "gser": "alsofixed AlsoFixed ::= { identification fixed : NULL, string-value ''H }"
+  },
+  {
+   "type": "NotFixed",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": "61"
+    }
+   },
+   "why": "fixed, 'a', of a type with an extensible constraint: not visible to OER (X.696 8.2.2 g), and so the general case, which PER takes too, as values outside the root of the constraint have other identifications (X.680 52). OER: 85, 01 61. PER: index 5, A0, 01 61. UPER: 101 00000001 01100001 and 5 bits: 10100000 00101100 00100000. BER: 3D 07 { A0 02 { 85 00 }, 82 01 61 }.",
+   "ber": "3d07a0028500820161",
+   "der": "3d07a0028500820161",
+   "oer": "850161",
+   "per": "a00161",
+   "uper": "a02c20",
+   "jer": "{\"identification\":{\"fixed\":null},\"string-value\":\"61\"}",
+   "xer": "<NotFixed><identification><fixed /></identification><string-value>61</string-value></NotFixed>",
+   "gser": "notfixed NotFixed ::= { identification fixed : NULL, string-value '61'H }"
+  },
+  {
+   "type": "Sized",
+   "value": {
+    "identification": {
+     "$choice": [
+      "syntaxes",
+      {
+       "abstract": "1.2",
+       "transfer": "1.3"
+      }
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "why": "A SIZE of a CHARACTER STRING counts the characters of its character abstract syntax (X.680 51.5.4), which no codec sees: the same as of CS (X.691 31, X.696 28, 8.2.2 m).",
+   "ber": "3d0fa008a00680012a81012b8203616263",
+   "der": "3d0fa008a00680012a81012b8203616263",
+   "oer": "80012a012b03616263",
+   "per": "00012a012b03616263",
+   "uper": "00254025606c2c4c60",
+   "jer": "{\"identification\":{\"syntaxes\":{\"abstract\":\"1.2\",\"transfer\":\"1.3\"}},\"string-value\":\"616263\"}",
+   "xer": "<Sized><identification><syntaxes><abstract>1.2</abstract><transfer>1.3</transfer></syntaxes></identification><string-value>616263</string-value></Sized>",
+   "gser": "sized Sized ::= { identification syntaxes : { abstract 1.2, transfer 1.3 }, string-value '616263'H }"
+  },
+  {
+   "type": "Limited",
+   "value": {
+    "identification": {
+     "$choice": [
+      "transfer-syntax",
+      "1.3"
+     ]
+    },
+    "string-value": {
+     "$bytes": ""
+    }
+   },
+   "why": "An inner subtyping of the components of a CHARACTER STRING other than the one that fixes its identification is not visible to PER and OER (X.691 10.3.15, X.696 8.2.2 m): the same as of CS, and the SIZE of its string-value does not constrain the OCTET STRING they write.",
+   "ber": "3d07a00384012b8200",
+   "der": "3d07a00384012b8200",
+   "oer": "84012b00",
+   "per": "80012b00",
+   "uper": "80256000",
+   "jer": "{\"identification\":{\"transfer-syntax\":\"1.3\"},\"string-value\":\"\"}",
+   "xer": "<Limited><identification><transfer-syntax>1.3</transfer-syntax></identification><string-value /></Limited>",
+   "gser": "limited Limited ::= { identification transfer-syntax : 1.3, string-value ''H }"
+  },
+  {
+   "type": "Members",
+   "value": {
+    "mandatory": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": "61"
+     }
+    }
+   },
+   "why": "Only the mandatory member: [0] IMPLICIT in place of [UNIVERSAL 29], A0 constructed (X.680 25.3, 31.2.7, X.690 8.14.4); usual and fixed, which have defaults, and maybe, not there. BER: 30 09 { A0 07 { A0 02 { 85 00 }, 82 01 61 } }. OER: the preamble, a bit for each of maybe, usual and fixed, 000 and 5 bits, 00, then 85, 01 61 (X.696 16.2.3). PER: the bit-map 000, then index 5, 101, aligned, 00010100 = 14, then 01 61 (X.691 19.2). UPER: 000 101 00000001 01100001 and 2 bits: 00010100 00000101 10000100. Decoded, it has the defaults of usual and fixed.",
+   "ber": "3009a007a0028500820161",
+   "der": "3009a007a0028500820161",
+   "oer": "00850161",
+   "per": "140161",
+   "uper": "140584",
+   "decoded": {
+    "mandatory": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": "61"
+     }
+    },
+    "usual": {
+     "identification": {
+      "$choice": [
+       "syntax",
+       "1.2.3"
+      ]
+     },
+     "string-value": {
+      "$bytes": "6869"
+     }
+    },
+    "fixed": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": ""
+     }
+    }
+   }
+  },
+  {
+   "type": "Members",
+   "value": {
+    "mandatory": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": "61"
+     }
+    },
+    "maybe": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": "61"
+     }
+    },
+    "usual": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": "61"
+     }
+    },
+    "fixed": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": "62"
+     }
+    }
+   },
+   "why": "Every member, none of them its default. BER: 30 24 { A0 07 {...}, A1 07 {...}, A2 07 {...}, A3 07 { A0 02 { 85 00 }, 82 01 62 } }, each member [n] IMPLICIT. OER: 111 and 5 bits, E0; 85 01 61 three times; then fixed, of the type Fixed, only its string-value, 01 62 (X.696 28.2). PER: 111, then 101, aligned, F4; 01 61; 101 aligned, A0; 01 61; A0; 01 61; then fixed, an OCTET STRING, 01 62 (X.691 31.2). UPER: 111 101 00000001 01100001 101 00000001 01100001 101 00000001 01100001 00000001 01100010 and 4 bits: F4 05 86 80 B0 D0 16 10 16 20.",
+   "ber": "3024a007a0028500820161a107a0028500820161a207a0028500820161a307a0028500820162",
+   "der": "3024a007a0028500820161a107a0028500820161a207a0028500820161a307a0028500820162",
+   "oer": "e08501618501618501610162",
+   "per": "f40161a00161a001610162",
+   "uper": "f4058680b0d016101620",
+   "jer": "{\"mandatory\":{\"identification\":{\"fixed\":null},\"string-value\":\"61\"},\"maybe\":{\"identification\":{\"fixed\":null},\"string-value\":\"61\"},\"usual\":{\"identification\":{\"fixed\":null},\"string-value\":\"61\"},\"fixed\":{\"identification\":{\"fixed\":null},\"string-value\":\"62\"}}",
+   "xer": "<Members><mandatory><identification><fixed /></identification><string-value>61</string-value></mandatory><maybe><identification><fixed /></identification><string-value>61</string-value></maybe><usual><identification><fixed /></identification><string-value>61</string-value></usual><fixed><identification><fixed /></identification><string-value>62</string-value></fixed></Members>",
+   "gser": "members Members ::= { mandatory { identification fixed : NULL, string-value '61'H }, maybe { identification fixed : NULL, string-value '61'H }, usual { identification fixed : NULL, string-value '61'H }, fixed { identification fixed : NULL, string-value '62'H } }"
+  },
+  {
+   "type": "Members",
+   "value": {
+    "mandatory": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": "61"
+     }
+    },
+    "usual": {
+     "identification": {
+      "$choice": [
+       "syntax",
+       "1.2.3"
+      ]
+     },
+     "string-value": {
+      "$bytes": "6869"
+     }
+    },
+    "fixed": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": ""
+     }
+    }
+   },
+   "why": "usual and fixed given as their defaults, which BER and DER, OER and PER leave out (X.690 11.5, X.696 16.3, X.691 19.5 for CANONICAL-PER, which asnkit writes): as with the mandatory member alone, and decoded with them.",
+   "ber": "3009a007a0028500820161",
+   "der": "3009a007a0028500820161",
+   "oer": "00850161",
+   "per": "140161",
+   "uper": "140584",
+   "decoded": {
+    "mandatory": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": "61"
+     }
+    },
+    "usual": {
+     "identification": {
+      "$choice": [
+       "syntax",
+       "1.2.3"
+      ]
+     },
+     "string-value": {
+      "$bytes": "6869"
+     }
+    },
+    "fixed": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": ""
+     }
+    }
+   }
+  },
+  {
+   "type": "Tagged",
+   "value": {
+    "implicit": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": "61"
+     }
+    },
+    "explicit": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": "61"
+     }
+    }
+   },
+   "why": "[10] IMPLICIT in place of [UNIVERSAL 29], AA; [11] EXPLICIT around it, AB 09 { 3D 07 {...} } (X.690 8.14). BER: 30 14 { AA 07 { A0 02 { 85 00 }, 82 01 61 }, AB 09 { 3D 07 { A0 02 { 85 00 }, 82 01 61 } } }. OER: tags are not written (X.696 8.7.1): 85 01 61 twice. PER: A0 01 61 twice. UPER: 101 00000001 01100001 101 00000001 01100001 and 2 bits: A0 2C 34 05 84.",
+   "ber": "3014aa07a0028500820161ab093d07a0028500820161",
+   "der": "3014aa07a0028500820161ab093d07a0028500820161",
+   "oer": "850161850161",
+   "per": "a00161a00161",
+   "uper": "a02c340584",
+   "jer": "{\"implicit\":{\"identification\":{\"fixed\":null},\"string-value\":\"61\"},\"explicit\":{\"identification\":{\"fixed\":null},\"string-value\":\"61\"}}",
+   "xer": "<Tagged><implicit><identification><fixed /></identification><string-value>61</string-value></implicit><explicit><identification><fixed /></identification><string-value>61</string-value></explicit></Tagged>",
+   "gser": "tagged Tagged ::= { implicit { identification fixed : NULL, string-value '61'H }, explicit { identification fixed : NULL, string-value '61'H } }"
+  },
+  {
+   "type": "List",
+   "value": [
+    {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": "61"
+     }
+    },
+    {
+     "identification": {
+      "$choice": [
+       "syntax",
+       "1.2.3"
+      ]
+     },
+     "string-value": {
+      "$bytes": "6869"
+     }
+    }
+   ],
+   "why": "A SEQUENCE OF two. BER: 30 15 { 3D 07 { A0 02 { 85 00 }, 82 01 61 }, 3D 0A { A0 04 { 81 02 2A 03 }, 82 02 68 69 } }. OER: the quantity, 01 02 (X.696 17.2), then 85 01 61 and 81 02 2A 03 02 68 69. PER: the count 02 (X.691 20.6, 11.9.3.6), then 101 aligned A0, 01 61, 001 aligned 20, 02 2A 03, 02 68 69. UPER: 00000010 101 00000001 01100001 001 00000010 00101010 00000011 00000010 01101000 01101001 and 2 bits: 02 A0 2C 24 08 A8 0C 09 A1 A4. XER: each element named SEQUENCE, the xmlasn1typename of the CHARACTER STRING type (X.680 12.36, Table 4; X.693 8.3.1).",
+   "ber": "30153d07a00285008201613d0aa00481022a0382026869",
+   "der": "30153d07a00285008201613d0aa00481022a0382026869",
+   "oer": "010285016181022a03026869",
+   "per": "02a0016120022a03026869",
+   "uper": "02a02c2408a80c09a1a4",
+   "jer": "[{\"identification\":{\"fixed\":null},\"string-value\":\"61\"},{\"identification\":{\"syntax\":\"1.2.3\"},\"string-value\":\"6869\"}]",
+   "xer": "<List><SEQUENCE><identification><fixed /></identification><string-value>61</string-value></SEQUENCE><SEQUENCE><identification><syntax>1.2.3</syntax></identification><string-value>6869</string-value></SEQUENCE></List>",
+   "gser": "list List ::= { { identification fixed : NULL, string-value '61'H }, { identification syntax : 1.2.3, string-value '6869'H } }"
+  },
+  {
+   "type": "List",
+   "value": [],
+   "why": "An empty SEQUENCE OF. BER: 30 00. OER: 01 00. PER and UPER: a count of 0, 00.",
+   "ber": "3000",
+   "der": "3000",
+   "oer": "0100",
+   "per": "00",
+   "uper": "00",
+   "jer": "[]",
+   "xer": "<List />",
+   "gser": "list List ::= { }"
+  },
+  {
+   "type": "Choice",
+   "value": {
+    "$choice": [
+     "string",
+     {
+      "identification": {
+       "$choice": [
+        "fixed",
+        null
+       ]
+      },
+      "string-value": {
+       "$bytes": "61"
+      }
+     }
+    ]
+   },
+   "why": "A CHOICE of a CHARACTER STRING, [0] IMPLICIT, A0 constructed. BER: A0 07 { A0 02 { 85 00 }, 82 01 61 }. OER: the tag 80, then 85 01 61 (X.696 20.1). PER: the index 0 of two, a bit 0, then index 5, 101, aligned, 01010000 = 50, 01 61. UPER: 0 101 00000001 01100001 and 4 bits: 50 16 10.",
+   "ber": "a007a0028500820161",
+   "der": "a007a0028500820161",
+   "oer": "80850161",
+   "per": "500161",
+   "uper": "501610",
+   "jer": "{\"string\":{\"identification\":{\"fixed\":null},\"string-value\":\"61\"}}",
+   "xer": "<Choice><string><identification><fixed /></identification><string-value>61</string-value></string></Choice>",
+   "gser": "choice Choice ::= string : { identification fixed : NULL, string-value '61'H }"
+  },
+  {
+   "type": "Choice",
+   "value": {
+    "$choice": [
+     "number",
+     5
+    ]
+   },
+   "why": "The other alternative, [1] IMPLICIT INTEGER. BER: 81 01 05. OER: 81 01 05. PER: 1 aligned, 80, 01 05. UPER: 1 00000001 00000101 and 7 bits: 80 82 80.",
+   "ber": "810105",
+   "der": "810105",
+   "oer": "810105",
+   "per": "800105",
+   "uper": "808280",
+   "jer": "{\"number\":5}",
+   "xer": "<Choice><number>5</number></Choice>",
+   "gser": "choice Choice ::= number : 5"
+  }
+ ],
+ "decodes": [
+  {
+   "type": "CS",
+   "codec": "ber",
+   "encoded": "3d80a0808500000082036162630000",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "why": "Indefinite lengths of the CHARACTER STRING and of the identification, which BER takes (X.690 8.1.3.6) and DER does not (X.690 10.1)."
+  },
+  {
+   "type": "CS",
+   "codec": "ber",
+   "encoded": "3d0fa0028500a280040161040262630000",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "why": "The string-value constructed, of two segments, which BER takes (X.690 8.7.3) and DER does not (X.690 10.2): A2 80 { 04 01 61, 04 02 62 63 } 00 00."
+  }
+ ],
+ "errors": [
+  {
+   "type": "CS",
+   "codec": "der",
+   "operation": "decode",
+   "encoded": "3d80a0808500000082036162630000",
+   "why": "Indefinite lengths, which DER does not take (X.690 10.1)."
+  },
+  {
+   "type": "CS",
+   "codec": "der",
+   "operation": "decode",
+   "encoded": "3d0fa0028500a280040161040262630000",
+   "why": "A constructed OCTET STRING, which DER does not take (X.690 10.2)."
+  },
+  {
+   "type": "CS",
+   "codec": "ber",
+   "operation": "decode",
+   "encoded": "3d07a0028500810161",
+   "why": "A data-value-descriptor, [1], which a CHARACTER STRING never has (X.680 44.5)."
+  },
+  {
+   "type": "CS",
+   "codec": "ber",
+   "operation": "decode",
+   "encoded": "3d06a00286008200",
+   "why": "[6], which is no alternative of the identification."
+  },
+  {
+   "type": "CS",
+   "codec": "ber",
+   "operation": "decode",
+   "encoded": "1d09a00285008203616263",
+   "why": "[UNIVERSAL 29] primitive: the type is constructed."
+  },
+  {
+   "type": "CS",
+   "codec": "ber",
+   "operation": "decode",
+   "encoded": "3d09a00285008203616263ff",
+   "why": "Something after the value."
+  },
+  {
+   "type": "CS",
+   "codec": "ber",
+   "operation": "decode",
+   "encoded": "3d09a0028500820361",
+   "why": "Cut short."
+  },
+  {
+   "type": "CS",
+   "codec": "ber",
+   "operation": "decode",
+   "encoded": "3d09a0028500828fffffffffffffffff",
+   "why": "A length of the string-value of more than there is, in more octets than any length has."
+  },
+  {
+   "type": "CS",
+   "codec": "oer",
+   "operation": "decode",
+   "encoded": "8603616263",
+   "why": "The tag [6], which is no alternative of the identification (X.696 20.1)."
+  },
+  {
+   "type": "CS",
+   "codec": "oer",
+   "operation": "decode",
+   "encoded": "85",
+   "why": "Cut short before the string-value."
+  },
+  {
+   "type": "CS",
+   "codec": "oer",
+   "operation": "decode",
+   "encoded": "8584ffffffff61",
+   "why": "A length of 4294967295 octets, of which there is one."
+  },
+  {
+   "type": "CS",
+   "codec": "per",
+   "operation": "decode",
+   "encoded": "c003616263",
+   "why": "The index 6, 110, of an alternative that the identification, of six, does not have (X.691 23.6)."
+  },
+  {
+   "type": "CS",
+   "codec": "uper",
+   "operation": "decode",
+   "encoded": "e0",
+   "why": "The index 7, 111."
+  },
+  {
+   "type": "CS",
+   "codec": "per",
+   "operation": "decode",
+   "encoded": "a0c4",
+   "why": "A length of 4 fragments of 16384 octets each, of which there are none (X.691 11.9.3.8)."
+  },
+  {
+   "type": "Fixed",
+   "codec": "uper",
+   "operation": "decode",
+   "encoded": "bfff",
+   "why": "A length of 16383 octets, of which there are none."
+  },
+  {
+   "type": "Fixed",
+   "codec": "per",
+   "operation": "encode",
+   "value": {
+    "identification": {
+     "$choice": [
+      "syntax",
+      "1.2.3"
+     ]
+    },
+    "string-value": {
+     "$bytes": ""
+    }
+   },
+   "why": "An identification that is not the fixed one, which PER does not write (X.691 31.2)."
+  },
+  {
+   "type": "Fixed",
+   "codec": "oer",
+   "operation": "encode",
+   "value": {
+    "identification": {
+     "$choice": [
+      "syntax",
+      "1.2.3"
+     ]
+    },
+    "string-value": {
+     "$bytes": ""
+    }
+   },
+   "why": "The same, of OER (X.696 28.2)."
+  },
+  {
+   "type": "CS",
+   "codec": "der",
+   "operation": "encode",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    }
+   },
+   "why": "No string-value."
+  },
+  {
+   "type": "CS",
+   "codec": "jer",
+   "operation": "decode",
+   "encoded": "7b226964656e74696669636174696f6e223a7b226f74686572223a6e756c6c7d2c22737472696e672d76616c7565223a22227d",
+   "why": "An alternative the identification does not have."
+  },
+  {
+   "type": "CS",
+   "codec": "xer",
+   "operation": "decode",
+   "encoded": "3c43533e3c6964656e74696669636174696f6e3e3c6669786564202f3e3c2f6964656e74696669636174696f6e3e3c2f43533e",
+   "why": "No string-value."
+  }
+ ],
+ "constraints": [
+  {
+   "type": "Fixed",
+   "value": {
+    "identification": {
+     "$choice": [
+      "syntax",
+      "1.2.3"
+     ]
+    },
+    "string-value": {
+     "$bytes": ""
+    }
+   },
+   "ok": false,
+   "why": "WITH COMPONENTS makes the identification fixed (X.680 51.8)."
+  },
+  {
+   "type": "Fixed",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "ok": true,
+   "why": "fixed."
+  },
+  {
+   "type": "AlsoFixed",
+   "value": {
+    "identification": {
+     "$choice": [
+      "presentation-context-id",
+      5
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "ok": false,
+   "why": "presentation-context-id is absent."
+  },
+  {
+   "type": "Limited",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "ok": true,
+   "why": "A string-value of three octets."
+  },
+  {
+   "type": "Limited",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": "61626364"
+    }
+   },
+   "ok": false,
+   "why": "A string-value of four octets, of which its SIZE permits three at most."
+  },
+  {
+   "type": "Limited",
+   "value": {
+    "identification": {
+     "$choice": [
+      "syntax",
+      "1.2.3"
+     ]
+    },
+    "string-value": {
+     "$bytes": ""
+    }
+   },
+   "ok": false,
+   "why": "syntax is absent."
+  },
+  {
+   "type": "Sized",
+   "value": {
+    "identification": {
+     "$choice": [
+      "syntax",
+      "1.2.3"
+     ]
+    },
+    "string-value": {
+     "$bytes": ""
+    }
+   },
+   "ok": true,
+   "why": "A SIZE counts characters (X.680 51.5.4), which no runtime knows: it is not checked."
+  },
+  {
+   "type": "NotFixed",
+   "value": {
+    "identification": {
+     "$choice": [
+      "syntax",
+      "1.2.3"
+     ]
+    },
+    "string-value": {
+     "$bytes": ""
+    }
+   },
+   "ok": true,
+   "why": "An extensible constraint, which is not checked."
+  }
+ ]
+}

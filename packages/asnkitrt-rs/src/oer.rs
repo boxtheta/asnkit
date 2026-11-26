@@ -418,6 +418,20 @@ impl<'a> Coder<'a> {
             Kind::Sequence(members) | Kind::External(members) | Kind::Set(members) => {
                 self.encode_members(members, matches!(kind, Kind::Set(_)), value, w, depth)
             }
+            // Only the string-value if its identification is fixed, else
+            // the associated type, which has no data-value-descriptor and
+            // so no presence bitmap (X.696 28).
+            Kind::CharacterString(members) => match self.types.predefined(id) {
+                Some(identification) => {
+                    let string = crate::types::predefined_string(value, &identification)?;
+
+                    put_length(w, string.len())?;
+                    w.bytes(string);
+
+                    Ok(())
+                }
+                None => self.encode_members(members, false, value, w, depth),
+            },
             Kind::Choice(members) => self.encode_choice(members, value, w, depth),
             Kind::SequenceOf(element) | Kind::SetOf(element) => {
                 let Value::List(items) = value else {
@@ -1061,6 +1075,15 @@ impl<'a> Coder<'a> {
             Kind::Sequence(members) | Kind::External(members) | Kind::Set(members) => {
                 self.decode_members(members, matches!(kind, Kind::Set(_)), r, depth)
             }
+            Kind::CharacterString(members) => match self.types.predefined(id) {
+                Some(identification) => {
+                    let length = get_length(r)?;
+                    let string = r.octets(length)?;
+
+                    Ok(crate::types::predefined_value(identification, string))
+                }
+                None => self.decode_members(members, false, r, depth),
+            },
             Kind::Choice(members) => self.decode_choice(members, r, depth),
             Kind::SequenceOf(element) | Kind::SetOf(element) => {
                 let length = get_unsigned(r)?;

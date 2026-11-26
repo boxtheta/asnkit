@@ -147,7 +147,8 @@ tells what each codec reads.
   let the codecs encode and decode the selected values. Fallback types
   and runtime load-time overrides are not implemented.
 
-- The Rust runtime does not support `CHARACTER STRING`. Bounds of
+- The runtimes for Python and the JVM do not support `CHARACTER
+  STRING` yet, and refuse a specification that has one. Bounds of
   constraints of more than 128 bits need its feature `bigint`, which is
   on by default and needs `std`. Anything unsupported returns an error;
   it never produces a wrong value.

@@ -375,6 +375,7 @@ impl<'a> Generator<'a> {
         let result = match self.kind(concrete) {
             Kind::Real => Err("REAL"),
             Kind::External(_) => Err("EXTERNAL"),
+            Kind::CharacterString(_) => Err("CHARACTER STRING"),
             Kind::Date | Kind::TimeOfDay | Kind::DateTime => Err("DATE, TIME-OF-DAY and DATE-TIME"),
             Kind::Duration => Err("DURATION"),
             Kind::Sequence(members) | Kind::Set(members) | Kind::Choice(members) => members
@@ -657,6 +658,7 @@ impl<'a> Generator<'a> {
             }
             Kind::Real
             | Kind::External(_)
+            | Kind::CharacterString(_)
             | Kind::Date
             | Kind::TimeOfDay
             | Kind::DateTime

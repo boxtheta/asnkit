@@ -23,6 +23,10 @@ use shapes::Asn1Type;
 mod foo;
 #[rustfmt::skip]
 #[allow(dead_code)]
+#[path = "generated/character_string.rs"]
+mod character_string;
+#[rustfmt::skip]
+#[allow(dead_code)]
 #[path = "generated/otps.rs"]
 mod otps;
 #[rustfmt::skip]
@@ -71,6 +75,11 @@ fn the_generated_files_are_current() {
             integer: Integer::Big,
             ..Options::default()
         },
+    );
+    is_current(
+        "../../tests/files/character_string.asni",
+        "tests/generated/character_string.rs",
+        Options::default(),
     );
     is_current(
         "tests/generated/otps.asni",
@@ -565,4 +574,65 @@ fn named_numbers_are_constants() {
     };
 
     comes_back(&value);
+}
+
+/// A CHARACTER STRING is a struct of its associated type (X.680 44.5),
+/// of its `identification`, an enum, and its `string-value`, and comes
+/// back as it was with each codec.
+#[test]
+fn a_character_string_comes_back() {
+    use asnkitrt::serde_value::OctetString;
+    use character_string::{
+        Asn1Type as _, Fixed, FixedIdentification, Members, MembersMandatory,
+        MembersMandatoryIdentification, MembersMaybe, MembersMaybeIdentification,
+        MembersMaybeIdentificationSyntaxes, MembersUsual, MembersUsualIdentification,
+    };
+
+    let value = Members {
+        mandatory: MembersMandatory {
+            identification: MembersMandatoryIdentification::Fixed(()),
+            string_value: OctetString(b"a".to_vec()),
+        },
+        maybe: Some(MembersMaybe {
+            identification: MembersMaybeIdentification::Syntaxes(
+                MembersMaybeIdentificationSyntaxes {
+                    r#abstract: "1.2".parse().unwrap(),
+                    transfer: "1.3".parse().unwrap(),
+                },
+            ),
+            string_value: OctetString(Vec::new()),
+        }),
+        usual: Some(MembersUsual {
+            identification: MembersUsualIdentification::PresentationContextId(5),
+            string_value: OctetString(b"b".to_vec()),
+        }),
+        fixed: Some(Fixed {
+            identification: FixedIdentification::Fixed(()),
+            string_value: OctetString(b"c".to_vec()),
+        }),
+    };
+
+    for codec in CODECS {
+        let specification = character_string::load(codec).unwrap();
+        let encoded = value
+            .encode(&specification)
+            .unwrap_or_else(|error| panic!("{codec:?}: {error}"));
+
+        assert_eq!(
+            Members::decode(&specification, &encoded).unwrap(),
+            value,
+            "{codec:?}"
+        );
+        value.check_constraints(&specification).unwrap();
+    }
+
+    // Of the type Fixed, PER writes only the string-value (X.691 31.2).
+    let fixed = value.fixed.clone().unwrap();
+
+    assert_eq!(
+        fixed
+            .encode(&character_string::load(Codec::Per).unwrap())
+            .unwrap(),
+        [0x01, b'c']
+    );
 }

@@ -44,8 +44,8 @@
 //!
 //! # What is not done
 //!
-//! `ANY` in JER and XER, which need its type, and the types `EMBEDDED
-//! PDV` and `CHARACTER STRING`.
+//! `ANY` in JER and XER, which need its type, and the type `EMBEDDED
+//! PDV`.
 
 #![no_std]
 #![forbid(unsafe_code)]

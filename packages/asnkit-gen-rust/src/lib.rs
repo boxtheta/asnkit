@@ -388,7 +388,10 @@ pub fn components(types: &Types) -> Vec<usize> {
         .nodes
         .iter()
         .map(|node| match &node.kind {
-            Kind::Sequence(members) | Kind::Set(members) | Kind::Choice(members) => members
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::Choice(members)
+            | Kind::CharacterString(members) => members
                 .all()
                 .map(|member| types.nodes[member.ty].concrete)
                 .collect(),
@@ -637,7 +640,8 @@ impl<'a> Generator<'a> {
 
                 format!("Vec<{element}>")
             }
-            Kind::Sequence(members) | Kind::Set(members) => {
+            // As its associated type (X.680 44.5).
+            Kind::Sequence(members) | Kind::Set(members) | Kind::CharacterString(members) => {
                 let name = self.claim(context.to_string());
 
                 self.names.insert(id, name.clone());
@@ -895,7 +899,7 @@ impl<'a> Generator<'a> {
         let kind = self.types.nodes[id].kind.clone();
 
         match kind {
-            Kind::Sequence(members) | Kind::Set(members) => {
+            Kind::Sequence(members) | Kind::Set(members) | Kind::CharacterString(members) => {
                 self.structure(id, &name, &members, named, 0)
             }
             Kind::Choice(members) => self.choice(id, &name, &members, named, 0),

@@ -33,5 +33,4 @@ fuzz/target/x86_64-unknown-linux-gnu/release/compile_types fuzz/artifacts/compil
 ```
 
 What it found is tested in `tests/fuzzed.rs`. With `ASNKIT_FUZZ_STRICT`,
-what the Rust runtime is known not to support passes: `CHARACTER STRING`
-and `EMBEDDED PDV`.
+what the Rust runtime is known not to support passes: `EMBEDDED PDV`.

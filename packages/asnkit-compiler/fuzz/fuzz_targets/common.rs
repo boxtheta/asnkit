@@ -44,8 +44,8 @@ pub fn compile_and_load(text: String) {
         if let Err(error) = lower(&spec, codec, false, false) {
             let error = format!("{error:?}");
 
-            // CHARACTER STRING and EMBEDDED PDV, which the Rust runtime
-            // does not support, as the README tells.
+            // EMBEDDED PDV, which the Rust runtime does not support, as
+            // the README tells.
             if strict() && !error.contains("A type is not supported.") {
                 panic!("the runtime cannot lower for {codec:?} what the compiler made: {error}");
             }

@@ -297,7 +297,10 @@ fn type_object_identifiers(types: &Types, id: TypeId, value: &mut Value<'_>, dep
             }
         }
         (
-            Kind::Sequence(members) | Kind::Set(members) | Kind::External(members),
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members),
             Value::Map(map),
         ) => {
             let member_of = |name: &str| {

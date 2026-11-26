@@ -773,7 +773,12 @@ fn is_primitive_or_constructed(kind: &Kind) -> bool {
 fn allows_indefinite(kind: &Kind) -> bool {
     matches!(
         kind,
-        Kind::Sequence(_) | Kind::Set(_) | Kind::External(_) | Kind::SequenceOf(_) | Kind::SetOf(_)
+        Kind::Sequence(_)
+            | Kind::Set(_)
+            | Kind::External(_)
+            | Kind::CharacterString(_)
+            | Kind::SequenceOf(_)
+            | Kind::SetOf(_)
     )
 }
 
@@ -913,9 +918,13 @@ impl<'a> Coder<'a> {
         depth: usize,
     ) -> Result<()> {
         match (kind, value) {
-            (Kind::Sequence(members) | Kind::External(members) | Kind::Set(members), _) => {
-                self.encode_members(members, matches!(kind, Kind::Set(_)), value, out, depth)
-            }
+            (
+                Kind::Sequence(members)
+                | Kind::External(members)
+                | Kind::CharacterString(members)
+                | Kind::Set(members),
+                _,
+            ) => self.encode_members(members, matches!(kind, Kind::Set(_)), value, out, depth),
             (Kind::SequenceOf(element) | Kind::SetOf(element), _) => {
                 self.encode_elements(*element, matches!(kind, Kind::SetOf(_)), value, out, depth)
             }
@@ -1073,6 +1082,7 @@ impl<'a> Coder<'a> {
             // See `encode_content`.
             Kind::Sequence(_)
             | Kind::External(_)
+            | Kind::CharacterString(_)
             | Kind::Set(_)
             | Kind::SequenceOf(_)
             | Kind::SetOf(_)
@@ -1318,8 +1328,10 @@ impl<'a> Coder<'a> {
             return if alternatives && constructed {
                 self.decode_constructed(kind, data, start, length, depth)
                     .map(Some)
-            } else if let Kind::Sequence(members) | Kind::External(members) | Kind::Set(members) =
-                kind
+            } else if let Kind::Sequence(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members)
+            | Kind::Set(members) = kind
             {
                 let end = length.map(|length| start + length);
                 // Nothing in it is after its end.
@@ -1523,6 +1535,7 @@ impl<'a> Coder<'a> {
             }
             Kind::Sequence(_)
             | Kind::External(_)
+            | Kind::CharacterString(_)
             | Kind::Set(_)
             | Kind::SequenceOf(_)
             | Kind::SetOf(_) => decode_error("Members are decoded elsewhere.", offset),

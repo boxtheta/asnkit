@@ -280,7 +280,10 @@ impl<'a> Coder<'a> {
 
                 element.children.push(Element::new(value));
             }
-            Kind::Sequence(members) | Kind::Set(members) | Kind::External(members) => {
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members) => {
                 let Value::Map(map) = value else {
                     return encode_error("Expected data of type dict.");
                 };
@@ -546,7 +549,10 @@ impl<'a> Coder<'a> {
                     None => decode_error("Expected an enumeration value."),
                 }
             }
-            Kind::Sequence(members) | Kind::Set(members) | Kind::External(members) => {
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members) => {
                 let mut map = Vec::new();
 
                 for member in members.all() {

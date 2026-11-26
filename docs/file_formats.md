@@ -727,6 +727,7 @@ after. These are the names a `BuiltinType` can have:
 | `VisibleString` | 26 |
 | `GeneralString` | 27 |
 | `UniversalString` | 28 |
+| `CHARACTER STRING` | 29, constructed |
 | `BMPString` | 30 |
 | `DATE` | 31 |
 | `TIME-OF-DAY` | 32 |
@@ -739,8 +740,8 @@ after. These are the names a `BuiltinType` can have:
 `SEQUENCE OF` 16, and `SET` and `SET OF` 17, all constructed. A
 `CHOICE` has none.
 
-A `BuiltinType` with any other name, as `CHARACTER STRING` or
-`EMBEDDED PDV`, is not supported.
+A `BuiltinType` with any other name, as `EMBEDDED PDV`, is not
+supported.
 
 The characters of `TeletexString`, `VideotexString`, `GraphicString`,
 `GeneralString` and `ObjectDescriptor` are written as one byte each,
@@ -783,6 +784,41 @@ EXTERNAL ::= [UNIVERSAL 8] IMPLICIT SEQUENCE {
 
 Its value is one of that type. `single-ASN1-type` is an open type, as
 [Finding a type](#finding-a-type) tells.
+
+`CHARACTER STRING` is encoded as its associated type (X.680 44.5), in
+an environment of `AUTOMATIC TAGS`, but for its
+`data-value-descriptor`, which is always absent, by BER, DER, JER, XER
+and GSER (X.690 8.24, X.697 39, X.693 8.3.1):
+
+```text
+CHARACTER STRING ::= [UNIVERSAL 29] IMPLICIT SEQUENCE {
+    identification        [0] EXPLICIT CHOICE {
+        syntaxes                [0] IMPLICIT SEQUENCE {
+            abstract            [0] IMPLICIT OBJECT IDENTIFIER,
+            transfer            [1] IMPLICIT OBJECT IDENTIFIER },
+        syntax                  [1] IMPLICIT OBJECT IDENTIFIER,
+        presentation-context-id [2] IMPLICIT INTEGER,
+        context-negotiation     [3] IMPLICIT SEQUENCE {
+            presentation-context-id [0] IMPLICIT INTEGER,
+            transfer-syntax         [1] IMPLICIT OBJECT IDENTIFIER },
+        transfer-syntax         [4] IMPLICIT OBJECT IDENTIFIER,
+        fixed                   [5] IMPLICIT NULL },
+    string-value          [2] IMPLICIT OCTET STRING
+}
+```
+
+Its value is one of that type, with no `data-value-descriptor`, and a
+decoder rejects one, `[1]`. PER, UPER and OER encode that type, which
+has no bit-map of the members that are there (X.691 31.3, X.696 28.3),
+but if the `with_components` of the type, not extensible, makes
+`fixed` the alternative of `identification` in each of its
+alternatives, with `PRESENT` or with every other alternative `ABSENT`:
+they then encode only the `string-value`, as an `OCTET STRING` with no
+size (X.691 31.2, X.696 28.2), and a decoder gives `fixed` as the
+`identification`. An encoder rejects a value of such a type with
+another `identification`. In XER, the elements of a `SEQUENCE OF` or a
+`SET OF` of a `CHARACTER STRING` with no name are named `SEQUENCE`
+(X.680 12.36).
 
 An `ANY` is encoded as the open type that took its place in ASN.1, as
 [Finding a type](#finding-a-type) tells: its value is the bytes of the
@@ -955,7 +991,7 @@ and the member then has to be there.
 
 | Type of the member | `default` | Value |
 |---|---|---|
-| any | `Null` | No default. So a `NULL` with a default has none. |
+| any | `Null` | No default. So a `NULL` with a default has none. In a `NamedValue`, a `SequenceValue` or a list, it is the value of a `NULL`. |
 | `BOOLEAN` | `true` or `false` | The boolean. |
 | `INTEGER` | an integer, also a bignum | The integer. |
 | `REAL` | a floating point number or an integer | The number. |
@@ -963,6 +999,7 @@ and the member then has to be there.
 | `ENUMERATED` | `Identifier` | The item with that name, or its number if the runtime is told to give numbers. |
 | `BIT STRING` | `BinaryString` | The bits, as many as there are digits. |
 | `OCTET STRING` | `HexString` | The bytes. An odd number of digits has a `0` added. |
+| `OBJECT IDENTIFIER` | a list of integers | The object identifier of those arcs. |
 | character strings | a text string | The text. |
 | `CHOICE` | `NamedValue` | The alternative with its name, with the value as this table says. |
 | `SEQUENCE`, `SET` | `SequenceValue` | The members it names, with their values as this table says. |
@@ -1138,24 +1175,25 @@ if instead the mantissa is in -9007199254740991 to 9007199254740991
 and the exponent in -1074 to 971. Only OER uses this, as X.696 says.
 
 `containing` and `table` are not looked at by any codec, and
-`with_component` and `with_components`, but for a `REAL` in OER,
-only by a constraints checker.
+`with_component` and `with_components`, but for a `REAL` in OER and
+a `CHARACTER STRING` in PER, UPER and OER, only by a constraints
+checker.
 
 This is what each codec uses:
 
 | Codec | What is used |
 |---|---|
 | BER, DER, XER | Nothing. |
-| PER, UPER | The range of an `INTEGER`, with an upper and a lower bound, or a lower bound only (X.691 13.2). The size of a `BIT STRING`, an `OCTET STRING`, a `SEQUENCE OF` and a `SET OF`. The size and the permitted alphabet of the strings of a known multiplier: `NumericString`, `PrintableString`, `VisibleString`, `IA5String`, `BMPString` and `UniversalString` (X.691 30.1). If a size or a range is extensible, and then a value outside its root is encoded as if there was no constraint (13.1, 16.6, 17.3, 20.4, 30.4). Every value is outside a root with no value, as that of `INTEGER (5..1, ...)`, and one decoded as in it is rejected. A value outside the bounds of a size or a range that is not extensible is rejected; one between them that is not in the root, as 3 of `INTEGER (1..2 \| 4..5)`, is encoded, and only a constraints checker rejects it. |
-| OER | The range of an `INTEGER` that is not extensible, which tells how many bytes it takes (X.696 8.2.1, 10). A size of one value only, and not extensible, of a `BIT STRING`, an `OCTET STRING` and the strings of a known multiplier, which is then not written (X.696 27.2). A string of a known multiplier is one of those of PER, which `UTF8String` is not. If a `REAL` is IEEE 754. |
+| PER, UPER | The range of an `INTEGER`, with an upper and a lower bound, or a lower bound only (X.691 13.2). The size of a `BIT STRING`, an `OCTET STRING`, a `SEQUENCE OF` and a `SET OF`. The size and the permitted alphabet of the strings of a known multiplier: `NumericString`, `PrintableString`, `VisibleString`, `IA5String`, `BMPString` and `UniversalString` (X.691 30.1). If a size or a range is extensible, and then a value outside its root is encoded as if there was no constraint (13.1, 16.6, 17.3, 20.4, 30.4). Every value is outside a root with no value, as that of `INTEGER (5..1, ...)`, and one decoded as in it is rejected. A value outside the bounds of a size or a range that is not extensible is rejected; one between them that is not in the root, as 3 of `INTEGER (1..2 \| 4..5)`, is encoded, and only a constraints checker rejects it. The `with_components` of a `CHARACTER STRING` that fixes its `identification` (X.691 31.1). |
+| OER | The range of an `INTEGER` that is not extensible, which tells how many bytes it takes (X.696 8.2.1, 10). A size of one value only, and not extensible, of a `BIT STRING`, an `OCTET STRING` and the strings of a known multiplier, which is then not written (X.696 27.2). A string of a known multiplier is one of those of PER, which `UTF8String` is not. If a `REAL` is IEEE 754. The `with_components` of a `CHARACTER STRING` that fixes its `identification` (X.696 28.1). |
 | JER | A size of one value only of a `BIT STRING`, which is then not written. |
 
 A runtime with a constraints checker checks the sizes
 of strings, OCTET STRINGs, BIT STRINGs and SEQUENCE OFs, the range of
 an INTEGER, the permitted alphabet of a string, that the name of
 an alternative is one of the CHOICE, also in a member, and the inner
-type constraints of the `SEQUENCE`, `SET`, `CHOICE`, `SEQUENCE OF`
-and `SET OF` types. A size or a
+type constraints of the `SEQUENCE`, `SET`, `CHOICE`, `SEQUENCE OF`,
+`SET OF` and `CHARACTER STRING` types. A size or a
 range is checked against each of the values and ranges of its root,
 and not at all if it is extensible. A string with no permitted
 alphabet of its own has to have the characters of its kind:
@@ -1181,7 +1219,7 @@ alphabet of its own has to have the characters of its kind:
 | OCTET STRING | bytes |
 | OBJECT IDENTIFIER | text, as `1.2.3` |
 | ENUMERATED | text with the name, or a number if the runtime is told to |
-| SEQUENCE, SET and EXTERNAL | the members that are there, by name |
+| SEQUENCE, SET, EXTERNAL and CHARACTER STRING | the members that are there, by name |
 | SEQUENCE OF and SET OF | a list |
 | CHOICE | the name of the alternative and its value |
 | character strings | text |

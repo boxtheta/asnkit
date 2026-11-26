@@ -148,7 +148,9 @@ codec that is not compiled in.
 ## Limitations
 
 Not supported: `ANY` in JER and XER, which need its type, and the
-types `EMBEDDED PDV` and `CHARACTER STRING`. Without the feature
+type `EMBEDDED PDV`. The `SIZE` of a `CHARACTER STRING` counts the
+characters of its character abstract syntax, which the runtime does not
+know, and is not checked. Without the feature
 `bigint`, a specification with a bound of a constraint of more than 128
 bits is not loaded, and a `DURATION` with a time element of more than
 128 bits is not encoded in PER or OER; an `INTEGER` of any size is

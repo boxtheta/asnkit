@@ -1147,6 +1147,18 @@ impl<'a> Coder<'a> {
             Kind::Sequence(members) | Kind::External(members) | Kind::Set(members) => {
                 self.encode_members(members, matches!(kind, Kind::Set(_)), value, w, depth)
             }
+            // Only the string-value, as an OCTET STRING with no
+            // constraint, if its identification is fixed, else the
+            // associated type, which has no data-value-descriptor and so
+            // no bit-map of what is there (X.691 31).
+            Kind::CharacterString(members) => match self.types.predefined(id) {
+                Some(identification) => {
+                    let string = crate::types::predefined_string(value, &identification)?;
+
+                    self.encode_unbound_octets(string, w)
+                }
+                None => self.encode_members(members, false, value, w, depth),
+            },
             Kind::Choice(members) => self.encode_choice(members, value, w, depth),
             Kind::SequenceOf(element) | Kind::SetOf(element) => {
                 let Value::List(items) = value else {
@@ -1846,6 +1858,14 @@ impl<'a> Coder<'a> {
             Kind::Sequence(members) | Kind::External(members) | Kind::Set(members) => {
                 self.decode_members(members, matches!(kind, Kind::Set(_)), r, depth)
             }
+            Kind::CharacterString(members) => match self.types.predefined(id) {
+                Some(identification) => {
+                    let string = self.decode_unbound_octets(r)?;
+
+                    Ok(crate::types::predefined_value(identification, string))
+                }
+                None => self.decode_members(members, false, r, depth),
+            },
             Kind::Choice(members) => self.decode_choice(members, r, depth),
             Kind::SequenceOf(element) | Kind::SetOf(element) => {
                 self.decode_array(*element, size, r, depth)

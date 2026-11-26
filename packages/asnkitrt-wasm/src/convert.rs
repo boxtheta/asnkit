@@ -324,7 +324,10 @@ impl<'a> Converter<'a> {
                 }
                 None => self.untyped(value, depth),
             },
-            Kind::Sequence(members) | Kind::Set(members) | Kind::External(members)
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members)
                 if matches!(value, Js::Object(_)) =>
             {
                 let mut slots: Vec<Option<(Cow<'a, str>, Value<'a>)>> = Vec::new();
