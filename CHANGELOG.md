@@ -174,6 +174,12 @@ security fixes.
   1000 members, which an earlier limit of 65 536 members in all refused,
   compile. `COMPONENTS OF` of a type given actual parameters is taken
   in 64 levels deep at most, and deeper is an error that names it.
+- A value given for a dummy value is written in each default it is in:
+  in all the types given actual parameters, 4 194 304 parts of values at
+  most, an integer or a value in braces with what is in it each a part,
+  are so written, and more is an error that names the limit, met as they
+  are written. A type of 6000 members `DEFAULT d` given 6000 integers
+  for `d` ran out of memory and aborted.
 - `asnkit-compiler` works on a thread of its own, with 64 MiB of stack,
   so that a caller needs no more than a thread of 2 MiB has, but in
   WebAssembly. Ways of values or types that each name the next are

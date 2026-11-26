@@ -648,6 +648,7 @@ fn compile_all_here(
         dropped_fields: Vec::new(),
         instantiated: None,
         ends: Default::default(),
+        written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
     };
 
     compiler.resolve().map_err(compile_error)?;

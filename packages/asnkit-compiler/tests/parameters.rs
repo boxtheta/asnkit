@@ -200,3 +200,39 @@ fn a_value_in_braces_given_for_a_dummy_value_is_read_by_its_governor() {
         .unwrap_or_else(|error| panic!("{given}: {error}"));
     }
 }
+
+/// A value given for a dummy value is written in each default it is in,
+/// which is what a compiled specification has, and has a limit, of the
+/// parts of the values so written in all the types given actual
+/// parameters: 6000 members `DEFAULT d` given 6000 integers for `d` ran
+/// out of memory. Fewer compile, and more is an error that names the
+/// limit, which is met as the values are written, before more is.
+#[test]
+fn values_given_for_dummy_values_in_many_defaults_have_a_limit() {
+    let instance = |members: usize, items: usize| {
+        let defaults: Vec<String> = (0..members)
+            .map(|at| format!("m{at} T DEFAULT d"))
+            .collect();
+
+        module(&format!(
+            "P {{T, T:d}} ::= SEQUENCE {{ {} }}\nX ::= P {{SEQUENCE OF INTEGER, {{ {} }}}}",
+            defaults.join(", "),
+            vec!["1"; items].join(", ")
+        ))
+    };
+
+    // 4096 parts of 1024 values each, 4 194 304 in all.
+    assert!(compile(&instance(4, 1023)).is_ok());
+
+    let Err(error) = compile(&instance(4097, 1023)) else {
+        panic!("4097 defaults of 1024 parts each compiled");
+    };
+
+    assert!(
+        error.message.starts_with(
+            "The types given actual parameters put more than 4194304 parts of values, integers \
+             and values in braces with what is in them, in the place of dummy values in defaults"
+        ),
+        "{error}"
+    );
+}

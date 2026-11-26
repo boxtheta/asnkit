@@ -209,7 +209,19 @@ pub struct Compiler {
     /// The value assignment each value assignment that names another comes
     /// to, by module and place, followed once (`value_end()`).
     pub ends: std::cell::RefCell<HashMap<Found, Found>>,
+    /// How many more parts of values may be put in the place of dummy
+    /// values in defaults, in all the types given actual parameters, or
+    /// `None` once more were (`WRITTEN_DEFAULTS`).
+    pub written_defaults: std::cell::Cell<Option<usize>>,
 }
+
+/// How many parts of values, as an integer or a value in braces with
+/// what is in it, are put in the place of dummy values in defaults at
+/// most, in all the types of a specification given actual parameters, as
+/// a value given for a dummy value is written in each default it is in:
+/// a type of 6000 members each `DEFAULT d`, given 6000 integers for `d`,
+/// writes 36 million, more than there is memory for.
+pub(crate) const WRITTEN_DEFAULTS: usize = 1 << 22;
 
 /// Where an assignment is found: the module and its place among the
 /// assignments of its kind.
@@ -1423,6 +1435,7 @@ fn dummy_to_actual_type(
     actual_parameters: &[Value],
     defaults: &[Value],
     given: &dyn Fn(&Type, &Value) -> Option<Value>,
+    left: &std::cell::Cell<Option<usize>>,
 ) {
     if let Some(members) = members_of(type_) {
         // Of the members, and of those of extension addition groups, the
@@ -1450,21 +1463,20 @@ fn dummy_to_actual_type(
                 actual_parameters,
                 defaults,
                 given,
+                left,
             );
 
             if let Some(default) = member.default.as_mut() {
-                let before = default.clone();
+                let mut replaced = false;
 
                 for (dummy, actual) in dummy_parameters.iter().zip(defaults) {
                     // A dummy value is written in lower case (X.683 8.3).
                     if dummy.starts_with(|c: char| c.is_ascii_lowercase()) {
-                        replace_in_value(default, dummy, actual);
+                        replaced |= replace_in_value(default, dummy, actual, left);
                     }
                 }
 
-                if *default != before
-                    && let Some(made) = given(&member.type_, default)
-                {
+                if replaced && let Some(made) = given(&member.type_, default) {
                     *default = made;
                 }
             }
@@ -1476,6 +1488,7 @@ fn dummy_to_actual_type(
             actual_parameters,
             defaults,
             given,
+            left,
         );
     }
 
@@ -1509,23 +1522,61 @@ fn dummy_to_actual_type(
 }
 
 /// Puts an actual value in the place of a dummy one in a value, as a
-/// default, and in what is in its braces.
-fn replace_in_value(value: &mut Value, dummy: &str, actual: &Value) {
+/// default, and in what is in its braces, while as many parts of values as
+/// it has are `left` to put (`WRITTEN_DEFAULTS`), and tells if it did.
+fn replace_in_value(
+    value: &mut Value,
+    dummy: &str,
+    actual: &Value,
+    left: &std::cell::Cell<Option<usize>>,
+) -> bool {
     match value {
-        Value::Identifier(name) if name == dummy => *value = actual.clone(),
-        Value::List(items) => {
-            for item in items.iter_mut() {
-                replace_in_value(item, dummy, actual);
+        Value::Identifier(name) if name == dummy => {
+            let parts = parts_of(actual);
+
+            match left.get() {
+                Some(count) if count >= parts => {
+                    left.set(Some(count - parts));
+                    *value = actual.clone();
+
+                    true
+                }
+                _ => {
+                    left.set(None);
+
+                    false
+                }
             }
         }
-        Value::NamedValue(_, inner) => replace_in_value(inner, dummy, actual),
-        Value::SequenceValue(members) => {
-            for (_, inner) in members.iter_mut() {
-                replace_in_value(inner, dummy, actual);
-            }
-        }
-        _ => {}
+        Value::List(items) => items.iter_mut().fold(false, |done, item| {
+            replace_in_value(item, dummy, actual, left) | done
+        }),
+        Value::NamedValue(_, inner) => replace_in_value(inner, dummy, actual, left),
+        Value::SequenceValue(members) => members.iter_mut().fold(false, |done, (_, inner)| {
+            replace_in_value(inner, dummy, actual, left) | done
+        }),
+        _ => false,
     }
+}
+
+/// How many parts a value has: itself, and what is in its braces, without
+/// going deeper on the stack than it was read.
+fn parts_of(value: &Value) -> usize {
+    let mut count = 0;
+    let mut stack = vec![value];
+
+    while let Some(value) = stack.pop() {
+        count += 1;
+
+        match value {
+            Value::List(items) => stack.extend(items),
+            Value::NamedValue(_, inner) => stack.push(inner),
+            Value::SequenceValue(members) => stack.extend(members.iter().map(|(_, inner)| inner)),
+            _ => {}
+        }
+    }
+
+    count
 }
 
 /// Puts the actual parameter in the place of a dummy one in a constraint
@@ -1711,7 +1762,20 @@ impl Compiler {
             &actual_parameters,
             &defaults,
             &given,
+            &self.written_defaults,
         );
+
+        if self.written_defaults.get().is_none() {
+            return Err(format!(
+                "The types given actual parameters put more than {WRITTEN_DEFAULTS} parts of \
+                 values, integers and values in braces with what is in them, in the place of \
+                 dummy values in defaults, as each default has the value given, which is a \
+                 limit of the compiler, at '{used_name}' given actual parameters in type \
+                 '{type_name}' in module '{}'",
+                self.modules[module].name
+            ));
+        }
+
         self.parameterization_step_1_type(&mut copy, type_name, parameterized_module, depth + 1)?;
         update(type_, &copy);
 
@@ -2310,6 +2374,7 @@ mod tests {
         let (tree, _) = crate::parse_tree(&crate::Input::String(SPECIFICATION.into())).unwrap();
         let mut compiler = Compiler {
             ends: Default::default(),
+            written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
             modules: tree.modules,
             files: None,
             dropped_fields: Vec::new(),
