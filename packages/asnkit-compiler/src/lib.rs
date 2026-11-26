@@ -368,6 +368,16 @@ fn parse_tree_here(input: &Input) -> Result<(ast::SyntaxTree, Option<Vec<String>
         }
     };
 
+    if let Some((offset, number)) = source::number_with_zeros(&stripped) {
+        let (source, line, column, _) = locator.locate_error(offset);
+
+        return Err(parse_error(format!(
+            "The number '{number}' has a zero before its other digits, which a number does not \
+             have (X.680 12.8), {}at line {line}, column {column}.",
+            where_(source)
+        )));
+    }
+
     let mut grammar_input = grammar::make_input(&stripped, locator.clone());
     grammar::reset_failures();
 

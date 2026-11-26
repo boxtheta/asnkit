@@ -114,6 +114,68 @@ pub fn ignore_comments(string: &str) -> Result<(String, Vec<PragmaComment>), Com
     Ok((out, pragmas))
 }
 
+/// The first number with a zero before its other digits, as `007`, which
+/// a number does not have (X.680 12.8), nor the integer part of a real
+/// number (12.9), with its offset, in a text without comments. Strings,
+/// bit strings and hexadecimal strings, names, the fraction of a real
+/// number and its exponent are not numbers.
+pub fn number_with_zeros(text: &str) -> Option<(usize, &str)> {
+    let bytes = text.as_bytes();
+    let digits = |from: usize| {
+        from + bytes[from..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count()
+    };
+    let mut at = 0;
+
+    while at < bytes.len() {
+        match bytes[at] {
+            // A string ends at the next quote, and two quotes in it are
+            // a string ended and another begun.
+            quote @ (b'"' | b'\'') => {
+                at += 1;
+                at += bytes[at..]
+                    .iter()
+                    .position(|b| *b == quote)
+                    .map_or(bytes.len(), |end| end + 1);
+            }
+            b if b.is_ascii_alphabetic() => {
+                at += bytes[at..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_alphanumeric() || **b == b'-')
+                    .count();
+            }
+            b if b.is_ascii_digit() => {
+                let end = digits(at);
+
+                if bytes[at] == b'0' && end - at > 1 {
+                    return Some((at, &text[at..end]));
+                }
+
+                at = end;
+
+                // A fraction, and an exponent, of any digits.
+                if bytes.get(at) == Some(&b'.') && bytes.get(at + 1).is_some_and(u8::is_ascii_digit)
+                {
+                    at = digits(at + 1);
+                }
+
+                if matches!(bytes.get(at), Some(b'e' | b'E')) {
+                    let sign = usize::from(matches!(bytes.get(at + 1), Some(b'+' | b'-')));
+
+                    if bytes.get(at + 1 + sign).is_some_and(u8::is_ascii_digit) {
+                        at = digits(at + 1 + sign);
+                    }
+                }
+            }
+            _ => at += 1,
+        }
+    }
+
+    None
+}
+
 /// Tells where in the files an offset in the string of all of them, one
 /// after the other with a line break between, is.
 #[derive(Debug)]

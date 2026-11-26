@@ -17,36 +17,48 @@ fn module(types: &str) -> Input {
 }
 
 #[test]
-fn numbers_with_zeros_before_them_are_the_numbers() {
+fn numbers_with_zeros_before_them_are_an_error() {
     // A number of a tag, of an object identifier, of a named number or
-    // bit and of an enumeration panicked with zeros before it, which
-    // values have always taken as int() of Python does.
+    // bit and of an enumeration panicked with zeros before it, and was
+    // then taken as int() of Python takes it. A number has no zero before
+    // its other digits (X.680 12.8), nor has the integer part of a real
+    // number (12.9): each is a parse error, with no panic.
     for (zeros, number) in [
-        ("A ::= [00] INTEGER", "A ::= [0] INTEGER"),
-        (
-            "A ::= [APPLICATION 007] INTEGER",
-            "A ::= [APPLICATION 7] INTEGER",
-        ),
-        (
-            "id OBJECT IDENTIFIER ::= { 1 3 6 1 04 1 }",
-            "id OBJECT IDENTIFIER ::= { 1 3 6 1 4 1 }",
-        ),
-        (
-            "A ::= INTEGER { a(01), b(-02) }",
-            "A ::= INTEGER { a(1), b(-2) }",
-        ),
-        (
-            "A ::= BIT STRING { a(00), b(03) }",
-            "A ::= BIT STRING { a(0), b(3) }",
-        ),
-        ("A ::= ENUMERATED { a(010) }", "A ::= ENUMERATED { a(10) }"),
+        ("A ::= [00] INTEGER", "00"),
+        ("A ::= [APPLICATION 007] INTEGER", "007"),
+        ("id OBJECT IDENTIFIER ::= { 1 3 6 1 04 1 }", "04"),
+        ("A ::= INTEGER { a(01), b(-02) }", "01"),
+        ("A ::= INTEGER { a(1), b(-02) }", "02"),
+        ("A ::= INTEGER { m(-00) }", "00"),
+        ("A ::= BIT STRING { a(00), b(03) }", "00"),
+        ("A ::= ENUMERATED { a(010) }", "010"),
+        ("x INTEGER ::= 007", "007"),
+        ("A ::= INTEGER (00..5)", "00"),
+        ("A ::= INTEGER (0..05)", "05"),
+        ("A ::= OCTET STRING (SIZE (01))", "01"),
+        ("x REAL ::= 01.5", "01"),
+        ("x REAL ::= { mantissa 01, base 2, exponent 0 }", "01"),
     ] {
-        assert_eq!(
-            compile(&module(zeros)).unwrap(),
-            compile(&module(number)).unwrap(),
-            "{zeros}"
+        let error = compile(&module(zeros)).unwrap_err();
+
+        assert_eq!(error.kind, "ParseError", "{zeros}");
+        assert!(
+            error.message.starts_with(&format!(
+                "The number '{number}' has a zero before its other digits, which a number does \
+                 not have (X.680 12.8), at line 2, column "
+            )),
+            "{zeros}: {}",
+            error.message
         );
     }
+
+    // Zero alone, a fraction, an exponent, a string and a comment may.
+    compile(&module(
+        "x REAL ::= 0.05\ny REAL ::= 1.5e05\nz REAL ::= 1.0e-07\nA ::= INTEGER (0..10)\n\
+         s IA5String ::= \"007\"\nb BIT STRING ::= '0011'B -- 007\nh OCTET STRING ::= '0A'H\n\
+         a-07 INTEGER ::= 0",
+    ))
+    .unwrap();
 }
 
 #[test]
@@ -55,7 +67,7 @@ fn minus_zero_is_an_error() {
     // is not written with a minus (X.680 19), and two named numbers are
     // not of the same number (X.680 19.4): each is an error, and no
     // panic.
-    for input in ["A ::= INTEGER { m(-0) }", "A ::= INTEGER { m(-0), n(-00) }"] {
+    for input in ["A ::= INTEGER { m(-0) }", "A ::= INTEGER { m(-0), n(0) }"] {
         let error = compile_to_asni(&module(input)).unwrap_err();
 
         assert_eq!(error.kind, "ParseError", "{input}");

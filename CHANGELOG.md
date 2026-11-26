@@ -191,8 +191,9 @@ security fixes.
     named numbers, named bits or items with the same name (X.680 19.4,
     19.5, 20.3, 22.4, 22.5).
   - The number of a named number or of an item of an enumeration that
-    is zero written with a minus, as `-0` or `-00`, which a number is
-    not (X.680 19) and which was taken for 0. It is a `ParseError`.
+    is zero written with a minus, as `-0`, which a number is not
+    (X.680 19) and which was taken for 0. It is a `ParseError`. `-00`
+    is one too, as below.
   - A constraint of a form its type can not have, by Tables 11 and 12
     of X.680 51.1, which was dropped: a single value that is not of the
     type (51.2.1), as `IA5String (5)`, `BOOLEAN (1)` or `REAL (TRUE)`; a
@@ -263,6 +264,13 @@ security fixes.
   which is now `(1..5)`, and compiles to the same types. The syntax tree has `TRUE` and
   `FALSE` written for an `INTEGER` as the booleans they are, where it
   had the texts `"TRUE"` and `"FALSE"`.
+- A number with a zero before its other digits, as `007`, anywhere,
+  in a tag, a named number, an object identifier, a value or a
+  constraint, and the integer part of a real number with one, as
+  `01.5`, are a `ParseError` that says so (X.680 12.8, 12.9), where they
+  were taken as `int()` of Python takes them: `[00] INTEGER` was
+  `[0] INTEGER`. A fraction and an exponent may have them, as `0.05`
+  and `1.5e05`. No specification of the tests and the examples has one.
 - Two members of a `SEQUENCE` or a `SET` with one name, with those of
   `COMPONENTS OF`, of groups and after the extension marker, and two
   alternatives of a `CHOICE` with one name, in a type assignment, a type
