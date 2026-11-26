@@ -103,6 +103,15 @@ security fixes.
   values, in braces and by reference, are checked 256 levels deep, and what is deeper is told as
   a `LimitReached`. The README of `asnkit-compiler` tells every limit
   of the compiler.
+- A real number written in a specification is held as the double of
+  IEEE 754 nearest it, as an `.asni` file and the runtimes hold a REAL,
+  and is a `ParseError` that names this limit where that double is not
+  the number written: beyond 1.7976931348623157e308, as `1e309` or
+  `1.0e400`, which were syntax errors, so near zero that its double is
+  another, as `1.5e-400` or `4.9e-324`, which became 0 and 5e-324, or of
+  more digits than a double tells apart, as
+  `123456789012345678901234567890.5`, which was rounded. All in silence.
+  `0.1` and `1.7976931348623157e308` are held.
 - The types of a specification take in at most 65 536 members by
   `COMPONENTS OF`, with those in the types of the members: more is an
   error that names the limit, as each of twenty types that take in two
@@ -354,6 +363,13 @@ security fixes.
   where it is written, where it was read from a copy of its text.
 
 ### Fixed
+
+- A REAL of a mantissa, a base and an exponent, as `{ mantissa 1, base
+  10, exponent 400 }`, was compared with the bounds of a constraint as a
+  double, and one beyond what a double holds was taken for no number:
+  `REAL (0..1) DEFAULT { mantissa 1, base 2, exponent 2000 }` compiled.
+  It is compared exactly, with the bounds as they are written, and is
+  refused where it is outside them.
 
 - A tag number by reference to a value that names another, as `[v1]`
   where `v1 INTEGER ::= v2` and `v2 INTEGER ::= 3`, was refused as `Tag

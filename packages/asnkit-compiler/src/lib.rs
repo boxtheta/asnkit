@@ -382,6 +382,19 @@ fn parse_tree_here(input: &Input) -> Result<(ast::SyntaxTree, Option<Vec<String>
         )));
     }
 
+    if let Some((offset, number)) = source::real_beyond_double(&stripped) {
+        let (source, line, column, _) = locator.locate_error(offset);
+
+        return Err(parse_error(format!(
+            "The real number '{number}' is not one that asnkit holds: it holds a real number as \
+             the double of IEEE 754 nearest it, which must give back the number as written, of \
+             no more digits than a double tells apart, about 17, from 2.2250738585072014e-308 \
+             to 1.7976931348623157e308 and the numbers of a double nearer zero, {}at line \
+             {line}, column {column}.",
+            where_(source)
+        )));
+    }
+
     let mut grammar_input = grammar::make_input(&stripped, locator.clone());
     grammar::reset_failures();
 

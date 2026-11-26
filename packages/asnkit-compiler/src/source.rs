@@ -142,6 +142,82 @@ pub fn ignore_comments(string: &str) -> Result<(String, Vec<PragmaComment>), Com
 /// a zero is no other number. An integer part of more than one digit
 /// with a zero first, as `00.0` or `01.5`, is refused.
 pub fn number_with_zeros(text: &str) -> Option<(usize, &str, bool)> {
+    scan_numbers(text, |number| {
+        // The leading digit is zero only as the only digit of the integer
+        // part.
+        let integer = &text[number.begin..number.integer_end];
+
+        (integer.len() > 1 && integer.starts_with('0')).then_some((
+            number.begin,
+            integer,
+            number.real,
+        ))
+    })
+}
+
+/// The first real number written, with its offset, that a double of IEEE
+/// 754 (binary64) does not hold as written: in which a specification has
+/// a REAL as an `.asni` file has it, and as the runtimes do. A number is
+/// held as the double nearest it, which is the number written if the
+/// shortest digits that give back the double are those written: so are
+/// `0.1` and `1.7976931348623157e308`, and not a number of more digits
+/// than a double tells apart, as `123456789012345678901234567890.5`, one
+/// beyond the greatest, as `1e309`, or one so near zero that its double
+/// is another, as `1.5e-400` or `4.9e-324`, of which the double is
+/// `5e-324`.
+pub fn real_beyond_double(text: &str) -> Option<(usize, &str)> {
+    scan_numbers(text, |number| {
+        let written = &text[number.begin..number.end];
+
+        (number.real && !held_by_double(written)).then_some((number.begin, written))
+    })
+}
+
+/// Whether the real number `written`, without a sign, is the double
+/// nearest it, as the shortest digits of that double tell.
+fn held_by_double(written: &str) -> bool {
+    let Ok(double) = written.parse::<f64>() else {
+        return false;
+    };
+
+    double.is_finite() && decimal(written) == decimal(&format!("{double:e}"))
+}
+
+/// A number written in decimal, as its significant digits, without zeros
+/// before or after them, and the power of ten of the first of them, or
+/// `None` if the exponent is beyond what is told. Zero has no digits.
+fn decimal(written: &str) -> Option<(String, i128)> {
+    let (mantissa, exponent) = match written.find(['e', 'E']) {
+        Some(at) => (&written[..at], written[at + 1..].parse::<i128>().ok()?),
+        None => (written, 0),
+    };
+    let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{integer}{fraction}");
+    let leading = digits.len() - digits.trim_start_matches('0').len();
+    let significant = digits.trim_matches('0').to_string();
+
+    if significant.is_empty() {
+        return Some((significant, 0));
+    }
+
+    let first = i128::try_from(integer.len()).ok()? - i128::try_from(leading).ok()? - 1;
+
+    Some((significant, exponent.checked_add(first)?))
+}
+
+/// A number written, as X.680 12.9 tells it is (see `number_with_zeros()`):
+/// where it begins, where its integer part and it end, and whether it is
+/// a real number, with a decimal point or an exponent.
+struct Number {
+    begin: usize,
+    integer_end: usize,
+    end: usize,
+    real: bool,
+}
+
+/// What `check` gives first of the numbers of a text without comments, of
+/// which strings, bit strings and hexadecimal strings and names are not.
+fn scan_numbers<T>(text: &str, mut check: impl FnMut(Number) -> Option<T>) -> Option<T> {
     let bytes = text.as_bytes();
     let digits = |from: usize| {
         from + bytes[from..]
@@ -170,10 +246,10 @@ pub fn number_with_zeros(text: &str) -> Option<(usize, &str, bool)> {
             }
             b if b.is_ascii_digit() => {
                 let begin = at;
-                let integer = digits(at);
+                let integer_end = digits(at);
                 let mut real = false;
 
-                at = integer;
+                at = integer_end;
 
                 // A decimal point, and a fraction of any digits.
                 if bytes.get(at) == Some(&b'.') && bytes.get(at + 1) != Some(&b'.') {
@@ -191,10 +267,15 @@ pub fn number_with_zeros(text: &str) -> Option<(usize, &str, bool)> {
                     }
                 }
 
-                // The leading digit is zero only as the only digit of the
-                // integer part.
-                if bytes[begin] == b'0' && integer - begin > 1 {
-                    return Some((begin, &text[begin..integer], real));
+                let found = check(Number {
+                    begin,
+                    integer_end,
+                    end: at,
+                    real,
+                });
+
+                if found.is_some() {
+                    return found;
                 }
             }
             _ => at += 1,

@@ -1425,6 +1425,86 @@ fn zero_written_as_a_real_number_is_taken_against_x680_12_9() {
     compiles("x REAL ::= 0.0\ny REAL ::= -0.0\nz REAL ::= 0e0\nT ::= REAL (0.0..1.0)");
 }
 
+/// A real number written is held as the double of IEEE 754 nearest it,
+/// as an `.asni` file and the runtimes hold it, and must be that double:
+/// one beyond the greatest, so near zero that it is another, or of more
+/// digits than a double tells apart was refused as no number, made zero
+/// or rounded, in silence. It is an error that names the limit. A REAL
+/// of a mantissa, a base and an exponent is compared with the bounds of a
+/// constraint exactly, where it was made a double, and one of 10^400 was
+/// taken for none and compiled.
+#[test]
+fn a_real_number_is_held_exactly_or_refused_with_the_limit() {
+    for number in [
+        "1e309",
+        "1.0e400",
+        "1.5e-400",
+        "123456789012345678901234567890.5",
+        "4.9e-324",
+        "0.30000000000000001",
+    ] {
+        for body in [
+            format!("x REAL ::= {number}"),
+            format!("S ::= SEQUENCE {{ a REAL DEFAULT {number} }}"),
+            format!("T ::= REAL (0..{number})"),
+        ] {
+            let error = compile(&module(&body)).unwrap_err();
+
+            assert!(
+                error.message.starts_with(&format!(
+                    "The real number '{number}' is not one that asnkit holds: it holds a real \
+                     number as the double of IEEE 754 nearest it"
+                )),
+                "{body}: {error}"
+            );
+        }
+    }
+
+    compiles(
+        "a REAL ::= 0.1\nb REAL ::= 1.7976931348623157e308\nc REAL ::= 5e-324\n\
+         d REAL ::= 2.2250738585072014e-308\ne REAL ::= 0.30000000000000004\nf REAL ::= 1e22",
+    );
+
+    for (value, permitted) in [
+        ("{ mantissa 1, base 10, exponent 400 }", false),
+        ("{ mantissa 1, base 2, exponent 2000 }", false),
+        ("{ mantissa 1, base 2, exponent 2000000000 }", false),
+        ("{ mantissa -3, base 2, exponent -1 }", false),
+        ("{ mantissa 2, base 2, exponent 0 }", false),
+        ("{ mantissa 11, base 10, exponent -1 }", false),
+        ("{ mantissa 1, base 2, exponent -2000 }", true),
+        ("{ mantissa 1, base 10, exponent -400 }", true),
+        ("{ mantissa 5, base 10, exponent -1 }", true),
+        ("{ mantissa 10, base 10, exponent -1 }", true),
+        ("{ mantissa 1, base 2, exponent 0 }", true),
+        ("{ mantissa 0, base 2, exponent 5 }", true),
+    ] {
+        let body = format!("S ::= SEQUENCE {{ a REAL (0..1) DEFAULT {value} }}");
+
+        match permitted {
+            true => compiles(&body),
+            false => assert!(
+                error_of(&body).ends_with("which the constraints of its type, REAL, do not permit"),
+                "{value}"
+            ),
+        }
+    }
+
+    // Open bounds, and bounds as far as the values, exactly.
+    assert!(
+        error_of("S ::= SEQUENCE { a REAL (0<..1) DEFAULT { mantissa 0, base 10, exponent 9 } }")
+            .ends_with("do not permit")
+    );
+    compiles("S ::= SEQUENCE { a REAL (1e300..MAX) DEFAULT { mantissa 1, base 2, exponent 997 } }");
+    assert!(
+        error_of(
+            "S ::= SEQUENCE { a REAL (1e300..MAX) DEFAULT { mantissa 1, base 2, exponent 996 } }"
+        )
+        .ends_with("do not permit")
+    );
+    compiles("S ::= SEQUENCE { a REAL (0.1..0.1) DEFAULT { mantissa 1, base 10, exponent -1 } }");
+}
+
 /// A single value of an ENUMERATED in a constraint is an item of it, by
 /// its name, as `E (a | b)`, as a value of it is anywhere (X.680 20.10,
 /// 51.2): it was looked up as a value of the module, and refused when

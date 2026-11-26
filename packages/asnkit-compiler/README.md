@@ -73,6 +73,16 @@ crash:
 - Values in values, in braces and by reference, as `a S ::= { b }` and
   `b S ::= { c }`, are checked 256 levels deep. A value deeper than
   that is not checked, which is told as a `LimitReached`.
+- A real number written is held as the double of IEEE 754 (binary64)
+  nearest it, as `.asni` files and the runtimes hold a REAL: the double
+  must be the number as written, of no more digits than a double tells
+  apart, about 17, not beyond 1.7976931348623157e308, and not so near
+  zero that the double of it is another. Any other is an error, `The
+  real number '1e309' is not one that asnkit holds`, with its place. A
+  REAL of a mantissa, a base and an exponent is held as written, and is
+  compared with the bounds of a constraint exactly, worked out to 2^20
+  bits at most where it is too near a bound to tell otherwise, beyond
+  which it is not checked, which is told as a `LimitReached`.
 - `COMPONENTS OF` takes in 65 536 members at most, in all the types of
   a specification, with those in the types of the members it takes in.
   More is an error, `The types of the specification take in more than

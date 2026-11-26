@@ -314,15 +314,124 @@ struct Sure {
 
 /// Ranges of real numbers, of which a bound that is `None` is none, and
 /// one that is `true` is open.
-type Reals = Vec<(Option<(f64, bool)>, Option<(f64, bool)>)>;
+type Reals = Vec<(Option<(Real, bool)>, Option<(Real, bool)>)>;
+
+/// A real number held exactly: an infinity, or a mantissa, of the sign of
+/// the number, times a power of two and a power of five, so that one of
+/// base 2 or 10 of any exponent, and one written in decimal, are what
+/// they are, and not the double nearest them.
+#[derive(Debug, Clone, PartialEq)]
+enum Real {
+    MinusInfinity,
+    Finite {
+        mantissa: BigInt,
+        twos: BigInt,
+        fives: BigInt,
+    },
+    PlusInfinity,
+}
+
+/// How many bits a number is worked out to at most, to compare two real
+/// numbers that are near each other: 2^20, a number of 315 653 decimal
+/// digits.
+const REAL_BITS: f64 = 1_048_576.0;
+
+impl Real {
+    /// A number as written in decimal, as a `Number` has it.
+    fn decimal(text: &str) -> Option<Real> {
+        let (mantissa, exponent) = match text.find(['e', 'E']) {
+            Some(at) => (&text[..at], text[at + 1..].parse::<BigInt>().ok()?),
+            None => (text, BigInt::ZERO),
+        };
+        let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let digits: BigInt = format!("{integer}{fraction}").parse().ok()?;
+        let power = exponent - BigInt::from(fraction.len());
+
+        Some(Real::Finite {
+            mantissa: digits,
+            twos: power.clone(),
+            fives: power,
+        })
+    }
+
+    /// Where `self` is beside `other`, or `None` if they are too near each
+    /// other and too far from 1 to tell in `REAL_BITS`.
+    fn compare(&self, other: &Real) -> Option<std::cmp::Ordering> {
+        use std::cmp::Ordering;
+
+        let (
+            Real::Finite {
+                mantissa: m1,
+                twos: t1,
+                fives: f1,
+            },
+            Real::Finite {
+                mantissa: m2,
+                twos: t2,
+                fives: f2,
+            },
+        ) = (self, other)
+        else {
+            let rank = |real: &Real| match real {
+                Real::MinusInfinity => 0,
+                Real::Finite { .. } => 1,
+                Real::PlusInfinity => 2,
+            };
+
+            return Some(rank(self).cmp(&rank(other)));
+        };
+
+        let signs = m1.sign().cmp(&m2.sign());
+
+        if signs != Ordering::Equal || m1.sign() == num_bigint::Sign::NoSign {
+            return Some(signs);
+        }
+
+        // The magnitudes, over the powers of two and five they have both.
+        let twos = t1.min(t2);
+        let fives = f1.min(f2);
+        let (a2, a5) = (
+            i64::try_from(t1 - twos).ok()?,
+            i64::try_from(f1 - fives).ok()?,
+        );
+        let (b2, b5) = (
+            i64::try_from(t2 - twos).ok()?,
+            i64::try_from(f2 - fives).ok()?,
+        );
+        let bits = |mantissa: &BigInt, two: i64, five: i64| {
+            mantissa.bits() as f64 + two as f64 + five as f64 * 5f64.log2()
+        };
+        let (left, right) = (bits(m1, a2, a5), bits(m2, b2, b5));
+        let magnitudes = if left > right + 2.0 {
+            Ordering::Greater
+        } else if right > left + 2.0 {
+            Ordering::Less
+        } else if left.max(right) > REAL_BITS {
+            return None;
+        } else {
+            let exact = |mantissa: &BigInt, two: i64, five: i64| {
+                mantissa.magnitude().clone()
+                    * num_bigint::BigUint::from(2u8).pow(two as u32)
+                    * num_bigint::BigUint::from(5u8).pow(five as u32)
+            };
+
+            exact(m1, a2, a5).cmp(&exact(m2, b2, b5))
+        };
+
+        Some(match m1.sign() {
+            num_bigint::Sign::Minus => magnitudes.reverse(),
+            _ => magnitudes,
+        })
+    }
+}
 
 /// A real number as written, if it is told by itself: a number, an
 /// infinity, or the mantissa, base and exponent of a SEQUENCE.
-fn real_of(value: &Value) -> Option<f64> {
+fn real_of(value: &Value) -> Option<Real> {
     match value {
-        Value::Number(number) => number.as_f64(),
-        Value::PlusInfinity => Some(f64::INFINITY),
-        Value::MinusInfinity => Some(f64::NEG_INFINITY),
+        Value::Number(number) => Real::decimal(&number.to_string()),
+        Value::PlusInfinity => Some(Real::PlusInfinity),
+        Value::MinusInfinity => Some(Real::MinusInfinity),
         Value::SequenceValue(members) => {
             let member = |name: &str| {
                 members
@@ -333,12 +442,19 @@ fn real_of(value: &Value) -> Option<f64> {
                         _ => None,
                     })
             };
-            let mantissa = member("mantissa")?.to_string().parse::<f64>().ok()?;
-            let base = member("base")?.to_string().parse::<f64>().ok()?;
-            let exponent = i32::try_from(&member("exponent")?).ok()?;
-            let real = mantissa * base.powi(exponent);
+            let mantissa = member("mantissa")?;
+            let exponent = member("exponent")?;
+            let fives = match u8::try_from(member("base")?).ok()? {
+                2 => BigInt::ZERO,
+                10 => exponent.clone(),
+                _ => return None,
+            };
 
-            real.is_finite().then_some(real)
+            Some(Real::Finite {
+                mantissa,
+                twos: exponent,
+                fives,
+            })
         }
         _ => None,
     }
@@ -2548,9 +2664,19 @@ impl<'a> Values<'a> {
 
         if let (Typed::Other(value), Kind::Real) = (&typed, chain.kind)
             && let Some(real) = real_of(value)
-            && sure.reals.iter().any(|reals| !in_reals(real, reals))
         {
-            return refused(&typed);
+            for reals in &sure.reals {
+                match in_reals(&real, reals) {
+                    Some(true) => {}
+                    Some(false) => return refused(&typed),
+                    None => {
+                        return Err(Problem::Limit(format!(
+                            "a REAL is compared with the bounds of a constraint exactly, worked \
+                             out to {REAL_BITS} bits at most"
+                        )));
+                    }
+                }
+            }
         }
 
         if let Some(singles) = &sure.singles {
@@ -2690,7 +2816,7 @@ fn components_written(text: &str) -> Option<Vec<Value>> {
 /// The real numbers a set of a constraint of a REAL surely has all those
 /// of, as ranges, if it tells them in numbers.
 fn reals_of_set(set: &ElementSet) -> Option<Reals> {
-    let bound = |value: &Value| -> Option<Option<(f64, bool)>> {
+    let bound = |value: &Value| -> Option<Option<(Real, bool)>> {
         match value {
             Value::Min | Value::Max => Some(None),
             Value::Excluded(inner) => real_of(inner).map(|real| Some((real, true))),
@@ -2717,20 +2843,41 @@ fn reals_of_set(set: &ElementSet) -> Option<Reals> {
         ElementSet::Element(Element::Value(value)) => {
             let real = real_of(value)?;
 
-            Some(vec![(Some((real, false)), Some((real, false)))])
+            Some(vec![(Some((real.clone(), false)), Some((real, false)))])
         }
         _ => None,
     }
 }
 
-/// Whether a real number is in one of the ranges.
-fn in_reals(real: f64, reals: &Reals) -> bool {
-    reals.iter().any(|(lower, upper)| {
-        let above = lower.is_none_or(|(bound, open)| real > bound || (!open && real == bound));
-        let below = upper.is_none_or(|(bound, open)| real < bound || (!open && real == bound));
+/// Whether a real number is in one of the ranges, or `None` if it is too
+/// near a bound to tell (`Real::compare()`).
+fn in_reals(real: &Real, reals: &Reals) -> Option<bool> {
+    use std::cmp::Ordering;
 
-        above && below
-    })
+    for (lower, upper) in reals {
+        let above = match lower {
+            None => true,
+            Some((bound, open)) => match real.compare(bound)? {
+                Ordering::Greater => true,
+                Ordering::Equal => !open,
+                Ordering::Less => false,
+            },
+        };
+        let below = match upper {
+            None => true,
+            Some((bound, open)) => match real.compare(bound)? {
+                Ordering::Less => true,
+                Ordering::Equal => !open,
+                Ordering::Greater => false,
+            },
+        };
+
+        if above && below {
+            return Some(true);
+        }
+    }
+
+    Some(false)
 }
 
 /// Of each type assignment of `modules` that gives a parameterized type
