@@ -1072,11 +1072,16 @@ is found there. Such a `permitted_alphabet` of a `ReferencedType`
 still takes the place of the one of the type it names.
 
 The inner type constraint is `with_components` for a `SEQUENCE`, a
-`SET`, a `CHOICE`, a `REAL` and a `DURATION`, and `with_component` for
-a `SEQUENCE OF` and a `SET OF` (X.680 51.8). Those of a `DURATION` are
-of its equivalent `SEQUENCE` (X.680 38.4.4.2), with the components
-`years`, `months`, `weeks`, `days`, `hours`, `minutes`, `seconds` and
-`fractional-part`. The compiler works it out as it does
+`SET`, a `CHOICE`, a `REAL`, a `DURATION` and a `CHARACTER STRING`,
+and `with_component` for a `SEQUENCE OF` and a `SET OF` (X.680 51.8).
+Those of a `DURATION` are of its equivalent `SEQUENCE` (X.680
+38.4.4.2), with the components `years`, `months`, `weeks`, `days`,
+`hours`, `minutes`, `seconds` and `fractional-part`. Those of a
+`CHARACTER STRING` are of its associated type (X.680 44.5), with the
+components `identification` and `string-value`: its
+`data-value-descriptor` is always absent, and is not written. A
+`CHARACTER STRING` has no `size`, as its `SIZE` counts characters of
+its character abstract syntax (X.680 51.5.4), which no codec can. The compiler works it out as it does
 the others, with these rules of its own:
 
 - `with_components` is a list of alternatives, each a list of

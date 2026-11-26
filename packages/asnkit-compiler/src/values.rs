@@ -29,7 +29,7 @@ use crate::ast::{
     self, Body, Constraint, Element, ElementSet, EnumItem, MemberItem, Module, NamedNumber, Type,
     Value,
 };
-use crate::compile::{is_builtin_type_name, is_restricted_string_type};
+use crate::compile::{CHARACTER_STRING, is_builtin_type_name, is_restricted_string_type};
 use crate::lookup::{Found, Lookup, Section};
 use num_bigint::BigInt;
 use std::cell::RefCell;
@@ -1168,6 +1168,16 @@ impl<'a> Values<'a> {
                 sure.sizes = intersect(sure.sizes, self.sizes_of_set(root, module, dummies));
             }
 
+            // The size of a CHARACTER STRING is a number of characters
+            // of its character abstract syntax (X.680 51.5.4), which the
+            // compiler does not know.
+            if matches!(chain.kind, Kind::Structured("CHARACTER STRING"))
+                && self.sizes_of_set(root, module, dummies).is_some()
+                && !sure.unchecked.contains(&"SIZE")
+            {
+                sure.unchecked.push("SIZE");
+            }
+
             if matches!(chain.kind, Kind::Real)
                 && let Some(reals) = reals_of_set(root)
             {
@@ -2028,6 +2038,17 @@ impl<'a> Values<'a> {
             ))
         };
 
+        // A value of CHARACTER STRING is one of its associated type
+        // (X.680 44.7).
+        let associated;
+        let chain = match chain.kind {
+            Kind::Structured("CHARACTER STRING") => {
+                associated = associated_chain(chain);
+
+                &associated
+            }
+            _ => chain,
+        };
         let typed = match (chain.kind, value) {
             // What the runtimes make of it is not told either: of an ANY,
             // a value is an encoding.
@@ -3354,6 +3375,35 @@ impl<'a> Values<'a> {
             true => None,
             false => assignment.source.type_.as_deref(),
         }
+    }
+}
+
+/// The constraint of the associated type of CHARACTER STRING (X.680
+/// 44.5), which has no `data-value-descriptor`.
+static NO_DESCRIPTOR: std::sync::LazyLock<Element> =
+    std::sync::LazyLock::new(|| Element::InnerTypes {
+        partial: true,
+        components: vec![ast::NamedConstraint {
+            name: "data-value-descriptor".to_string(),
+            constraints: None,
+            presence: Some("ABSENT".to_string()),
+        }],
+    });
+
+/// A chain of CHARACTER STRING as one of its associated type, with the
+/// constraints of both (X.680 44.5).
+fn associated_chain<'a>(chain: &Chain<'a>) -> Chain<'a> {
+    let Body::Sequence(members) = &CHARACTER_STRING.body else {
+        return chain.clone();
+    };
+    let mut inner = chain.inner.clone();
+
+    inner.push((&*NO_DESCRIPTOR, chain.module));
+
+    Chain {
+        kind: Kind::Sequence(members),
+        inner,
+        ..chain.clone()
     }
 }
 

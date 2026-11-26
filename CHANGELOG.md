@@ -90,6 +90,21 @@ security fixes.
   more there are. Values and types by reference are followed however
   many there are.
 
+- `CHARACTER STRING`, the unrestricted character string type (X.680
+  44). The compiler reads a value of it as one of its associated type
+  (44.5, 44.7), a `SEQUENCE` of an `identification` `CHOICE` and a
+  `string-value`, which has no `data-value-descriptor`, and checks it,
+  in a `DEFAULT` too, as such, with the inner subtyping of its
+  constraints. It writes that inner subtyping in an `.asni` file, as
+  `with_components` of the `BuiltinType`, without the
+  `data-value-descriptor`, which is always absent. Its `SIZE` counts
+  characters of its character abstract syntax (51.5.4), which the
+  compiler does not know: it is not written, and a value of a type
+  with one is told as a `NotRead`. Constraints that make `syntaxes` of
+  its `identification` one value are an error, a limit of asnkit, as
+  PER and OER leave out an `identification` so constrained (X.691 31.1,
+  X.696 28.1), which an `.asni` file can not tell yet.
+
 ### Changed
 
 - A value in braces nested more than 64 levels deep, in a value
@@ -277,13 +292,6 @@ security fixes.
     `NotRead`, and so is a value of `ANY`, of which the runtimes may not
     take one written so. `tests/valid` had one value of a `SEQUENCE OF x
     INTEGER` without names, which is given them.
-  - A `CHARACTER STRING`, when what is compiled is an `.asni` file, as
-    with `compile_to_asni()` and `asnkitcc compile`: none of the
-    runtimes supports it, and each refused the whole file it was in,
-    used or not. It is valid ASN.1, and this is a limit of asnkit: the
-    nodes of `compile()` and the syntax tree still have it.
-    `tests/files/x680.asn`, the examples of X.680, has one, and is no
-    longer compiled to an `.asni` file, which no runtime loaded.
   - An actual parameter given for a dummy value that is not a value of
     its governor, or of the type given for it if it is a dummy, as `Q
     {9}` where `Q {INTEGER (0..5):d} ::= ...` (X.683 9.2, 9.3), which
@@ -518,8 +526,7 @@ security fixes.
   `Value 'a' not found in module 'M'`. It is the item, before a value of
   the module of the same name (X.680 20.10, 20.11), and a name that is
   neither is an error that says so. `tests/files/x680.asn`, the examples
-  of X.680, is read and checked, which it was not, and compiled but to
-  an `.asni` file, as it has a `CHARACTER STRING` (see above).
+  of X.680, is read and checked, which it was not, and compiled.
 - Two quotes in a string, as `"with ""quotes"""`, are one quote of it
   (X.680 12.14.1). The string ended at the first of them, and the
   specification was refused.

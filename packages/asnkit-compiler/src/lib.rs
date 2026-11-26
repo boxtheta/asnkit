@@ -346,7 +346,7 @@ pub fn compile_to_asni_with_warnings(
     input: &Input,
     options: &CompileOptions,
 ) -> Result<Compiled, Error> {
-    let (nodes, warnings) = compile_and_check(input, options, true)?;
+    let (nodes, warnings) = compile_and_check(input, options)?;
     let modules = summarize(&nodes);
     let metadata = metadata_of(input, false)?;
 
@@ -514,7 +514,7 @@ pub fn compile(input: &Input) -> Result<Value, Error> {
 
 /// Compiles nodes with explicit ANY DEFINED BY mappings.
 pub fn compile_with_options(input: &Input, options: &CompileOptions) -> Result<Value, Error> {
-    compile_and_check(input, options, false).map(|(nodes, _)| nodes)
+    compile_and_check(input, options).map(|(nodes, _)| nodes)
 }
 
 /// The classes, the objects and the object sets of a specification,
@@ -557,35 +557,29 @@ pub fn compile_with_options(input: &Input, options: &CompileOptions) -> Result<V
 /// # Ok::<(), asnkit_compiler::Error>(())
 /// ```
 pub fn information_objects(input: &Input) -> Result<information::InformationObjects, Error> {
-    compile_all(input, &CompileOptions::default(), false).map(|(_, _, objects)| objects)
+    compile_all(input, &CompileOptions::default()).map(|(_, _, objects)| objects)
 }
 
-/// The nodes of a compiled specification, and the warnings of it; if
-/// `runtimes`, as an `.asni` file, which a type no runtime supports is an
-/// error of.
+/// The nodes of a compiled specification, and the warnings of it.
 fn compile_and_check(
     input: &Input,
     options: &CompileOptions,
-    runtimes: bool,
 ) -> Result<(Value, Vec<Warning>), Error> {
-    compile_all(input, options, runtimes).map(|(nodes, warnings, _)| (nodes, warnings))
+    compile_all(input, options).map(|(nodes, warnings, _)| (nodes, warnings))
 }
 
 /// The nodes of a compiled specification, its warnings, and its
-/// information objects; `runtimes` if what is compiled is for the
-/// runtimes, which a type none of them supports is an error of.
+/// information objects.
 fn compile_all(
     input: &Input,
     options: &CompileOptions,
-    runtimes: bool,
 ) -> Result<(Value, Vec<Warning>, information::InformationObjects), Error> {
-    with_stack(|| compile_all_here(input, options, runtimes))
+    with_stack(|| compile_all_here(input, options))
 }
 
 fn compile_all_here(
     input: &Input,
     options: &CompileOptions,
-    runtimes: bool,
 ) -> Result<(Value, Vec<Warning>, information::InformationObjects), Error> {
     let compile_error = |message| Error {
         kind: "CompileError".to_string(),
@@ -632,10 +626,6 @@ fn compile_all_here(
     warnings.extend(value_warnings);
     // What no runtime reads as a value is not written as one.
     warnings.extend(compiler.leave_out_unread_defaults());
-
-    if runtimes {
-        compiler.check_supported().map_err(compile_error)?;
-    }
     let (objects, object_warnings) =
         information::build(&parsed, &compiler).map_err(compile_error)?;
 

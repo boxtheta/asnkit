@@ -104,6 +104,59 @@ pub(crate) fn is_builtin_type_name(name: &str) -> bool {
     NAMES.contains(&name)
 }
 
+/// The associated type of `CHARACTER STRING` (X.680 44.5), for its
+/// values and its constraints, without its own constraint, `WITH
+/// COMPONENTS { ..., data-value-descriptor ABSENT }`, and its tags: those
+/// of its codecs are in the runtimes.
+pub(crate) static CHARACTER_STRING: std::sync::LazyLock<Type> = std::sync::LazyLock::new(|| {
+    fn member(name: &str, body: Body, optional: bool) -> MemberItem {
+        MemberItem::Member(Member {
+            name: name.to_string(),
+            type_: Type::new(body),
+            optional,
+            default: None,
+            raw_default: None,
+            location: None,
+            pragmas: Vec::new(),
+            source: Source::default(),
+        })
+    }
+
+    let builtin = |name: &str| Body::Builtin(name.to_string());
+    let oid = || builtin("OBJECT IDENTIFIER");
+
+    Type::new(Body::Sequence(vec![
+        member(
+            "identification",
+            Body::Choice(vec![
+                member(
+                    "syntaxes",
+                    Body::Sequence(vec![
+                        member("abstract", oid(), false),
+                        member("transfer", oid(), false),
+                    ]),
+                    false,
+                ),
+                member("syntax", oid(), false),
+                member("presentation-context-id", Body::Integer(None), false),
+                member(
+                    "context-negotiation",
+                    Body::Sequence(vec![
+                        member("presentation-context-id", Body::Integer(None), false),
+                        member("transfer-syntax", oid(), false),
+                    ]),
+                    false,
+                ),
+                member("transfer-syntax", oid(), false),
+                member("fixed", builtin("NULL"), false),
+            ]),
+            false,
+        ),
+        member("data-value-descriptor", builtin("ObjectDescriptor"), true),
+        member("string-value", builtin("OCTET STRING"), false),
+    ]))
+});
+
 /// The restricted character string types (X.680 41).
 pub(crate) fn is_restricted_string_type(name: &str) -> bool {
     matches!(

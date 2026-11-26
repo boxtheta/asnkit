@@ -243,3 +243,112 @@ fn a_bound_can_be_of_any_size() {
     );
     assert_eq!(text("D"), "[0,[6,[20],10]]");
 }
+
+/// The `WITH COMPONENTS` of a type of `Foo`, in the compact form.
+fn with_components_of(definitions: &str, name: &str) -> Value {
+    let text = format!("Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{definitions}\nEND\n");
+    let compiled = compile(&Input::String(text)).unwrap();
+    let types = compiled[1][1][2].as_array().unwrap();
+    let type_ = types
+        .iter()
+        .skip(1)
+        .find(|assignment| assignment[1] == name)
+        .map(|assignment| &assignment[2])
+        .unwrap();
+
+    type_.get(6).cloned().unwrap_or(Value::Null)
+}
+
+#[test]
+fn a_character_string_is_constrained_as_its_associated_type() {
+    // X.680 44.5, 51.8; G.2.8. Its data-value-descriptor is always
+    // absent, and is not written; a SIZE counts characters of its
+    // character abstract syntax (51.5.4), which no codec sees, and is not
+    // written either.
+    let spec = "A ::= CHARACTER STRING (WITH COMPONENTS {\n\
+                    identification (WITH COMPONENTS { fixed PRESENT }) })\n\
+                B ::= CHARACTER STRING (WITH COMPONENTS { ..., identification (WITH COMPONENTS \
+                { ..., syntax ABSENT }), string-value (SIZE (1..4)) })\n\
+                C ::= CHARACTER STRING (SIZE (1..4))\n\
+                D ::= A";
+    let absent = |name: &str| json!([34, name, "ABSENT"]);
+
+    assert_eq!(
+        with_components_of(spec, "A"),
+        json!([
+            0,
+            [
+                0,
+                [
+                    34,
+                    "identification",
+                    null,
+                    null,
+                    null,
+                    null,
+                    [
+                        0,
+                        [
+                            0,
+                            [34, "fixed", "PRESENT"],
+                            absent("syntaxes"),
+                            absent("syntax"),
+                            absent("presentation-context-id"),
+                            absent("context-negotiation"),
+                            absent("transfer-syntax")
+                        ]
+                    ]
+                ]
+            ]
+        ])
+    );
+    assert_eq!(
+        with_components_of(spec, "B"),
+        json!([
+            0,
+            [
+                0,
+                [
+                    34,
+                    "identification",
+                    null,
+                    null,
+                    null,
+                    null,
+                    [0, [0, absent("syntax")]]
+                ],
+                [34, "string-value", null, [0, [6, 1, 4]]]
+            ]
+        ])
+    );
+    assert_eq!(size_of(spec, "C"), Value::Null);
+    assert_eq!(with_components_of(spec, "C"), Value::Null);
+    assert_eq!(with_components_of(spec, "D"), Value::Null);
+}
+
+#[test]
+fn syntaxes_constrained_to_values_is_refused() {
+    // PER and OER leave out the identification of a CHARACTER STRING of
+    // which the syntaxes are one value (X.691 31.1, X.696 28.1), which a
+    // compiled specification can not tell yet.
+    for constraint in [
+        "syntaxes ({ abstract { 1 2 }, transfer { 1 3 } })",
+        "syntaxes (WITH COMPONENTS { abstract ({ 1 2 }), transfer ({ 1 3 }) })",
+    ] {
+        let text = format!(
+            "Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nA ::= CHARACTER STRING (WITH COMPONENTS \
+             {{ identification (WITH COMPONENTS {{ {constraint} }}) }})\nEND\n"
+        );
+        let error = compile(&Input::String(text)).unwrap_err();
+
+        assert!(
+            error.message.starts_with(
+                "The syntaxes of a CHARACTER STRING are constrained to values, which the compiler \
+                 does not write yet: PER and OER would encode the identification it leaves out \
+                 (X.691 31.1, X.696 28.1), a limit of asnkit, in type 'A'"
+            ),
+            "{}",
+            error.message
+        );
+    }
+}

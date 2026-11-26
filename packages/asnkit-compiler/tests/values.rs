@@ -2035,9 +2035,8 @@ fn values_of_enumerations_strings_in_braces_and_named_elements() {
 }
 
 /// What no runtime of asnkit takes is told when it is compiled for them:
-/// a default of `ANY`, which is not read, as a warning, and a `CHARACTER
-/// STRING`, which every runtime refuses a file that has, as an error. The
-/// nodes of `compile()`, which no runtime loads, still have it.
+/// a default of `ANY`, which is not read, as a warning. A `CHARACTER
+/// STRING` is compiled, as every runtime takes it.
 #[test]
 fn what_no_runtime_takes_is_told() {
     assert_eq!(
@@ -2046,14 +2045,88 @@ fn what_no_runtime_takes_is_told() {
          does not read, and of which the runtimes may not take it for one; it is not checked"
     );
 
-    let input = module("S ::= SEQUENCE { a CHARACTER STRING, b INTEGER }");
-    let error = compile_to_asni_with_warnings(&input, &CompileOptions::default()).unwrap_err();
+    compiles("S ::= SEQUENCE { a CHARACTER STRING, b INTEGER }");
+}
 
+/// A value of `CHARACTER STRING` is one of its associated type (X.680
+/// 44.5, 44.7), a SEQUENCE with a CHOICE in it, which has no
+/// `data-value-descriptor`; it is held to the inner subtyping of its
+/// constraints, and, as the characters of a string of it are those of its
+/// character abstract syntax, which the compiler does not know, told as
+/// not read against a `SIZE` (51.5.4).
+#[test]
+fn a_value_of_character_string_is_one_of_its_associated_type() {
+    let fixed = "CHARACTER STRING (WITH COMPONENTS { identification (WITH COMPONENTS { fixed \
+                 PRESENT }) })";
+
+    for (body, expected) in [
+        (
+            "S ::= SEQUENCE { a CHARACTER STRING DEFAULT 5 }".to_string(),
+            "The default of 'S.a' in module 'M' is 5, which is not a value of CHARACTER STRING",
+        ),
+        (
+            "S ::= SEQUENCE { a CHARACTER STRING DEFAULT { identification fixed : NULL } }"
+                .to_string(),
+            "The default of 'S.a' in module 'M' is { identification fixed : NULL }, which has no \
+             value of 'string-value', which CHARACTER STRING has",
+        ),
+        (
+            "S ::= SEQUENCE { a CHARACTER STRING DEFAULT { identification other : NULL, \
+             string-value ''H } }"
+                .to_string(),
+            "The default of 'S.a' in module 'M' is { identification other : NULL, string-value \
+             ''H }, which has other : NULL for 'identification', which names 'other', which is \
+             not an alternative of CHOICE",
+        ),
+        (
+            "S ::= SEQUENCE { a CHARACTER STRING DEFAULT { identification syntax : 5, \
+             string-value ''H } }"
+                .to_string(),
+            "The default of 'S.a' in module 'M' is { identification syntax : 5, string-value ''H \
+             }, which has syntax : 5 for 'identification', which has 5 for 'syntax', which is not \
+             a value of OBJECT IDENTIFIER",
+        ),
+        (
+            "S ::= SEQUENCE { a CHARACTER STRING DEFAULT { identification fixed : NULL, \
+             data-value-descriptor \"d\", string-value ''H } }"
+                .to_string(),
+            "The default of 'S.a' in module 'M' is { identification fixed : NULL, \
+             data-value-descriptor \"d\", string-value ''H }, which has \
+             'data-value-descriptor', which WITH COMPONENTS of the constraints of its type, \
+             CHARACTER STRING, makes absent",
+        ),
+        (
+            format!(
+                "S ::= SEQUENCE {{ a {fixed} DEFAULT {{ identification syntax : {{ 1 2 }}, \
+                 string-value ''H }} }}"
+            ),
+            "The default of 'S.a' in module 'M' is { identification syntax : { 1 2 }, \
+             string-value ''H }, which has syntax : { 1 2 } for 'identification', which has \
+             'syntax', which WITH COMPONENTS of the constraints of its type, CHOICE, makes absent \
+             by WITH COMPONENTS",
+        ),
+    ] {
+        assert_eq!(error_of(&body), expected, "{body}");
+    }
+
+    compiles(&format!(
+        "S ::= SEQUENCE {{ a CHARACTER STRING DEFAULT {{ identification syntaxes : {{ abstract \
+         {{ 1 2 }}, transfer {{ 1 3 }} }}, string-value '00'H }}, \
+         b CHARACTER STRING DEFAULT {{ identification presentation-context-id : 1, string-value \
+         ''H }}, \
+         c CHARACTER STRING DEFAULT {{ identification context-negotiation : {{ \
+         presentation-context-id 1, transfer-syntax {{ 1 3 }} }}, string-value 'AB'H }}, \
+         d CHARACTER STRING DEFAULT {{ identification transfer-syntax : {{ 2 1 }}, \
+         string-value ''H }}, \
+         e {fixed} DEFAULT {{ identification fixed : NULL, string-value '3132'H }} }}\n\
+         v CHARACTER STRING ::= {{ identification syntax : {{ 1 2 3 }}, string-value '00'H }}"
+    ));
     assert_eq!(
-        error.message,
-        "Type 'S.a' in module 'M' is a CHARACTER STRING, which none of the runtimes of asnkit \
-         supports, a limit of asnkit and not of ASN.1: each refuses a compiled specification that \
-         has one, at line 2, column 18."
+        warning_of(
+            "S ::= SEQUENCE { a CHARACTER STRING (SIZE (1..2)) DEFAULT { identification fixed : \
+             NULL, string-value '00'H } }"
+        ),
+        "The default of 'S.a' in module 'M' is not read: it is not checked against the SIZE of \
+         the constraints of its type, which the compiler does not read; it is not checked"
     );
-    assert!(compile(&input).is_ok());
 }

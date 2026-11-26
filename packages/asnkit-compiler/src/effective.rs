@@ -505,6 +505,10 @@ enum Kind {
     Real,
     /// A DURATION, constrained as its equivalent SEQUENCE (X.680 38.4.4).
     Duration,
+    /// A CHARACTER STRING, constrained as its associated type (X.680
+    /// 44.5), of which only the inner subtyping is written: a size counts
+    /// characters of its character abstract syntax (51.5.4).
+    CharacterString,
     Other,
 }
 
@@ -517,6 +521,7 @@ fn kind_of_name(name: &str) -> Kind {
         "SEQUENCE" | "SET" | "CHOICE" => Kind::Constructed,
         "REAL" => Kind::Real,
         "DURATION" => Kind::Duration,
+        "CHARACTER STRING" => Kind::CharacterString,
         _ => Kind::Other,
     }
 }
@@ -599,6 +604,14 @@ impl Compiler {
                         can_be_absent: false,
                         type_: Type::new(Body::Integer(None)),
                     });
+                }
+
+                false
+            }
+            // The associated type of CHARACTER STRING (X.680 44.5).
+            Body::Builtin(name) if name == "CHARACTER STRING" => {
+                if let Body::Sequence(members) = &super::CHARACTER_STRING.body {
+                    add(members, false, &mut components);
                 }
 
                 false
@@ -890,6 +903,23 @@ impl Compiler {
             return Ok(None);
         };
         let mut alternative = Vec::new();
+
+        if subject.kind == Kind::CharacterString
+            && named.iter().any(|constraint| {
+                constraint.name == "identification"
+                    && constraint
+                        .constraints
+                        .as_deref()
+                        .is_some_and(constrains_syntaxes)
+            })
+        {
+            return Err(
+                "The syntaxes of a CHARACTER STRING are constrained to values, which the \
+                        compiler does not write yet: PER and OER would encode the identification \
+                        it leaves out (X.691 31.1, X.696 28.1), a limit of asnkit"
+                    .to_string(),
+            );
+        }
 
         for constraint in named {
             let Some(inside) = components
@@ -1280,8 +1310,20 @@ fn constraint_values(
     }
 
     match kind {
-        Kind::Constructed | Kind::Real | Kind::Duration => {
+        Kind::Constructed | Kind::Real | Kind::Duration | Kind::CharacterString => {
             let mut values: Vec<Value> = match &inner.root {
+                Some(Inner::Components(alternatives)) if kind == Kind::CharacterString => {
+                    let Some(alternatives) = without_descriptor(alternatives) else {
+                        return constraint;
+                    };
+
+                    alternatives
+                        .iter()
+                        .map(|alternative| {
+                            Value::List(alternative.iter().map(component_value).collect())
+                        })
+                        .collect()
+                }
                 Some(Inner::Components(alternatives)) => alternatives
                     .iter()
                     .map(|alternative| {
@@ -1322,6 +1364,65 @@ fn constraint_values(
     }
 
     constraint
+}
+
+/// Whether constraints of the `identification` of a CHARACTER STRING
+/// constrain the value of its `syntaxes`: a single value of it, or any
+/// constraint of `syntaxes` in its WITH COMPONENTS but its presence.
+fn constrains_syntaxes(constraints: &[Constraint]) -> bool {
+    fn of_set(set: &ElementSet) -> bool {
+        match set {
+            ElementSet::Union(sets) | ElementSet::Intersection(sets) => sets.iter().any(of_set),
+            ElementSet::Except(set, exclusions) => of_set(set) || of_set(exclusions),
+            ElementSet::All(exclusions) => of_set(exclusions),
+            ElementSet::Element(Element::Value(_) | Element::ContainedSubtype { .. }) => true,
+            ElementSet::Element(Element::InnerTypes { components, .. }) => {
+                components.iter().any(|component| {
+                    component.name == "syntaxes"
+                        && component
+                            .constraints
+                            .as_ref()
+                            .is_some_and(|c| !c.is_empty())
+                })
+            }
+            ElementSet::Element(_) => false,
+        }
+    }
+
+    constraints.iter().any(|constraint| match constraint {
+        Constraint::ElementSetSpecs { root, .. } => of_set(root),
+        _ => false,
+    })
+}
+
+/// The alternatives of the inner subtyping of a CHARACTER STRING without
+/// its `data-value-descriptor`, which is always absent (X.680 44.5): an
+/// alternative that has it present has no value, and one that has it
+/// absent has the rest. `None` if one of them is then no constraint, as
+/// a CHARACTER STRING has with none, which is not written.
+fn without_descriptor(alternatives: &[Vec<Component>]) -> Option<Vec<Vec<Component>>> {
+    const DESCRIPTOR: &str = "data-value-descriptor";
+
+    let alternatives: Vec<Vec<Component>> = alternatives
+        .iter()
+        .filter(|alternative| {
+            !alternative
+                .iter()
+                .any(|component| component.name == DESCRIPTOR && component.presence == Some(true))
+        })
+        .map(|alternative| {
+            alternative
+                .iter()
+                .filter(|component| component.name != DESCRIPTOR)
+                .cloned()
+                .collect()
+        })
+        .collect();
+
+    match alternatives.iter().any(Vec::is_empty) {
+        true => None,
+        false => Some(alternatives),
+    }
 }
 
 /// A constraint of a component, as a compiled specification has it.
