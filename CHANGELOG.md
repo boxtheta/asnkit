@@ -256,6 +256,15 @@ security fixes.
 
 ### Fixed
 
+- A dummy value in a `DEFAULT` of a parameterized type, as
+  `R {INTEGER:dflt} ::= SEQUENCE { a INTEGER DEFAULT dflt }`, was not
+  given its actual value: `R {5}` was compiled with the name `dflt` as
+  the default, which the runtime for Rust refused the file for. It is
+  the value given, as a default by reference is: `TRUE` given, which is
+  read as a type, is a boolean, and a value by reference the number it
+  names. So are the members of an extension addition group, of which
+  neither the types nor the defaults were given the actual parameters.
+  The `.asni` files of such types change, and no other.
 - A single value of a CHOICE in a constraint, as `C (a : 1)`, was a
   syntax error. It is read, and not looked into further.
 - The items of an `ENUMERATED` without a number are numbered as X.680

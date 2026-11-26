@@ -970,19 +970,53 @@ fn replace_in_constraint(items: &mut [Value], dummy: &str, actual: &Value) {
     }
 }
 
+/// Puts the actual parameters in the place of the dummy ones in a type
+/// and the types in it; of a default, `defaults`, the actual values as a
+/// default of a member is (`Compiler::default_values()`).
 fn dummy_to_actual_type(
     type_: &mut Type,
     dummy_parameters: &[String],
     actual_parameters: &[Value],
+    defaults: &[Value],
 ) {
     if let Some(members) = members_of(type_) {
+        // Of the members, and of those of extension addition groups, the
+        // types and the defaults, which may be dummy values.
+        let mut flat: Vec<&mut Member> = Vec::new();
+
         for item in members.iter_mut() {
-            if let MemberItem::Member(member) = item {
-                dummy_to_actual_type(&mut member.type_, dummy_parameters, actual_parameters);
+            match item {
+                MemberItem::Member(member) => flat.push(member),
+                MemberItem::Group(group) => {
+                    for inner in group.iter_mut() {
+                        if let MemberItem::Member(member) = inner {
+                            flat.push(member);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        for member in flat {
+            dummy_to_actual_type(
+                &mut member.type_,
+                dummy_parameters,
+                actual_parameters,
+                defaults,
+            );
+
+            if let Some(default) = member.default.as_mut() {
+                for (dummy, actual) in dummy_parameters.iter().zip(defaults) {
+                    // A dummy value is written in lower case (X.683 8.3).
+                    if dummy.starts_with(|c: char| c.is_ascii_lowercase()) {
+                        replace_in_value(default, dummy, actual);
+                    }
+                }
             }
         }
     } else if let Body::SequenceOf(element, _) | Body::SetOf(element, _) = &mut type_.body {
-        dummy_to_actual_type(element, dummy_parameters, actual_parameters);
+        dummy_to_actual_type(element, dummy_parameters, actual_parameters, defaults);
     }
 
     for (dummy, actual) in dummy_parameters.iter().zip(actual_parameters) {
@@ -1011,6 +1045,26 @@ fn dummy_to_actual_type(
                 replace_in_tree(constraint, dummy, actual);
             }
         }
+    }
+}
+
+/// Puts an actual value in the place of a dummy one in a value, as a
+/// default, and in what is in its braces.
+fn replace_in_value(value: &mut Value, dummy: &str, actual: &Value) {
+    match value {
+        Value::Identifier(name) if name == dummy => *value = actual.clone(),
+        Value::List(items) => {
+            for item in items.iter_mut() {
+                replace_in_value(item, dummy, actual);
+            }
+        }
+        Value::NamedValue(_, inner) => replace_in_value(inner, dummy, actual),
+        Value::SequenceValue(members) => {
+            for (_, inner) in members.iter_mut() {
+                replace_in_value(inner, dummy, actual);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1086,6 +1140,32 @@ fn replace_in_tree(constraint: &mut Constraint, dummy: &str, actual: &Value) {
 }
 
 impl Compiler {
+    /// The actual parameters as values of a default of a member, given in
+    /// `module`: `TRUE`, `FALSE` and `NULL`, which are read as types, are
+    /// values, and a value by reference is the boolean, the number or the
+    /// text it is, as a default by reference is (`pre_process_default()`).
+    fn default_values(&self, actual_parameters: &[Value], module: usize) -> Vec<Value> {
+        actual_parameters
+            .iter()
+            .map(|actual| match actual {
+                Value::Type(type_) if type_.common == Common::default() => match &type_.body {
+                    Body::Referenced(name) | Body::Builtin(name) => match name.as_str() {
+                        "TRUE" => Value::Bool(true),
+                        "FALSE" => Value::Bool(false),
+                        "NULL" => Value::Null,
+                        _ => actual.clone(),
+                    },
+                    _ => actual.clone(),
+                },
+                Value::Identifier(name) => match self.lookup_value(name, module) {
+                    Ok(value @ (Value::Bool(_) | Value::Number(_) | Value::Str(_))) => value,
+                    _ => actual.clone(),
+                },
+                _ => actual.clone(),
+            })
+            .collect()
+    }
+
     fn parameterization_step_1_type(
         &self,
         type_: &mut Type,
@@ -1148,7 +1228,9 @@ impl Compiler {
         }
 
         let mut copy = parameterized.clone();
-        dummy_to_actual_type(&mut copy, &dummy_parameters, &actual_parameters);
+        let defaults = self.default_values(&actual_parameters, module);
+
+        dummy_to_actual_type(&mut copy, &dummy_parameters, &actual_parameters, &defaults);
         self.parameterization_step_1_type(&mut copy, type_name, parameterized_module, depth + 1)?;
         update(type_, &copy);
 
