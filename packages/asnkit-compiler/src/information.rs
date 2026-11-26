@@ -79,7 +79,7 @@ use crate::grammar::{ClassReads, Classes, DEPTH, Reader, STOPS_TRIED, read_objec
 use crate::lookup::{Found, Section};
 use crate::values::{Kind, Problem, Typed, Values, notation};
 use serde_json::Value as Json;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -782,6 +782,9 @@ struct Builder<'a> {
     reads: ClassReads,
     /// How many type assignments the modules have, in all.
     types: usize,
+    /// The names of the built-in types found already, by the module and
+    /// the name of each type on the way to them.
+    builtins: RefCell<HashMap<(usize, String), Option<String>>>,
     /// The warnings of what is being resolved.
     warnings: Vec<Warning>,
     /// The warnings of each object, set and default, told in the order
@@ -838,6 +841,7 @@ pub(crate) fn build(
         not_read: HashMap::new(),
         reads: ClassReads::default(),
         types: modules.iter().map(|module| module.types.len()).sum(),
+        builtins: RefCell::new(HashMap::new()),
         warnings: Vec::new(),
         told: HashMap::new(),
     };
@@ -1172,23 +1176,43 @@ impl Classes for Builder<'_> {
 
     fn builtin_type_name(&self, module: usize, type_name: &str) -> Option<String> {
         let (mut module, mut name) = (module, type_name.to_string());
+        let mut way = Vec::new();
 
         // A type defined by itself alone is an error of the compiler, so
         // a way has no more steps than there are types.
-        for _ in 0..=self.types {
+        let found = loop {
+            let key = (module, name.clone());
+
+            if let Some(found) = self.builtins.borrow().get(&key) {
+                break found.clone();
+            }
+
+            if way.len() > self.types {
+                break None;
+            }
+
+            way.push(key);
+
             let Some((m, t)) = self.values.lookup.at(module, Section::Type, &name) else {
                 // A built-in type has no lower case letters, as the
                 // reading of objects tells it.
-                return (name == name.to_uppercase()).then_some(name);
+                break (name == name.to_uppercase()).then_some(name);
             };
 
             match &self.modules[m].types[t].type_.body {
                 Body::Referenced(next) | Body::Builtin(next) => (module, name) = (m, next.clone()),
-                _ => return Some(self.modules[m].types[t].type_.type_name()),
+                _ => break Some(self.modules[m].types[t].type_.type_name()),
             }
+        };
+        let mut builtins = self.builtins.borrow_mut();
+
+        // Each type on the way is followed once, however many values are
+        // read with it.
+        for key in way {
+            builtins.insert(key, found.clone());
         }
 
-        None
+        found
     }
 
     fn reads(&self) -> &ClassReads {

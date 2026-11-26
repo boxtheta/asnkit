@@ -228,6 +228,12 @@ security fixes.
 
 ### Fixed
 
+- A value of a type behind many references, in an information object,
+  had the references followed again for each value read, each compared
+  with those before it, in time that grew with the number of values and
+  the square of the number of references: 200 fields of a type behind
+  8000 references took 34 seconds. Each type on the way is followed
+  once, and they take less than a second.
 - A string over lines (X.680 12.14), as `"ab` and `cd"` on the next
   line, is read in a value assignment and a `DEFAULT` of a member, as in
   an information object, where it was a syntax error, and without the

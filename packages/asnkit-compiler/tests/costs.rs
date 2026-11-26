@@ -155,3 +155,50 @@ fn an_object_of_many_settings_is_read_in_time_that_grows_with_them() {
         "{small:?} for 5000 settings, {large:?} for 20 000"
     );
 }
+
+/// Fields of a type behind a long way of references, with an object that
+/// gives each: the way was followed for each value read, and compared
+/// with the types passed at each step, which took time that grew with
+/// the number of fields and the square of the length of the way, 34
+/// seconds for 200 fields behind 8000 references. Each type on the way
+/// is followed once.
+#[test]
+fn the_type_of_many_fields_behind_many_references_is_followed_once() {
+    let time = |fields: usize, references: usize| {
+        let mut text = String::from("M DEFINITIONS ::= BEGIN\nT0 ::= INTEGER\n");
+
+        for at in 1..=references {
+            text.push_str(&format!("T{at} ::= T{}\n", at - 1));
+        }
+
+        let names: Vec<String> = (0..fields)
+            .map(|at| format!("&f{at} T{references}"))
+            .collect();
+        let settings: Vec<String> = (0..fields).map(|at| format!("&f{at} {at}")).collect();
+        let input = Input::String(format!(
+            "{text}C ::= CLASS {{ {} }}\no C ::= {{ {} }}\nEND\n",
+            names.join(", "),
+            settings.join(", ")
+        ));
+
+        (0..2)
+            .map(|_| {
+                let started = Instant::now();
+                let compiled = compile_to_asni_with_warnings(&input, &CompileOptions::default());
+
+                assert!(compiled.unwrap().warnings.is_empty());
+
+                started.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    let (few, many) = (time(50, 1000), time(800, 1000));
+
+    // Sixteen times the fields in about the same time, and not sixteen
+    // times as much.
+    assert!(
+        many < few * 4,
+        "{few:?} for 50 fields, {many:?} for 800, behind 1000 references"
+    );
+}

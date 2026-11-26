@@ -15,6 +15,8 @@ use crate::grammar::{
     read_object, read_object_set, read_setting, read_text, value_set_field,
 };
 use crate::lookup::{Lookup, Section};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use winnow::ModalResult;
 
 /// Types that are not those of an object class, although they have no
@@ -73,6 +75,10 @@ pub struct Specification {
     pub modules: Vec<Module>,
     lookup: Lookup,
     reads: ClassReads,
+    /// The names of the built-in types found already, by the module and
+    /// the name of each type on the way to them, so that a way is
+    /// followed once, however many values are read with its types.
+    builtins: RefCell<HashMap<(usize, String), Option<String>>>,
 }
 
 impl Specification {
@@ -92,35 +98,51 @@ impl Specification {
             .map(|(m, c)| &self.modules[m].object_classes[c])
     }
 
-    /// The name of the built-in type a type is, following references.
+    /// The name of the built-in type a type is, following references,
+    /// each once.
     fn find_builtin_type_name(&self, module: usize, type_name: &str) -> Option<String> {
-        let mut visited: Vec<(usize, String)> = Vec::new();
+        let mut way: Vec<(usize, String)> = Vec::new();
+        let mut passed: HashSet<(usize, String)> = HashSet::new();
         let mut module = module;
         let mut type_name = type_name.to_string();
 
-        while !visited.contains(&(module, type_name.clone())) {
-            visited.push((module, type_name.clone()));
+        let found = loop {
+            let key = (module, type_name.clone());
+
+            if let Some(found) = self.builtins.borrow().get(&key) {
+                break found.clone();
+            }
+
+            // A type defined by itself is no built-in type.
+            if !passed.insert(key.clone()) {
+                break None;
+            }
+
+            way.push(key);
 
             let Some((m, t)) = self.find(Some(module), &type_name, Kind::Type) else {
                 // A built-in type has no lower case letters, with a few
                 // exceptions that are not of interest.
-                return if type_name == type_name.to_uppercase() {
-                    Some(type_name)
-                } else {
-                    None
-                };
+                break (type_name == type_name.to_uppercase()).then_some(type_name);
             };
 
             module = m;
+
             let found = &self.modules[m].types[t].type_;
 
             match &found.body {
                 Body::Referenced(name) | Body::Builtin(name) => type_name = name.clone(),
-                other => return Some(Type::new(other.clone()).type_name()),
+                _ => break Some(found.type_name()),
             }
+        };
+
+        let mut builtins = self.builtins.borrow_mut();
+
+        for key in way {
+            builtins.insert(key, found.clone());
         }
 
-        None
+        found
     }
 }
 
@@ -439,6 +461,7 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
         modules,
         lookup,
         reads: ClassReads::default(),
+        builtins: RefCell::new(HashMap::new()),
     };
     let count = specification.modules.len();
 
