@@ -1015,9 +1015,9 @@ impl Compiler {
                     return self.integer_value(&named.number, &[], module, depth + 1);
                 }
 
-                let found = self.lookup_value(name, module)?;
+                let (found, m) = self.lookup_value(name, module)?;
 
-                self.integer_value(&found, &[], module, depth + 1)
+                self.integer_value(&found, &[], m, depth + 1)
             }
             other => Err(format!(
                 "Expected an integer in a constraint, but got {}.",
@@ -1151,9 +1151,9 @@ impl Compiler {
         match value {
             Value::Str(text) => Some(text.clone()),
             Value::Identifier(name) => {
-                let found = self.lookup_value(name, module).ok()?;
+                let (found, m) = self.lookup_value(name, module).ok()?;
 
-                self.text_value(&found, module, depth + 1)
+                self.text_value(&found, m, depth + 1)
             }
             _ => None,
         }

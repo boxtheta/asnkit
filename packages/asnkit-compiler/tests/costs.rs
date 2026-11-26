@@ -183,3 +183,57 @@ fn the_type_of_many_fields_behind_many_references_is_followed_once() {
         "{few:?} for 50 fields, {many:?} for 800, behind 1000 references"
     );
 }
+
+/// Numbers by reference through a long way of values that each name the
+/// next, in named numbers, items of enumerations, bounds, sizes, tags and
+/// defaults: the way was followed again for each of them, which took time
+/// that grew with their number and the length of the way, 53 seconds for
+/// 800 types behind 8000 values, and a bound or a tag was refused where
+/// the way was longer than 64 or more than one value. Each value on the
+/// way is followed once.
+#[test]
+fn numbers_by_reference_through_many_values_are_each_followed_once() {
+    let time = |uses: usize, values: usize| {
+        let mut text = String::from("M DEFINITIONS ::= BEGIN\n");
+
+        for at in 0..values {
+            text.push_str(&format!("v{at} INTEGER ::= v{}\n", at + 1));
+        }
+
+        text.push_str(&format!("v{values} INTEGER ::= 3\n"));
+
+        for at in 0..uses {
+            let v = at * values / uses;
+
+            text.push_str(&format!(
+                "N{at} ::= INTEGER {{ a(v{v}), b(9) }}\nE{at} ::= ENUMERATED {{ a(v{v}), b(9) }}\n\
+                 S{at} ::= SEQUENCE {{ a INTEGER DEFAULT v{v}, t [v{v}] INTEGER, \
+                 c INTEGER (0..v{v}), d IA5String (SIZE (v{v})) }}\n"
+            ));
+        }
+
+        let input = Input::String(format!("{text}END\n"));
+
+        // The fastest of three runs, so that other work on the machine
+        // does not count.
+        (0..3)
+            .map(|_| {
+                let started = Instant::now();
+                let compiled = compile_to_asni_with_warnings(&input, &CompileOptions::default());
+
+                assert!(compiled.unwrap().warnings.is_empty());
+
+                started.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    let (few, many) = (time(25, 2000), time(400, 2000));
+
+    // Sixteen times the uses in a little more time, and not sixteen times
+    // as much.
+    assert!(
+        many < few * 6,
+        "{few:?} for 25 uses, {many:?} for 400, behind 2000 values"
+    );
+}

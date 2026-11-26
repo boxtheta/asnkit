@@ -331,6 +331,18 @@ security fixes.
 
 ### Fixed
 
+- A tag number by reference to a value that names another, as `[v1]`
+  where `v1 INTEGER ::= v2` and `v2 INTEGER ::= 3`, was refused as `Tag
+  number 'v1' in module 'M' is not an integer`, and so was a bound or a
+  size by reference through more than 64 values that each name the
+  next, as `A value is defined by itself, or is too deep`; a default
+  through two such values was compiled as the name of the first. A
+  value that names another is followed to its end, each value once in
+  all, with the names in each looked up in its own module, where they
+  were looked up in the module of the first: named numbers, items of
+  an enumeration, bounds and sizes by reference through 8000 values,
+  in 800 types, took 53 seconds, and take less than one.
+
 - `COMPONENTS OF` in a type in a type, as `A ::= SEQUENCE { m SEQUENCE {
   COMPONENTS OF B, x INTEGER } }`, was left as it was written in what
   was compiled, where `.asni` files never have it, and neither the

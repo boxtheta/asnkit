@@ -153,6 +153,9 @@ pub struct Compiler {
     /// actual parameters, before the rest of the work of resolving, in
     /// which the values in them are checked.
     pub instantiated: Option<Vec<Module>>,
+    /// The value assignment each value assignment that names another comes
+    /// to, by module and place, followed once (`value_end()`).
+    pub ends: std::cell::RefCell<HashMap<Found, Found>>,
 }
 
 /// Where an assignment is found: the module and its place among the
@@ -254,10 +257,50 @@ impl Compiler {
         self.lookup(Section::Types, name, module)
     }
 
-    fn lookup_value(&self, name: &str, module: usize) -> CompileResult<Value> {
-        let (m, v) = self.lookup(Section::Values, name, module)?;
+    /// The value that `name` names as seen from `module`, past the values
+    /// that name others, and the module it is in.
+    fn lookup_value(&self, name: &str, module: usize) -> CompileResult<(Value, usize)> {
+        let (m, v) = self.value_end(self.lookup(Section::Values, name, module)?);
 
-        Ok(self.modules[m].values[v].value.clone())
+        Ok((self.modules[m].values[v].value.clone(), m))
+    }
+
+    /// The value assignment that the one at `at` comes to, following those
+    /// that name another value, each once in all: a value defined by
+    /// itself comes to where its way meets itself, and stays a name, which
+    /// is told as such once the values are checked.
+    fn value_end(&self, at: Found) -> Found {
+        let mut ends = self.ends.borrow_mut();
+        let mut way = Vec::new();
+        let mut seen = HashSet::new();
+        let mut at = at;
+
+        let end = loop {
+            if let Some(&end) = ends.get(&at) {
+                break end;
+            }
+
+            if !seen.insert(at) {
+                break at;
+            }
+
+            way.push(at);
+
+            let Value::Identifier(next) = &self.modules[at.0].values[at.1].value else {
+                break at;
+            };
+
+            match self.lookup(Section::Values, next, at.0) {
+                Ok(found) => at = found,
+                Err(_) => break at,
+            }
+        };
+
+        for on in way {
+            ends.insert(on, end);
+        }
+
+        end
     }
 
     fn lookup_object_class(&self, name: &str, module: usize) -> CompileResult<Found> {
@@ -765,7 +808,7 @@ impl Compiler {
         if let Some(tag) = type_.common.tag.as_mut() {
             if let Value::Identifier(name) = &tag.number {
                 // A value by reference.
-                let value = self.lookup_value(name, module)?;
+                let (value, _) = self.lookup_value(name, module)?;
 
                 match value {
                     Value::Number(number) if !number.to_string().contains(['.', 'e', 'E']) => {
@@ -1082,7 +1125,9 @@ impl Compiler {
                 }
 
                 let found = if let Value::Identifier(reference) = &replaced {
-                    self.lookup_value(reference, module).ok()
+                    self.lookup_value(reference, module)
+                        .ok()
+                        .map(|(value, _)| value)
                 } else {
                     Some(replaced)
                 };
@@ -1473,7 +1518,7 @@ impl Compiler {
                     _ => actual.clone(),
                 },
                 Value::Identifier(name) => match self.lookup_value(name, module) {
-                    Ok(value @ (Value::Bool(_) | Value::Number(_) | Value::Str(_))) => value,
+                    Ok((value @ (Value::Bool(_) | Value::Number(_) | Value::Str(_)), _)) => value,
                     _ => actual.clone(),
                 },
                 _ => actual.clone(),
@@ -1623,28 +1668,12 @@ impl Compiler {
             return Ok(value.clone());
         };
 
-        let (mut m, mut v) = match self.lookup(Section::Values, name, module) {
-            Ok(found) => found,
-            Err(error) if is_strict => return Err(error),
-            Err(_) => return Ok(value.clone()),
-        };
-        let values: usize = self.modules.iter().map(|module| module.values.len()).sum();
-
-        // A value that names another is followed to its end, each once: a
-        // value defined by itself stays a name, which is told as such
-        // once the values are checked.
-        for _ in 0..values {
-            let Value::Identifier(next) = &self.modules[m].values[v].value else {
-                break;
-            };
-
-            match self.lookup(Section::Values, next, m) {
-                Ok(found) => (m, v) = found,
-                Err(_) => break,
-            }
+        // A value that names another is followed to its end, each once.
+        match self.lookup_value(name, module) {
+            Ok((value, _)) => Ok(value),
+            Err(error) if is_strict => Err(error),
+            Err(_) => Ok(value.clone()),
         }
-
-        Ok(self.modules[m].values[v].value.clone())
     }
 
     fn resolve_constraint(
@@ -2180,6 +2209,7 @@ mod tests {
     fn modules() -> Vec<Module> {
         let (tree, _) = crate::parse_tree(&crate::Input::String(SPECIFICATION.into())).unwrap();
         let mut compiler = Compiler {
+            ends: Default::default(),
             modules: tree.modules,
             files: None,
             dropped_fields: Vec::new(),

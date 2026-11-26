@@ -514,6 +514,7 @@ fn compile_all_here(
         files,
         dropped_fields: Vec::new(),
         instantiated: None,
+        ends: Default::default(),
     };
 
     compiler.resolve().map_err(compile_error)?;

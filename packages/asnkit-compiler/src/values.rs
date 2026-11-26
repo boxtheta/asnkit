@@ -362,6 +362,7 @@ pub(crate) struct Chain<'a> {
 
 /// Where a way of integers ends: at a number, at a name passed already on
 /// it, with the names on it, or where the compiler can not tell.
+#[derive(Clone)]
 enum Walk {
     Number(BigInt),
     Cycle(Vec<String>),
@@ -628,6 +629,11 @@ pub(crate) struct Values<'a> {
     /// How many values, in braces and by reference, are being resolved in
     /// one another.
     depth: std::cell::Cell<usize>,
+    /// Where the way of integers from each value assignment passed on one
+    /// ends, by module and place, when it ends at a number or where the
+    /// compiler can not tell (`integer_walk()`), so that each is followed
+    /// once.
+    walks: RefCell<HashMap<(usize, usize), Walk>>,
     /// The warnings of the check, and what each was told once for, by its
     /// kind and the assignment or the module not given: where it is, and
     /// how many more there are.
@@ -671,6 +677,7 @@ impl<'a> Values<'a> {
             assigned: RefCell::new(HashMap::new()),
             resolving: RefCell::new(HashSet::new()),
             depth: std::cell::Cell::new(0),
+            walks: RefCell::new(HashMap::new()),
             steps: std::cell::Cell::new(0),
             told: RefCell::new(Vec::new()),
             told_once: RefCell::new(HashMap::new()),
@@ -1048,16 +1055,30 @@ impl<'a> Values<'a> {
         let mut way: Vec<String> = Vec::new();
         let mut numbers_passed: HashSet<usize> = HashSet::new();
         let mut passed: HashSet<(usize, usize)> = HashSet::new();
+        // The value assignments passed, in order, where the way from each
+        // ends as it ends from here.
+        let mut on: Vec<(usize, usize)> = Vec::new();
         let (mut value, mut named, mut module, mut dummies) =
             (value.clone(), named, module, dummies);
+        let ends = |walk: Walk, on: &[(usize, usize)]| {
+            if !matches!(walk, Walk::Cycle(_)) {
+                let mut walks = self.walks.borrow_mut();
+
+                for at in on {
+                    walks.insert(*at, walk.clone());
+                }
+            }
+
+            walk
+        };
 
         loop {
             let name = match &value {
                 Value::Number(number) => {
-                    return integer_of(number).map_or(Walk::Unknown, Walk::Number);
+                    return ends(integer_of(number).map_or(Walk::Unknown, Walk::Number), &on);
                 }
                 Value::Identifier(name) => name.clone(),
-                _ => return Walk::Unknown,
+                _ => return ends(Walk::Unknown, &on),
             };
 
             if let Some(number) = named.iter().find(|n| n.name == name) {
@@ -1075,11 +1096,11 @@ impl<'a> Values<'a> {
             }
 
             if Self::is_dummy(dummies, module, &name) {
-                return Walk::Unknown;
+                return ends(Walk::Unknown, &on);
             }
 
             let Some((m, v)) = self.lookup.at(module, Section::Value, &name) else {
-                return Walk::Unknown;
+                return ends(Walk::Unknown, &on);
             };
 
             way.push(name.clone());
@@ -1088,12 +1109,21 @@ impl<'a> Values<'a> {
                 return Walk::Cycle(way);
             }
 
+            let found = self.walks.borrow().get(&(m, v)).cloned();
+
+            if let Some(walk) = found {
+                return ends(walk, &on);
+            }
+
+            self.count_step();
+            on.push((m, v));
+
             let assignment = &self.modules[m].values[v];
             let Some(type_) = self.type_of_value(m, v) else {
-                return Walk::Unknown;
+                return ends(Walk::Unknown, &on);
             };
             let Some((Kind::Integer(numbers), _)) = self.kind_of(type_, m) else {
-                return Walk::Unknown;
+                return ends(Walk::Unknown, &on);
             };
 
             (value, named, module, dummies) = (assignment.value.clone(), numbers, m, None);
@@ -3509,14 +3539,16 @@ mod tests {
         assert!(steps(&body) <= 3 * count, "{}", steps(&body));
 
         // Through constraints that name the next, as `v0 INTEGER (0..v1)`,
-        // which were followed one in another until the stack ran out.
+        // which were followed one in another until the stack ran out, with
+        // a step for each value on the way of the integers of the bounds,
+        // each once.
         let mut body: String = (0..count)
             .map(|at| format!("v{at} INTEGER (0..v{}) ::= 0\n", at + 1))
             .collect();
 
         body.push_str(&format!("v{count} INTEGER ::= 1"));
 
-        assert!(steps(&body) <= 3 * count, "{}", steps(&body));
+        assert!(steps(&body) <= 4 * count, "{}", steps(&body));
     }
 
     /// Of 100 000 named numbers, each is compared once with those before
