@@ -220,6 +220,21 @@ enum TextToken {
 
 struct TextError;
 
+/// A string that spans lines as it is (X.680 12.14): without the line
+/// breaks, and the spaces and tabs before and after each, as the parser
+/// reads one that is not in braces.
+fn over_lines(text: &str) -> String {
+    let mut lines = text.split('\n');
+    let mut out = lines.next().unwrap_or_default().to_string();
+
+    for line in lines {
+        out.truncate(out.trim_end_matches([' ', '\t']).len());
+        out.push_str(line.trim_start_matches([' ', '\t']));
+    }
+
+    out
+}
+
 fn tokenize(text: &str) -> Result<Vec<TextToken>, TextError> {
     let chars: Vec<char> = text.trim_end().chars().collect();
     let mut tokens = Vec::new();
@@ -257,7 +272,7 @@ fn tokenize(text: &str) -> Result<Vec<TextToken>, TextError> {
             }
 
             let inner: String = chars[at + 1..end].iter().collect();
-            tokens.push(TextToken::CString(inner.replace("\"\"", "\"")));
+            tokens.push(TextToken::CString(over_lines(&inner).replace("\"\"", "\"")));
             at = end + 1;
         } else if c == '\'' {
             let mut end = at + 1;

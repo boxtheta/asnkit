@@ -36,8 +36,8 @@ pub struct State {
     /// assigned twice without looking at all those before it.
     assigned: std::collections::HashSet<String>,
     /// Whether a string may span lines (X.680 12.14), as it is read in an
-    /// object and in a default of a field of a class. Elsewhere it is not
-    /// yet.
+    /// object, in a default of a field of a class or of a member, and in a
+    /// value assignment. Elsewhere, as in a constraint, it is not yet.
     spanning_strings: bool,
 }
 
@@ -766,6 +766,17 @@ fn oid_components(i: &mut Input) -> R<Vec<Vec<Data>>> {
     }
 
     Ok(groups)
+}
+
+/// `value_tokens()`, of a value in which a string may span lines (X.680
+/// 12.14): of a value assignment, a `DEFAULT` or a setting.
+fn spanning_value_tokens(i: &mut Input) -> R<ValueTokens> {
+    let spanning = std::mem::replace(&mut i.state.spanning_strings, true);
+    let tokens = value_tokens(i);
+
+    i.state.spanning_strings = spanning;
+
+    tokens
 }
 
 fn value_tokens(i: &mut Input) -> R<ValueTokens> {
@@ -1732,7 +1743,7 @@ fn member(i: &mut Input) -> R<Member> {
     if kw(i, "OPTIONAL").is_ok() {
         optional = true;
     } else if kw(i, "DEFAULT").is_ok() {
-        let tokens = value_tokens(i)?;
+        let tokens = spanning_value_tokens(i)?;
         let type_name = type_.type_name();
         let data = convert_value(&tokens, Some(&type_name));
         default = Some(value_from_data(
@@ -3749,7 +3760,7 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
     commit(lit(i, "::="))?;
     let value_offset = here(i);
     let braced = peek_char(i) == Some('{');
-    let tokens = commit(value_tokens(i))?;
+    let tokens = commit(spanning_value_tokens(i))?;
     let type_name = type_.type_name();
     let data = convert_value(&tokens, Some(&type_name));
     let actual_parameters = type_.common.actual_parameters.clone();
@@ -4404,12 +4415,7 @@ pub(crate) fn read_setting(
     match field.kind() {
         FieldKind::Type => Ok(Value::Type(Box::new(type_setting(i)?))),
         FieldKind::Value => {
-            let spanning = std::mem::replace(&mut i.state.spanning_strings, true);
-            let tokens = value_tokens(i);
-
-            i.state.spanning_strings = spanning;
-
-            let tokens = tokens?;
+            let tokens = spanning_value_tokens(i)?;
 
             Ok(typed_value(r, module, &tokens, &field.type_))
         }

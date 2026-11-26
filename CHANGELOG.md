@@ -228,6 +228,11 @@ security fixes.
 
 ### Fixed
 
+- A string over lines (X.680 12.14), as `"ab` and `cd"` on the next
+  line, is read in a value assignment and a `DEFAULT` of a member, as in
+  an information object, where it was a syntax error, and without the
+  line breaks and the spaces and tabs around them in a value in braces,
+  in an object too, where they were kept.
 - An object given as an actual parameter of a parameterized type, alone
   or in a set, that the compiler does not read with its class, as one
   with a setting of `INSTANCE OF`, was left as its text, and nothing was

@@ -1060,3 +1060,32 @@ fn module_of(body: &str) -> Input {
         "C ::= CLASS {{ &id INTEGER UNIQUE, &o C OPTIONAL }} WITH SYNTAX {{ ID &id [O &o] }}\n{body}"
     ))
 }
+
+/// A string over lines is read without the line breaks and the spaces
+/// around them (X.680 12.14) in a value assignment and a `DEFAULT` as
+/// in an object, where they were syntax errors, and in braces, where
+/// the line breaks and the spaces were kept.
+#[test]
+fn a_string_over_lines_is_read_the_same_everywhere() {
+    let input = module(
+        "C ::= CLASS { &s IA5String, &q Q OPTIONAL } WITH SYNTAX { S &s [Q &q] }\n\
+         Q ::= SEQUENCE { a IA5String }\n\
+         x IA5String ::= \"ab  \n   cd\"\n\
+         y Q ::= { a \"ef\t\n  gh\" }\n\
+         S ::= SEQUENCE { m IA5String DEFAULT \"ij \n kl\", n Q DEFAULT { a \"mn\n op\" } }\n\
+         o C ::= { S \"qr\n st\" Q { a \"uv \n wx\" } }",
+    );
+    let tree = parse(&input).unwrap();
+    let values = &tree["modules"][0]["values"];
+    let members = &named(&tree["modules"][0]["types"], "S")["type"]["members"];
+    let o = object(&tree, "Foo", "o");
+    let inner = |value: &Value| value["members"][0]["value"].clone();
+
+    assert_eq!(named(values, "x")["value"], json!("abcd"));
+    assert_eq!(inner(&named(values, "y")["value"]), json!("efgh"));
+    assert_eq!(members[0]["default"], json!("ijkl"));
+    assert_eq!(inner(&members[1]["default"]), json!("mnop"));
+    assert_eq!(setting(o, "&s"), &json!("qrst"));
+    assert_eq!(inner(setting(o, "&q")), json!("uvwx"));
+    assert!(compile(&input).is_ok());
+}
