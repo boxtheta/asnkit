@@ -123,7 +123,7 @@ fn conversion_error<T>(i: &mut Input, message: String) -> R<T> {
 
 /// An error of a conversion at `offset`, which is told with the file,
 /// the line and the column.
-fn conversion_error_at<T>(i: &mut Input, message: String, offset: usize) -> R<T> {
+pub(crate) fn conversion_error_at<T>(i: &mut Input, message: String, offset: usize) -> R<T> {
     i.state.conversion_offset = Some(offset);
 
     conversion_error(i, message)
@@ -2989,37 +2989,177 @@ fn field_reference(i: &mut Input) -> R<(String, usize)> {
     }
 }
 
-fn class_field(i: &mut Input) -> R<ObjectClassField> {
+/// Whether what is next ends the specification of a field of a class
+/// whose name is all there is of it, as `&Type` is.
+fn ends_field_name(i: &mut Input) -> bool {
+    let checkpoint = i.checkpoint();
+    let ends = matches!(peek_char_ws(i), Some(',' | '}'))
+        || kw(i, "OPTIONAL").is_ok()
+        || kw(i, "DEFAULT").is_ok();
+
+    i.reset(&checkpoint);
+
+    ends
+}
+
+/// The name of a type that is a name alone, as is that of a class.
+fn bare_reference(type_: &Type) -> Option<String> {
+    match &type_.body {
+        Body::Referenced(name) if !name.contains('.') && type_.common == Common::default() => {
+            Some(name.clone())
+        }
+        _ => None,
+    }
+}
+
+/// A field of a class (X.681 9): a type field `&Type`, a value field
+/// `&value Type`, an object field `&object CLASS` or an object-set field
+/// `&Objects CLASS`. Whether the name after a field is that of a class
+/// or of a type is told once all modules are parsed, in objects.rs, and
+/// so is the default of an object field or an object-set field.
+fn class_field(i: &mut Input, class: &str) -> R<ObjectClassField> {
     let (name, offset) = field_reference(i)?;
-    let is_type_field = name.chars().nth(1).is_some_and(|c| c.is_ascii_uppercase());
-
-    let type_ = if is_type_field {
-        if kw(i, "OPTIONAL").is_err() && kw(i, "DEFAULT").is_ok() {
-            commit(parse_type(i))?;
-        }
-
-        Type::new(Body::Builtin("OpenType".to_string()))
-    } else {
-        let type_ = parse_type(i)?;
-        let _ = kw(i, "UNIQUE");
-
-        if kw(i, "OPTIONAL").is_err() && kw(i, "DEFAULT").is_ok() {
-            commit(value_tokens(i))?;
-        }
-
-        type_
-    };
-
-    Ok(ObjectClassField {
+    let is_upper = name[1..].starts_with(|c: char| c.is_ascii_uppercase());
+    let mut field = ObjectClassField {
         name,
-        type_,
+        type_: Type::new(Body::Builtin("OpenType".to_string())),
         location: offset_location(i, offset),
         pragmas: Vec::new(),
         class_name: None,
         optional: false,
         unique: false,
         default: None,
-    })
+        source: FieldSource {
+            offset,
+            ..FieldSource::default()
+        },
+    };
+
+    // `&value &Type` and `&Values &Type`.
+    if peek_char_ws(i) == Some('&') {
+        let (other, _) = commit(field_reference(i))?;
+
+        return conversion_error_at(
+            i,
+            format!(
+                "Field '{}' of class '{class}' has the type of field '{other}', which is not supported",
+                field.name
+            ),
+            offset,
+        );
+    }
+
+    let is_type_field = is_upper && ends_field_name(i);
+
+    // Anything but `&Type` has something after its name.
+    if !is_type_field && is_upper && kw(i, "UNIQUE").is_ok() {
+        return conversion_error_at(
+            i,
+            format!(
+                "Field '{}' of class '{class}' is a type field, which cannot be UNIQUE",
+                field.name
+            ),
+            offset,
+        );
+    } else if !is_type_field {
+        field.type_ = commit(parse_type(i))?;
+        field.source.reference = bare_reference(&field.type_);
+
+        // `&Values Type`, which only a class after it would make an
+        // object-set field. That a name is one is told later.
+        if is_upper && field.source.reference.is_none() {
+            return value_set_field(i, &field, class);
+        }
+
+        if !is_upper && kw(i, "UNIQUE").is_ok() {
+            field.unique = true;
+        }
+    }
+
+    if kw(i, "OPTIONAL").is_ok() {
+        field.optional = true;
+    } else if kw(i, "DEFAULT").is_ok() {
+        let default_offset = here(i);
+        field.source.default_offset = Some(default_offset);
+
+        field.default = Some(if is_type_field {
+            Value::Type(Box::new(commit(type_setting(i))?))
+        } else if is_upper {
+            // The objects of a class not known yet, which are read
+            // again with it.
+            let checkpoint = i.checkpoint();
+
+            match object_set_members(i) {
+                Ok(members) => Value::ObjectSet(members),
+                Err(ErrMode::Backtrack(_)) => {
+                    i.reset(&checkpoint);
+                    commit(balanced_braces(i))?;
+
+                    Value::UnsupportedValue
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            // A value, or an object of a class not known yet, which is
+            // read again with it.
+            setting_value(&commit(value_tokens(i))?)
+        });
+    }
+
+    Ok(field)
+}
+
+/// The error of a value-set field, `&Values Type`, which is not
+/// supported.
+pub(crate) fn value_set_field<T>(i: &mut Input, field: &ObjectClassField, class: &str) -> R<T> {
+    conversion_error_at(
+        i,
+        format!(
+            "Field '{}' of class '{class}' is a value-set field, which is not supported",
+            field.name
+        ),
+        field.source.offset,
+    )
+}
+
+/// The value of a value setting, or of the default of a value field.
+fn setting_value(tokens: &ValueTokens) -> Value {
+    value_from_data(
+        &convert_number(tok_data(&tokens.first)),
+        Where::Value,
+        None,
+        false,
+    )
+}
+
+/// The type of a type setting: a type, or `Module.Type`, a type of
+/// another module (X.680 14.6), which is the type with the name of its
+/// module in `module_name`.
+fn type_setting(i: &mut Input) -> R<Type> {
+    let checkpoint = i.checkpoint();
+
+    if let Ok((module, _)) = type_reference(i) {
+        if peek_char(i) == Some('.') {
+            i.next_token();
+
+            if peek_char(i).is_some_and(|c| c.is_ascii_uppercase()) {
+                match parse_type(i) {
+                    Ok(mut type_) if matches!(type_.body, Body::Referenced(ref name) if !name.contains('.')) =>
+                    {
+                        type_.common.module_name = Some(module);
+
+                        return Ok(type_);
+                    }
+                    Ok(_) | Err(ErrMode::Backtrack(_)) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+
+    i.reset(&checkpoint);
+
+    parse_type(i)
 }
 
 /// The words, commas and field names of `WITH SYNTAX { ... }`, with the
@@ -3075,7 +3215,7 @@ fn class_definition(i: &mut Input, name: String, offset: usize) -> R<ObjectClass
     let mut fields = Vec::new();
 
     loop {
-        fields.push(commit(class_field(i))?);
+        fields.push(commit(class_field(i, &name))?);
 
         if lit(i, ",").is_err() {
             break;
@@ -3131,6 +3271,7 @@ fn object(i: &mut Input) -> R<RawData> {
 
 /// Whether the text of an object is made of the tokens of the syntax of a
 /// class: words, commas, strings, things in braces and in parentheses.
+/// A word may be `Module.Type`.
 fn is_defined_syntax(text: &str) -> bool {
     let chars: Vec<char> = text.chars().collect();
     let mut at = 0;
@@ -3193,11 +3334,23 @@ fn is_defined_syntax(text: &str) -> bool {
                 return false;
             }
         } else if c.is_ascii_graphic() && !",(){}[].:=;\"|".contains(c) {
-            while at < chars.len()
-                && chars[at].is_ascii_graphic()
-                && !",(){}[].:=;\"|".contains(chars[at])
-            {
-                at += 1;
+            loop {
+                while at < chars.len()
+                    && chars[at].is_ascii_graphic()
+                    && !",(){}[].:=;\"|".contains(chars[at])
+                {
+                    at += 1;
+                }
+
+                // `Module.Type` and `CLASS.&field` are one word.
+                if at + 1 < chars.len()
+                    && chars[at] == '.'
+                    && (chars[at + 1].is_ascii_uppercase() || chars[at + 1] == '&')
+                {
+                    at += 1;
+                } else {
+                    break;
+                }
             }
         } else {
             return false;
@@ -3283,8 +3436,11 @@ fn object_set_element(i: &mut Input) -> R<Value> {
 }
 
 /// Elements separated by `|`, `^`, `UNION` or `INTERSECTION`.
-fn object_set_elements(i: &mut Input) -> R<Vec<Value>> {
-    let mut members = vec![object_set_element(i)?];
+fn object_set_elements(
+    i: &mut Input,
+    element: &mut impl FnMut(&mut Input) -> R<Value>,
+) -> R<Vec<Value>> {
+    let mut members = vec![element(i)?];
 
     loop {
         let checkpoint = i.checkpoint();
@@ -3294,7 +3450,7 @@ fn object_set_elements(i: &mut Input) -> R<Vec<Value>> {
             || kw(i, "UNION").is_ok()
             || kw(i, "INTERSECTION").is_ok()
         {
-            match object_set_element(i) {
+            match element(i) {
                 Ok(member) => members.push(member),
                 Err(ErrMode::Backtrack(_)) => {
                     i.reset(&checkpoint);
@@ -3313,13 +3469,22 @@ fn object_set_elements(i: &mut Input) -> R<Vec<Value>> {
 
 /// `{ member | member, ... }` of an object set.
 fn object_set_members(i: &mut Input) -> R<Vec<Value>> {
+    object_set_members_with(i, &mut object_set_element)
+}
+
+/// `{ member | member, ... }` of an object set, whose members `element`
+/// reads.
+fn object_set_members_with(
+    i: &mut Input,
+    element: &mut impl FnMut(&mut Input) -> R<Value>,
+) -> R<Vec<Value>> {
     lit(i, "{")?;
     let mut members: Vec<Value> = Vec::new();
 
     if lit(i, "...").is_ok() {
         members.push(Value::ExtensionMarker);
     } else {
-        members.extend(object_set_elements(i)?);
+        members.extend(object_set_elements(i, element)?);
 
         let checkpoint = i.checkpoint();
 
@@ -3336,7 +3501,7 @@ fn object_set_members(i: &mut Input) -> R<Vec<Value>> {
     let checkpoint = i.checkpoint();
 
     if lit(i, ",").is_ok() {
-        match object_set_elements(i) {
+        match object_set_elements(i, element) {
             Ok(more) => members.extend(more),
             Err(ErrMode::Backtrack(_)) => i.reset(&checkpoint),
             Err(error) => return Err(error),
@@ -3364,6 +3529,7 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
             // An object set: Name CLASS ::= { ... }
             if let Ok((class_name, _)) = object_class_reference(i) {
                 if lit(i, "::=").is_ok() {
+                    let members_offset = here(i);
                     let members = commit(object_set(i))?;
                     let assignment = ObjectSetAssignment {
                         name: name.clone(),
@@ -3371,6 +3537,7 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
                         members,
                         location: offset_location(i, offset),
                         pragmas: Vec::new(),
+                        offset: Some(members_offset),
                     };
 
                     assign_once(i, module, &name, offset)?;
@@ -3429,6 +3596,8 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
 
     if let Ok((class_name, _)) = object_class_reference(i) {
         if lit(i, "::=").is_ok() && peek_char_ws(i) == Some('{') {
+            let object_offset = here(i);
+
             if let Ok(object) = object(i) {
                 let assignment = RawValue {
                     name: name.clone(),
@@ -3436,6 +3605,7 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
                     value: object,
                     location: offset_location(i, offset),
                     pragmas: Vec::new(),
+                    offset: Some(object_offset),
                 };
 
                 assign_once(i, module, &name, offset)?;
@@ -3449,6 +3619,8 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
     i.reset(&after_name);
     let type_ = commit(parse_type(i))?;
     commit(lit(i, "::="))?;
+    let value_offset = here(i);
+    let braced = peek_char(i) == Some('{');
     let tokens = commit(value_tokens(i))?;
     let type_name = type_.type_name();
     let data = convert_value(&tokens, Some(&type_name));
@@ -3458,6 +3630,7 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
         value: RawData::Data(data),
         location: offset_location(i, offset),
         pragmas: Vec::new(),
+        offset: braced.then_some(value_offset),
     };
 
     assign_once(i, module, &name, offset)?;
@@ -3787,16 +3960,64 @@ pub fn parse_all(i: &mut Input) -> R<SyntaxTree> {
     }
 
     Ok(SyntaxTree {
-        modules: crate::objects::finish(modules),
+        modules: crate::objects::finish(i, modules)?,
     })
 }
 
 // ----------------------------------------------------------------------
-// The syntax of an object class
+// Objects read with their class
 
-/// Matches the text of an object against the tokens of the syntax of its
-/// class, and gives the fields it tells, or `None` if it does not match.
-pub(crate) fn parse_with_syntax(tokens: &[SyntaxToken], text: &str) -> Option<Vec<ObjectField>> {
+/// The classes that objects are read with, by name as seen from a
+/// module, with the module each is in.
+pub(crate) trait Classes {
+    fn class(&self, module: usize, name: &str) -> Option<(usize, &ObjectClassAssignment)>;
+}
+
+/// What reads objects once their classes are known, by the kind of each
+/// field and not by the case of its name.
+pub(crate) struct Reader<'a> {
+    classes: &'a dyn Classes,
+    /// The objects in place read at an offset, with a class as seen from
+    /// a module, and where each ended. One is read once, however often a
+    /// syntax with optional groups tries it.
+    read: std::collections::HashMap<(usize, usize, String), (Value, usize)>,
+}
+
+impl<'a> Reader<'a> {
+    pub(crate) fn new(classes: &'a dyn Classes) -> Reader<'a> {
+        Reader {
+            classes,
+            read: std::collections::HashMap::new(),
+        }
+    }
+}
+
+/// Reads with `read` from `offset` in the text that was parsed, with
+/// what the parse knows, and gives what it read, or `None` if it does not
+/// match. A failure is not an error of the parse.
+pub(crate) fn read_at<T>(
+    i: &mut Input,
+    offset: usize,
+    read: impl FnOnce(&mut Input) -> R<T>,
+) -> Option<T> {
+    let text = i.state.text.clone()?;
+    let mut input: Input = Stateful {
+        input: LocatingSlice::new(&text),
+        state: std::mem::take(&mut i.state),
+    };
+    input.next_slice(offset);
+
+    let result = read(&mut input);
+    i.state = input.state;
+    i.state.conversion_error = None;
+    i.state.conversion_offset = None;
+
+    result.ok()
+}
+
+/// Reads with `read` all of `text`, which is not where it was parsed:
+/// an object given as an actual parameter, as found then.
+pub(crate) fn read_text<T>(text: &str, read: impl FnOnce(&mut Input) -> R<T>) -> Option<T> {
     let mut input: Input = Stateful {
         input: LocatingSlice::new(text),
         state: State {
@@ -3804,9 +4025,7 @@ pub(crate) fn parse_with_syntax(tokens: &[SyntaxToken], text: &str) -> Option<Ve
             ..State::default()
         },
     };
-    let mut fields = Vec::new();
-
-    syntax_match(&mut input, tokens, &mut fields).ok()?;
+    let result = read(&mut input).ok()?;
 
     // Nothing but whitespace is left.
     ws(&mut input);
@@ -3814,6 +4033,52 @@ pub(crate) fn parse_with_syntax(tokens: &[SyntaxToken], text: &str) -> Option<Ve
     if peek_char(&input).is_some() {
         return None;
     }
+
+    Some(result)
+}
+
+/// An object of `class`, which is in `module`, in braces: with the
+/// fields of the class, `{ &code 1 }`, or with its syntax, `{ CODE 1 }`.
+pub(crate) fn read_object<'a>(
+    i: &mut Input,
+    r: &mut Reader<'a>,
+    module: usize,
+    class: &'a ObjectClassAssignment,
+) -> R<Vec<ObjectField>> {
+    lit(i, "{")?;
+    let mut fields = Vec::new();
+    let next = peek_char_ws(i);
+
+    if next == Some('&') || (next == Some('}') && class.syntax.is_none()) {
+        // The fields of the class (X.681 11.5).
+        while next == Some('&') {
+            let (name, _) = field_reference(i)?;
+
+            // A field the class does not have is read as when the class
+            // was not known.
+            let Some(field) = class.fields.iter().find(|f| f.name == name) else {
+                return backtrack();
+            };
+
+            let setting = read_setting(i, r, module, field)?;
+            fields.push(ObjectField { name, setting });
+
+            if lit(i, ",").is_err() {
+                break;
+            }
+        }
+
+        lit(i, "}")?;
+
+        return Ok(fields);
+    }
+
+    let Some(syntax) = &class.syntax else {
+        return backtrack();
+    };
+
+    syntax_match(i, r, module, class, syntax, &mut fields)?;
+    lit(i, "}")?;
 
     // The fields are a dictionary, so a name that is given again takes
     // the place of its first, which keeps its place.
@@ -3823,17 +4088,126 @@ pub(crate) fn parse_with_syntax(tokens: &[SyntaxToken], text: &str) -> Option<Ve
         replace_or_push(&mut unique, field.clone(), |f| f.name == field.name);
     }
 
-    Some(unique)
+    Ok(unique)
 }
 
-fn syntax_match(i: &mut Input, tokens: &[SyntaxToken], fields: &mut Vec<ObjectField>) -> R<()> {
+/// `{ member | member, ... }` of a set of objects of the class
+/// `class_name`, as seen from `module`.
+pub(crate) fn read_object_set(
+    i: &mut Input,
+    r: &mut Reader,
+    module: usize,
+    class_name: &str,
+) -> R<Vec<Value>> {
+    object_set_members_with(i, &mut |i: &mut Input| {
+        object_set_member(i, r, module, class_name)
+    })
+}
+
+/// A member of a set of objects: an object in place, or the name of an
+/// object or of an object set, which stays a name.
+fn object_set_member(i: &mut Input, r: &mut Reader, module: usize, class_name: &str) -> R<Value> {
+    if peek_char_ws(i) == Some('{') {
+        return object_in_place(i, r, module, class_name);
+    }
+
+    object_set_element(i)
+}
+
+/// The setting of `field`, a field of a class in `module`, by its kind.
+pub(crate) fn read_setting(
+    i: &mut Input,
+    r: &mut Reader,
+    module: usize,
+    field: &ObjectClassField,
+) -> R<Value> {
+    let class_name = field.class_name.as_deref().unwrap_or_default();
+
+    match field.kind() {
+        FieldKind::Type => Ok(Value::Type(Box::new(type_setting(i)?))),
+        FieldKind::Value => Ok(setting_value(&value_tokens(i)?)),
+        FieldKind::Object => {
+            if peek_char_ws(i) == Some('{') {
+                object_in_place(i, r, module, class_name)
+            } else {
+                Ok(Value::Identifier(identifier(i)?.0))
+            }
+        }
+        FieldKind::ObjectSet => {
+            let members = nested(i, |i| read_object_set(i, r, module, class_name))?;
+
+            Ok(Value::ObjectSet(members))
+        }
+    }
+}
+
+/// An object of the class `class_name`, as seen from `module`, written
+/// where it is used. One that can not be read with its class is what it
+/// is when the class is not known: what its text looks like, or its
+/// text.
+fn object_in_place(i: &mut Input, r: &mut Reader, module: usize, class_name: &str) -> R<Value> {
+    let offset = here(i);
+    let key = (offset, module, class_name.to_string());
+
+    if let Some((value, end)) = r.read.get(&key).cloned() {
+        i.next_slice(end - offset);
+
+        return Ok(value);
+    }
+
+    let checkpoint = i.checkpoint();
+    let mut value = None;
+
+    if let Some((found, class)) = r.classes.class(module, class_name) {
+        match nested(i, |i| read_object(i, r, found, class)) {
+            Ok(fields) => value = Some(Value::Object(fields)),
+            Err(_) => forget_failure(i, &checkpoint),
+        }
+    }
+
+    let value = match value {
+        Some(value) => value,
+        None => match object(i) {
+            Ok(raw) => raw_to_value(raw),
+            Err(_) => {
+                forget_failure(i, &checkpoint);
+                balanced_braces(i)?;
+                let text = text_since(i, offset);
+
+                Value::UnresolvedObject(text[1..text.len() - 1].trim().to_string())
+            }
+        },
+    };
+
+    r.read.insert(key, (value.clone(), i.current_token_start()));
+
+    Ok(value)
+}
+
+/// Goes back to `checkpoint` from a failure that is not an error, as
+/// that of an object that is too deep to read.
+fn forget_failure<'t>(i: &mut Input<'t>, checkpoint: &<Input<'t> as Stream>::Checkpoint) {
+    i.reset(checkpoint);
+    i.state.conversion_error = None;
+    i.state.conversion_offset = None;
+}
+
+/// Matches an object against the tokens of the syntax of its class.
+fn syntax_match<'a>(
+    i: &mut Input,
+    r: &mut Reader<'a>,
+    module: usize,
+    class: &'a ObjectClassAssignment,
+    tokens: &[SyntaxToken],
+    fields: &mut Vec<ObjectField>,
+) -> R<()> {
     for token in tokens {
         match token {
             SyntaxToken::Optional(group) => {
                 let checkpoint = i.checkpoint();
                 let mut inner = Vec::new();
 
-                match syntax_match(i, group, &mut inner) {
+                match syntax_match(i, r, module, class, group, &mut inner) {
                     Ok(()) => fields.extend(inner),
                     Err(ErrMode::Backtrack(_)) => i.reset(&checkpoint),
                     Err(error) => return Err(error),
@@ -3842,22 +4216,20 @@ fn syntax_match(i: &mut Input, tokens: &[SyntaxToken], fields: &mut Vec<ObjectFi
             SyntaxToken::Word(word) if word == "," => lit(i, ",")?,
             SyntaxToken::Word(word) if !word.starts_with('&') => syntax_keyword(i, word)?,
             SyntaxToken::Word(word) => {
-                let is_type = word.chars().nth(1).is_some_and(|c| c.is_ascii_uppercase());
+                let setting = match class.fields.iter().find(|f| &f.name == word) {
+                    Some(field) => read_setting(i, r, module, field)?,
+                    // A field the class does not have is read by the case
+                    // of its name, as when the class was not known.
+                    None if word[1..].starts_with(|c: char| c.is_ascii_uppercase()) => {
+                        Value::Type(Box::new(parse_type(i)?))
+                    }
+                    None => setting_value(&value_tokens(i)?),
+                };
 
-                if is_type {
-                    let type_ = parse_type(i)?;
-                    fields.push(ObjectField {
-                        name: word.clone(),
-                        setting: Value::Type(Box::new(type_)),
-                    });
-                } else {
-                    let tokens = value_tokens(i)?;
-                    let data = convert_number(tok_data(&tokens.first));
-                    fields.push(ObjectField {
-                        name: word.clone(),
-                        setting: value_from_data(&data, Where::Value, None, false),
-                    });
-                }
+                fields.push(ObjectField {
+                    name: word.clone(),
+                    setting,
+                });
             }
         }
     }

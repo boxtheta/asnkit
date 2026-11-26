@@ -4,12 +4,17 @@
 
 //! What is done once all of a specification is parsed, as the Python
 //! parser does it in `ObjectConverter` and the converter of the syntax
-//! tree: objects given with the syntax of their class are read, and the
-//! value assignments are told from the assignments of objects.
+//! tree: the fields of classes are told to be of objects or of object
+//! sets, objects are read with their class, and the value assignments
+//! are told from the assignments of objects.
 
 use crate::ast::*;
 use crate::data::{Data, Where, convert_value_text, value_from_data};
-use crate::grammar::parse_with_syntax;
+use crate::grammar::{
+    Classes, Input, Reader, conversion_error_at, read_at, read_object, read_object_set,
+    read_setting, read_text, value_set_field,
+};
+use winnow::ModalResult;
 
 /// Types that are not those of an object class, although they have no
 /// lower case letters.
@@ -137,6 +142,13 @@ impl Specification {
         }
 
         None
+    }
+}
+
+impl Classes for Specification {
+    fn class(&self, module: usize, name: &str) -> Option<(usize, &ObjectClassAssignment)> {
+        self.find(Some(module), name, Kind::ObjectClass)
+            .map(|(m, c)| (m, &self.modules[m].object_classes[c]))
     }
 }
 
@@ -303,22 +315,122 @@ fn convert_actual_parameters(specification: &Specification, module: usize, type_
     }
 }
 
-/// Reads the objects given with the syntax of their class.
+/// Reads an object, as its text was found, with its class.
 fn convert_object(
     specification: &Specification,
     module: usize,
     class: &str,
     text: &str,
 ) -> Option<Vec<ObjectField>> {
-    let class = specification.find_class(module, class)?;
-    let syntax = class.syntax.as_ref()?;
+    let (module, class) = specification.class(module, class)?;
+    let mut reader = Reader::new(specification);
 
-    parse_with_syntax(syntax, text)
+    read_text(&format!("{{{text}}}"), |i| {
+        read_object(i, &mut reader, module, class)
+    })
 }
 
-pub fn finish(modules: Vec<Module>) -> Vec<Module> {
+/// Tells whether the name after each field of a class that is a name
+/// alone is that of a class, and so whether the field is of objects or
+/// of object sets, by looking it up as seen from the module of the
+/// class. A name that is not found is that of a class only if it is
+/// after `&Objects`, which a type can not be, as value-set fields are
+/// not supported.
+fn tell_fields(i: &mut Input, specification: &mut Specification) -> ModalResult<()> {
+    for index in 0..specification.modules.len() {
+        for c in 0..specification.modules[index].object_classes.len() {
+            for f in 0..specification.modules[index].object_classes[c].fields.len() {
+                let class = &specification.modules[index].object_classes[c];
+                let field = &class.fields[f];
+                let Some(name) = field.source.reference.clone() else {
+                    continue;
+                };
+
+                let is_class = specification
+                    .find(Some(index), &name, Kind::ObjectClass)
+                    .is_some();
+                let is_type = specification.find(Some(index), &name, Kind::Type).is_some();
+                let is_upper = field.kind() == FieldKind::Type;
+
+                let is_class = if is_upper {
+                    if is_type || (!is_class && !is_object_class_reference(&name)) {
+                        let class_name = class.name.clone();
+
+                        return value_set_field(i, field, &class_name);
+                    }
+
+                    true
+                } else {
+                    is_class
+                };
+
+                if !is_class {
+                    continue;
+                }
+
+                if field.unique {
+                    let message = format!(
+                        "Field '{}' of class '{}' is an object field, which cannot be UNIQUE",
+                        field.name, class.name
+                    );
+
+                    return conversion_error_at(i, message, field.source.offset);
+                }
+
+                specification.modules[index].object_classes[c].fields[f].class_name = Some(name);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// `[A-Z][A-Z0-9-]*`, as the name of a class is (X.681 7.1).
+fn is_object_class_reference(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Reads again with its class the default of each object field and
+/// object-set field, which was read without it.
+fn read_defaults(i: &mut Input, specification: &mut Specification) {
+    let mut defaults = Vec::new();
+
+    for (index, module) in specification.modules.iter().enumerate() {
+        for (c, class) in module.object_classes.iter().enumerate() {
+            for (f, field) in class.fields.iter().enumerate() {
+                if field.class_name.is_none() {
+                    continue;
+                }
+
+                let Some(offset) = field.source.default_offset else {
+                    continue;
+                };
+
+                let mut reader = Reader::new(specification);
+
+                if let Some(default) =
+                    read_at(i, offset, |i| read_setting(i, &mut reader, index, field))
+                {
+                    defaults.push((index, c, f, default));
+                }
+            }
+        }
+    }
+
+    for (index, c, f, default) in defaults {
+        specification.modules[index].object_classes[c].fields[f].default = Some(default);
+    }
+}
+
+pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
     let mut specification = Specification { modules };
     let count = specification.modules.len();
+
+    tell_fields(i, &mut specification)?;
+    read_defaults(i, &mut specification);
 
     for index in 0..count {
         // The members of the object sets.
@@ -326,6 +438,22 @@ pub fn finish(modules: Vec<Module>) -> Vec<Module> {
         let mut converted_sets = Vec::new();
 
         for mut set in sets {
+            let read = set.offset.and_then(|offset| {
+                specification.class(index, &set.class_name)?;
+                let mut reader = Reader::new(&specification);
+
+                read_at(i, offset, |i| {
+                    read_object_set(i, &mut reader, index, &set.class_name)
+                })
+            });
+
+            if let Some(members) = read {
+                set.members = members;
+                converted_sets.push(set);
+
+                continue;
+            }
+
             for member in set.members.iter_mut() {
                 if let Value::UnresolvedObject(text) = member {
                     if let Some(fields) =
@@ -348,6 +476,18 @@ pub fn finish(modules: Vec<Module>) -> Vec<Module> {
 
         for raw in raw_values {
             let mut data = raw.value;
+
+            // An object in braces is read again with its class.
+            let read = raw.offset.and_then(|offset| {
+                let (module, class) = specification.class(index, &raw.type_name)?;
+                let mut reader = Reader::new(&specification);
+
+                read_at(i, offset, |i| read_object(i, &mut reader, module, class))
+            });
+
+            if let Some(fields) = read {
+                data = RawData::Fields(fields);
+            }
 
             if let RawData::DefinedSyntax(text) = &data {
                 let is_class_name = is_object_class_name(&raw.type_name)
@@ -435,7 +575,7 @@ pub fn finish(modules: Vec<Module>) -> Vec<Module> {
         specification.modules[index].types = types;
     }
 
-    specification.modules
+    Ok(specification.modules)
 }
 
 /// `[a-z][a-zA-Z0-9]*(-[a-zA-Z0-9]+)*`

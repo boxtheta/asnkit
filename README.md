@@ -411,7 +411,7 @@ It refuses, as errors, what no runtime could use:
 CRC-32 of the rest of the file. Every runtime checks it before it
 parses anything, so a corrupt file is rejected and never read.
 Recompile version 1 files, and those of 2.0.0-rc4, from their ASN.1
-sources. `.asnst` is at 1.1, which a reader of 1.0 reads. Signing, encryption, nonces and
+sources. `.asnst` is at 1.2, which a reader of 1.0 reads. Signing, encryption, nonces and
 binding have been removed, along with their options and dependencies;
 the CRC-32 detects corruption, not tampering. Provide those protections
 in the firmware update or patching system, or another layer that

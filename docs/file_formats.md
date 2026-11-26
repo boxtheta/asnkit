@@ -436,13 +436,32 @@ file with a field of another type than told here.
 
 - `class_name` of an `ObjectClassField` is the name of that class, as
   a text string, for an object field and an object-set field. Any
-  other field has none.
+  other field has none. Whether a name after a field is that of a
+  class or of a type is told by looking it up as the compiler does,
+  following imports. A name that is not found is that of a class
+  after `&Objects`, and that of a type after `&value`.
 
 - `optional` and `unique` of an `ObjectClassField` are booleans, true
-  when the field is `OPTIONAL` or `UNIQUE`. `default` is what
-  `DEFAULT` gives: a type for a type field, a value for a value field,
-  an `Object` or an `Identifier` for an object field, and an
-  `ObjectSet` or an `Identifier` for an object-set field.
+  when the field is `OPTIONAL` or `UNIQUE`. Only a value field can be
+  `UNIQUE`. `default` is what `DEFAULT` gives, as a setting of the
+  field is (see below).
+
+- `setting` of an `ObjectField` is told by the kind of the field in
+  its class. That of a type field is a type, and `Module.Type` is a
+  `ReferencedType` with `Module` in `module_name`. That of a value
+  field is a value. That of an object field is an `Identifier`, the
+  name of an object, or an `Object` in place. That of an object-set
+  field is an `ObjectSet`, whose `members` are as those of an
+  `ObjectSetAssignment`: names of objects or of object sets as text
+  strings, objects in place as `Object` nodes, and an
+  `ExtensionMarker` for `...`. A name stays a name. An object that can
+  not be read with its class, or whose class is not found, is an
+  `UnresolvedObject` with its text, or what it looks like without the
+  class.
+
+- A field of a class whose type is another field, as `&value &Type`,
+  and a value-set field, as `&Values INTEGER`, are not supported: the
+  parser refuses them.
 
 - `pragmas` is a list of [pragmas](#pragmas), each a list of two text
   strings, its key and its value.
@@ -564,6 +583,10 @@ tree:
 
 - There are only types and object classes. There are no values and
   no object sets.
+
+- An object class has only its type fields and its value fields. Its
+  object fields and object-set fields are left out, as no type can
+  be one.
 
 A reader does not have to check these. What it does with a file that
 does not keep to them is not specified.

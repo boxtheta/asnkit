@@ -12,7 +12,7 @@ import zlib
 
 from tests import compiled as fixtures
 from asnkitrt import runtime, syntax
-from asnkitrt.syntax import cbor, wire
+from asnkitrt.syntax import cbor, nodes, wire
 from asnkitrt.syntax.__main__ import main
 
 
@@ -122,12 +122,72 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(str(cm.exception), "Unsupported value b'1'.")
 
     def test_to_asnst_from_asnst(self):
-        for name in ["all_types", "information_object", "x680", "parameterization"]:
+        for name in [
+            "all_types",
+            "information_object",
+            "x680",
+            "parameterization",
+            "object_fields",
+        ]:
             with self.subTest(name=name):
                 tree = syntax.from_asnst(
                     fixtures.parse_files_to_asnst("tests/files/{}.asn".format(name))
                 )
                 self.assertEqual(syntax.from_asnst(syntax.to_asnst(tree)), tree)
+
+    def test_object_fields(self):
+        # Objects and object sets as the settings of the fields of
+        # objects and as the defaults of the fields of classes.
+        tree = syntax.from_asnst(
+            fixtures.parse_files_to_asnst("tests/files/object_fields.asn")
+        )
+        module = tree.modules[0]
+        fields = {field.name: field for field in module.object_classes[1].fields}
+
+        self.assertEqual(module.object_classes[1].name, "EVERY-FIELD")
+        self.assertEqual(fields["&Errors"].class_name, "ERROR")
+        self.assertTrue(fields["&OptionalErrors"].optional)
+        self.assertTrue(fields["&uniqueValue"].unique)
+        self.assertIsNone(fields["&value"].class_name)
+        self.assertEqual(
+            fields["&defaultError"].default,
+            nodes.Object(fields=(nodes.ObjectField(name="&code", setting=0),)),
+        )
+        self.assertEqual(
+            fields["&DefaultErrors"].default,
+            nodes.ObjectSet(
+                members=(
+                    "internal",
+                    nodes.Object(fields=(nodes.ObjectField(name="&code", setting=9),)),
+                    nodes.ExtensionMarker(),
+                )
+            ),
+        )
+
+        objects = {item.name: item.object for item in module.objects}
+        settings = {field.name: field.setting for field in objects["everything"].fields}
+
+        self.assertEqual(settings["&error"], nodes.Identifier(name="internal"))
+        self.assertEqual(
+            settings["&optionalError"],
+            nodes.Object(fields=(nodes.ObjectField(name="&code", setting=3),)),
+        )
+        self.assertEqual(settings["&Errors"].members[2], "Common-Errors")
+        self.assertIsInstance(settings["&Errors"].members[3], nodes.ExtensionMarker)
+
+        # A compiled specification has no object fields.
+        compiled = syntax.from_asni(
+            fixtures.compile_files_to_asni("tests/files/object_fields.asn")
+        )
+        classes = {item.name: item for item in compiled.modules[0].object_classes}
+
+        self.assertEqual(
+            [field.name for field in classes["ERROR"].fields],
+            ["&Parameter", "&code"],
+        )
+        self.assertNotIn(
+            "&Errors", [field.name for field in classes["EVERY-FIELD"].fields]
+        )
 
     def test_pragmas(self):
         # The comments --@ key = value before a module, an assignment

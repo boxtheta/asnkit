@@ -809,6 +809,50 @@ pub struct ObjectClassField {
     /// for a value field, and an object or an object set for the
     /// others.
     pub default: Option<Value>,
+    /// Where the field was found, which is not part of the tree.
+    pub(crate) source: FieldSource,
+}
+
+/// Where a field of a class was found, to read what is told once all
+/// modules are parsed: whether the name after it is a class or a type,
+/// and its default if it is an object or an object set.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct FieldSource {
+    /// Where the name of the field is.
+    pub offset: usize,
+    /// Where the value after `DEFAULT` is.
+    pub default_offset: Option<usize>,
+    /// The name after the field, if it is a name alone, which may be
+    /// that of a class or that of a type.
+    pub reference: Option<String>,
+}
+
+/// What a field of a class is (X.681 9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    /// `&Type`
+    Type,
+    /// `&value Type`
+    Value,
+    /// `&object CLASS`
+    Object,
+    /// `&Objects CLASS`
+    ObjectSet,
+}
+
+impl ObjectClassField {
+    /// What the field is: told by its class, if it has one, and by its
+    /// type.
+    pub fn kind(&self) -> FieldKind {
+        let upper = self.name[1..].starts_with(|c: char| c.is_ascii_uppercase());
+
+        match (&self.class_name, upper) {
+            (Some(_), true) => FieldKind::ObjectSet,
+            (Some(_), false) => FieldKind::Object,
+            (None, true) => FieldKind::Type,
+            (None, false) => FieldKind::Value,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -833,6 +877,9 @@ pub struct ObjectSetAssignment {
     pub members: Vec<Value>,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
+    /// Where the brace that opens its members is, which is not part of
+    /// the tree.
+    pub(crate) offset: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -850,6 +897,9 @@ pub struct RawValue {
     pub value: RawData,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
+    /// Where the value is, if it is in braces, to read it again as an
+    /// object once its class is known.
+    pub offset: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

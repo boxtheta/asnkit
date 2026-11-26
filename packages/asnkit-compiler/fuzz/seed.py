@@ -57,6 +57,16 @@ def test_types():
             yield match.group(1).encode().decode("unicode_escape")
 
 
+def test_specifications():
+    """The whole specifications that the tests of the compiler have as
+    constants, as one with modules that import from one another."""
+    for path in sorted((ROOT / "packages/asnkit-compiler/tests").glob("*.rs")):
+        text = path.read_text()
+
+        for match in re.finditer(r'const [A-Z_]+: &str = "((?:[^"\\]|\\.)*)"', text):
+            yield match.group(1).encode().decode("unicode_escape")
+
+
 def main():
     compile_ = FUZZ / "corpus/compile"
     types = FUZZ / "corpus/compile_types"
@@ -69,6 +79,10 @@ def main():
         for body in bodies(data.decode("utf-8", "replace")):
             write(types, body.encode())
             count[types] += 1
+
+    for data in test_specifications():
+        write(compile_, data.encode())
+        count[compile_] += 1
 
     for body in test_types():
         write(types, body.encode())

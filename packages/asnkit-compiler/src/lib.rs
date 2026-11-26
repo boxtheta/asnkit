@@ -372,6 +372,7 @@ fn compile_and_check(
     let mut compiler = compile::Compiler {
         modules: tree.modules,
         files,
+        dropped_fields: Vec::new(),
     };
 
     compiler.resolve().map_err(|message| Error {

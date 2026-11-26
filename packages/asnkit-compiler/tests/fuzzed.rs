@@ -277,3 +277,134 @@ fn a_field_of_an_object_class_that_is_not_found_is_an_error() {
         .is_ok()
     );
 }
+
+/// What an object of a module is, in the syntax tree.
+fn object_of(tree: &serde_json::Value, name: &str) -> serde_json::Value {
+    tree["modules"][0]["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|object| object["name"] == name)
+        .unwrap()["object"]
+        .clone()
+}
+
+#[test]
+fn objects_nested_too_deeply_are_not_read() {
+    // Objects in objects, in objects of sets, given with the syntax of
+    // their class and with its fields: those beyond the depth of types,
+    // constraints and values are left as their text, which is not an
+    // error, and the parse ends.
+    let class = "C ::= CLASS { &next C OPTIONAL, &Nexts C OPTIONAL, &id INTEGER } \
+                 WITH SYNTAX { [NEXT &next] [NEXTS &Nexts] ID &id }\n";
+    // What is before and after each object in another, and the object
+    // that is in all of them.
+    let shapes = [
+        ("{ NEXT ", " ID 1 }", "{ ID 1 }"),
+        ("{ &next ", ", &id 1 }", "{ &id 1 }"),
+        ("{ NEXTS { ", " } ID 1 }", "{ ID 1 }"),
+        ("{ &Nexts { ", " }, &id 1 }", "{ &id 1 }"),
+    ];
+
+    on_main_stack(move || {
+        for (before, after, innermost) in shapes {
+            for depth in [3, 65, 1000, 100_000] {
+                let object = before.repeat(depth) + innermost + &after.repeat(depth);
+                let input = module(&format!("{class}o C ::= {object}"));
+                let tree = asnkit_compiler::parse(&input).unwrap();
+                let object = object_of(&tree, "o");
+
+                assert_eq!(object["kind"], "Object", "{depth}");
+
+                // How deep the objects are read.
+                let mut read = 0;
+                let mut inner = object;
+
+                while inner["kind"] == "Object" {
+                    read += 1;
+                    let fields = inner["fields"].as_array().unwrap().clone();
+                    let Some(next) = fields.iter().find(|f| f["name"] != "&id") else {
+                        break;
+                    };
+
+                    inner = match &next["setting"]["members"] {
+                        serde_json::Value::Array(members) => members[0].clone(),
+                        _ => next["setting"].clone(),
+                    };
+                }
+
+                if depth == 3 {
+                    assert_eq!(read, 4);
+                } else {
+                    assert!((30..=65).contains(&read), "{depth}: {read}");
+                    assert_eq!(inner["kind"], "UnresolvedObject", "{depth}");
+                }
+
+                assert!(compile(&input).is_ok());
+            }
+        }
+    });
+}
+
+#[test]
+fn an_object_is_read_once_however_often_its_syntax_tries_it() {
+    // Each object tried in the first group, which fails after it, and
+    // again in the second, read twice as many at each level.
+    let class = "C ::= CLASS { &next C OPTIONAL, &id INTEGER OPTIONAL } \
+                 WITH SYNTAX { [A &next B] [A &next D] [ID &id] }\n";
+    let started = std::time::Instant::now();
+
+    on_main_stack(move || {
+        for depth in [40, 1000] {
+            let object = format!(
+                "o C ::= {}{{ ID 1 }}{}",
+                "{ A ".repeat(depth),
+                " D }".repeat(depth)
+            );
+            let input = module(&format!("{class}{object}"));
+
+            assert_eq!(
+                object_of(&asnkit_compiler::parse(&input).unwrap(), "o")["kind"],
+                "Object"
+            );
+        }
+    });
+
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+#[test]
+fn fields_of_objects_that_are_not_supported_are_errors() {
+    for (types, message) in [
+        (
+            "C ::= CLASS { &T, &v &T }",
+            "Field '&v' of class 'C' has the type of field '&T', which is not supported",
+        ),
+        (
+            "C ::= CLASS { &V INTEGER }",
+            "Field '&V' of class 'C' is a value-set field, which is not supported",
+        ),
+        (
+            "C ::= CLASS { &V SEQUENCE { a C.&V } }",
+            "Field '&V' of class 'C' is a value-set field, which is not supported",
+        ),
+        (
+            "C ::= CLASS { &o C UNIQUE }",
+            "Field '&o' of class 'C' is an object field, which cannot be UNIQUE",
+        ),
+    ] {
+        let error = error_of(types);
+
+        assert_eq!(error.kind, "ParseError");
+        assert!(error.message.starts_with(message), "{}", error.message);
+    }
+
+    // A class that has fields of itself.
+    assert!(
+        compile(&module(
+            "C ::= CLASS { &o C OPTIONAL, &O C OPTIONAL, &id INTEGER }\n\
+             o C ::= { &o { &id 1 }, &O { { &O { o }, &id 2 } }, &id 3 }"
+        ))
+        .is_ok()
+    );
+}

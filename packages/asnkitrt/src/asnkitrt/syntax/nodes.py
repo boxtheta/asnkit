@@ -206,9 +206,12 @@ class Tag(Node):
 
 @dataclass(frozen=True, kw_only=True)
 class ObjectField(Node):
-    """A field of an object and what it is set to: a type for a type
-    field such as ``&Type``, and a value for a value field such as
-    ``&id``.
+    """A field of an object and what it is set to, by the kind of the
+    field in its class: a type for a type field such as ``&Type``, a
+    value for a value field such as ``&id``, an Identifier or an Object
+    for an object field such as ``&error``, and an ObjectSet for an
+    object-set field such as ``&Errors``. An object that could not be
+    read with its class is an UnresolvedObject.
 
     """
 
@@ -245,7 +248,8 @@ ObjectSetMember = Union[str, ExtensionMarker, Object, UnresolvedObject]
 @dataclass(frozen=True, kw_only=True)
 class ObjectSet(Node):
     """An object set given in place, as in the actual parameter
-    ``{Objects | object, ...}``.
+    ``{Objects | object, ...}``, or as the setting or the default of an
+    object-set field.
 
     """
 
@@ -641,9 +645,10 @@ class ObjectClassField(Node):
     object field or an object-set field. `class_name` is the name of
     that class, and None for any other field.
 
-    `default` is what ``DEFAULT`` gives: a type for a type field, a
-    value for a value field, and an Object, an ObjectSet or an
-    Identifier for the other two. None if it has no default.
+    `default` is what ``DEFAULT`` gives, as a setting of the field is
+    (see ObjectField): a type for a type field, a value for a value
+    field, an Identifier or an Object for an object field, and an
+    ObjectSet for an object-set field. None if it has no default.
 
     A compiled specification has none of `class_name`, `optional`,
     `unique` and `default`.

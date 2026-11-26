@@ -1,0 +1,114 @@
+-- The fields of object classes (X.681 9): type fields, value fields,
+-- object fields and object-set fields, each with and without OPTIONAL,
+-- UNIQUE and DEFAULT, and objects that set them, given with the fields
+-- of their class and with its syntax.
+
+ObjectFieldsClasses DEFINITIONS AUTOMATIC TAGS ::=
+
+BEGIN
+
+EXPORTS ALL;
+
+Color ::= ENUMERATED { red, green, blue }
+
+ERROR ::= CLASS {
+    &Parameter OPTIONAL,
+    &code      INTEGER UNIQUE
+} WITH SYNTAX { [PARAMETER &Parameter] CODE &code }
+
+-- Every kind of field, written with the fields of the class, as it has
+-- no syntax.
+EVERY-FIELD ::= CLASS {
+    &Type,
+    &OptionalType     OPTIONAL,
+    &DefaultType      DEFAULT BOOLEAN,
+    &value            INTEGER,
+    &uniqueValue      INTEGER UNIQUE,
+    &optionalValue    Color OPTIONAL,
+    &defaultValue     Color DEFAULT green,
+    &uniqueOptional   INTEGER UNIQUE OPTIONAL,
+    &error            ERROR,
+    &optionalError    ERROR OPTIONAL,
+    &defaultError     ERROR DEFAULT { CODE 0 },
+    &namedError       ERROR DEFAULT internal,
+    &Errors           ERROR,
+    &OptionalErrors   ERROR OPTIONAL,
+    &DefaultErrors    ERROR DEFAULT { internal | { CODE 9 }, ... }
+}
+
+-- A class whose objects have objects of a class defined after it.
+OPERATION ::= CLASS {
+    &Argument   OPTIONAL,
+    &Errors     LATER OPTIONAL,
+    &code       INTEGER UNIQUE
+} WITH SYNTAX { [ARGUMENT &Argument] [ERRORS &Errors] CODE &code }
+
+LATER ::= CLASS { &id INTEGER UNIQUE } WITH SYNTAX { ID &id }
+
+internal ERROR ::= { CODE 99 }
+timeout ERROR ::= { PARAMETER INTEGER CODE 98 }
+
+Common-Errors ERROR ::= { internal | timeout, ... }
+
+-- What types can still take of the classes.
+Message ::= SEQUENCE {
+    code  EVERY-FIELD.&value,
+    body  EVERY-FIELD.&Type
+}
+
+everything EVERY-FIELD ::= {
+    &Type           SEQUENCE { a INTEGER },
+    &value          1,
+    &uniqueValue    2,
+    &optionalValue  red,
+    &error          internal,
+    &optionalError  { CODE 3 },
+    &Errors         { internal | { CODE 4 } | Common-Errors, ..., timeout }
+}
+
+least EVERY-FIELD ::= {
+    &Type           OCTET STRING,
+    &value          5,
+    &uniqueValue    6,
+    &error          { &code 7 },
+    &Errors         { ... }
+}
+
+call OPERATION ::= {
+    ARGUMENT Message
+    ERRORS { { ID 1 } | { &id 2 } }
+    CODE 1
+}
+
+Operations OPERATION ::= {
+    call | { ERRORS { { ID 3 } } CODE 2 } | { &Argument Color, &code 3 },
+    ...
+}
+
+END
+
+ObjectFieldsUse DEFINITIONS AUTOMATIC TAGS ::=
+
+BEGIN
+
+IMPORTS ERROR, Color, Common-Errors, internal FROM ObjectFieldsClasses;
+
+-- A class with fields of a class that is imported.
+SERVICE ::= CLASS {
+    &name       UTF8String UNIQUE,
+    &Colors     DEFAULT Color,
+    &main       ERROR,
+    &Errors     ERROR DEFAULT { Common-Errors }
+} WITH SYNTAX { NAME &name [COLORS &Colors] MAIN &main [ERRORS &Errors] }
+
+-- A type of another module, as Module.Type.
+colors SERVICE ::= {
+    NAME "colors"
+    COLORS ObjectFieldsClasses.Color
+    MAIN { PARAMETER UTF8String CODE 10 }
+    ERRORS { internal | Common-Errors }
+}
+
+plain SERVICE ::= { &name "plain", &Colors ObjectFieldsClasses.Color, &main internal }
+
+END

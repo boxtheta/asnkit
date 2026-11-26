@@ -109,6 +109,10 @@ pub struct Compiler {
     /// The names of the files the modules are in, by the index of a
     /// location, to tell where something is. None for a text.
     pub files: Option<Vec<String>>,
+    /// The object fields and object-set fields of the classes, which
+    /// no type can use and the compiler leaves out: the module of the
+    /// class, its name, and the name of the field, with what it is.
+    pub dropped_fields: Vec<(usize, String, String, FieldKind)>,
 }
 
 /// Where an assignment is found: the module and its place among the
@@ -1219,6 +1223,26 @@ impl Compiler {
             let (class_name, field_name) = type_name.split_once('.').unwrap_or((&type_name, ""));
             let (m, c) = self.lookup_object_class(class_name, module)?;
 
+            let class_name = &self.modules[m].object_classes[c].name;
+            let dropped = self
+                .dropped_fields
+                .iter()
+                .find(|(module, class, field, _)| {
+                    *module == m && class == class_name && field == field_name
+                });
+
+            if let Some((_, _, _, kind)) = dropped {
+                let what = match kind {
+                    FieldKind::Object => "an object field",
+                    _ => "an object-set field",
+                };
+
+                return Err(format!(
+                    "Field '{type_name}' is {what}, which is not a type, in module '{}'.",
+                    self.modules[module].name
+                ));
+            }
+
             if !self.modules[m].object_classes[c]
                 .fields
                 .iter()
@@ -1327,6 +1351,40 @@ impl Compiler {
 
         let restricted_to = type_.common.restricted_to.clone().unwrap();
         type_.common.restricted_to = Some(self.resolve_constraint(&restricted_to, &resolve)?);
+
+        Ok(())
+    }
+
+    /// Leaves out of the classes their object fields and object-set
+    /// fields, which a type can not use, once their classes are found.
+    fn drop_object_fields(&mut self) -> CompileResult<()> {
+        for module in 0..self.modules.len() {
+            for class in 0..self.modules[module].object_classes.len() {
+                for field in &self.modules[module].object_classes[class].fields {
+                    if let Some(class_name) = &field.class_name {
+                        self.lookup_object_class(class_name, module)?;
+                    }
+                }
+
+                let class = &mut self.modules[module].object_classes[class];
+                let class_name = class.name.clone();
+
+                class.fields.retain(|field| {
+                    if field.class_name.is_none() {
+                        return true;
+                    }
+
+                    self.dropped_fields.push((
+                        module,
+                        class_name.clone(),
+                        field.name.clone(),
+                        field.kind(),
+                    ));
+
+                    false
+                });
+            }
+        }
 
         Ok(())
     }
@@ -1452,6 +1510,7 @@ impl Compiler {
     /// once constraints are worked out, which a SEQUENCE OF needs to tell
     /// if it may be empty.
     pub fn resolve(&mut self) -> CompileResult<()> {
+        self.drop_object_fields()?;
         self.check_definitions()?;
 
         for module in 0..self.modules.len() {
@@ -1572,6 +1631,7 @@ mod tests {
         let mut compiler = Compiler {
             modules: tree.modules,
             files: None,
+            dropped_fields: Vec::new(),
         };
 
         compiler.resolve().unwrap();
