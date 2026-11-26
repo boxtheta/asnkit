@@ -488,6 +488,18 @@ security fixes.
 
 ### Fixed
 
+- The compiler took in silence a constraint that no runtime checks, as
+  it is not visible to PER (X.691 10.3.8, 10.3.14, 10.3.17, 10.3.18)
+  and is not written in a compiled specification: a single value or a
+  range of a type that is not an `INTEGER`, written in place or by
+  reference, as `OCTET STRING (v)`, `CHARACTER STRING (v)`,
+  `BOOLEAN (TRUE)` or `REAL (0..1)`, and a `PATTERN`; and, in a `WITH
+  COMPONENT` or a `WITH COMPONENTS`, a value in braces, which the
+  parser does not read, as `syntax ({ 1 2 3 })` in the `identification`
+  of a `CHARACTER STRING`. Each is told as a `NotRead`, once for each
+  assignment. A single value of an `INTEGER`, by reference too, is
+  enforced as before.
+
 - The compiler took the `SIZE` of a `CHARACTER STRING`, as
   `CHARACTER STRING (SIZE (1..10))`, in silence, which no runtime
   enforces: it counts the characters of the character abstract syntax

@@ -126,7 +126,16 @@ fn module(body: &str) -> Input {
 }
 
 fn outcome(body: &str, number: &str) -> Outcome {
-    match compile_to_asni_with_warnings(&module(body), &CompileOptions::default()) {
+    // A range of a REAL is told as checked by no runtime, which is not
+    // what is looked at here.
+    let compiled =
+        compile_to_asni_with_warnings(&module(body), &CompileOptions::default()).map(|mut c| {
+            c.warnings
+                .retain(|warning| !warning.message.contains("which no runtime checks"));
+            c
+        });
+
+    match compiled {
         Err(error) => {
             assert!(
                 error.message.contains(number) && error.message.contains("a limit of asnkit"),

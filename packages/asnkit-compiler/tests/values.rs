@@ -26,10 +26,15 @@ fn error_of(body: &str) -> String {
     error.message.split(", at line").next().unwrap().to_string()
 }
 
-/// Fails if `body` does not compile, or has a warning.
+/// Fails if `body` does not compile, or has a warning but that of a
+/// constraint no runtime checks (`tests/not_enforced.rs`).
 fn compiles(body: &str) {
-    let compiled = compile_to_asni_with_warnings(&module(body), &CompileOptions::default())
+    let mut compiled = compile_to_asni_with_warnings(&module(body), &CompileOptions::default())
         .unwrap_or_else(|error| panic!("{body}: {error}"));
+
+    compiled
+        .warnings
+        .retain(|warning| !warning.message.contains("which no runtime checks"));
 
     assert!(
         compiled.warnings.is_empty(),

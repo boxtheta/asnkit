@@ -465,8 +465,14 @@ a fault of the specification, and which `--quiet` leaves out:
   `DEFAULT` or a constraint, that the compiler can not check against its
   type: one imported from a module that is not given, one of a type of
   information from objects or of a parameterized class, and a single
-  value in braces in a constraint. It is told once for each assignment,
-  and once for each module not given.
+  value in braces in a constraint, also in its `WITH COMPONENT` and
+  `WITH COMPONENTS`. It is also a constraint that no runtime checks, as
+  it is not visible to PER (X.691 10.3) and is not written in a compiled
+  specification: a single value or a range of a type that is not an
+  `INTEGER`, as `OCTET STRING (v)`, `BOOLEAN (TRUE)` or `REAL (0..1)`,
+  and a `PATTERN`; the constraint it is in, as a union with a `SIZE`, is
+  not checked either. It is told once for each assignment, and once for
+  each module not given.
 
 And of what meets a limit of the compiler, which a specification made
 to be slow meets, and is therefore not checked:

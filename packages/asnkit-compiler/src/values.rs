@@ -5307,11 +5307,152 @@ impl<'a> Values<'a> {
 
                 for set in std::iter::once(root).chain(additions) {
                     self.check_set(set, &parent, &what, (at.scope, dummies), false, &told)?;
+                    self.tell_unenforced(set, &parent, dummies, false, &told);
                 }
             }
         }
 
         Ok(())
+    }
+
+    /// Tells what of a set of a constraint of a type of `parent` no
+    /// runtime enforces, as a `NotRead`, in it and in the constraints of
+    /// its `WITH COMPONENT` and `WITH COMPONENTS`, `inner` if it is one of
+    /// those: a single value and a range of a type that is not an INTEGER
+    /// (none is written in a compiled specification, as they are not
+    /// visible to PER, X.691 10.3.14, 10.3.17, 10.3.18), a `PATTERN`
+    /// (10.3.8), and in an inner constraint a value the parser does not
+    /// read, which `check_set()` tells of the constraints of the type
+    /// itself. A size is an INTEGER and an alphabet is enforced, which are
+    /// not looked into, but a SIZE of a CHARACTER STRING, which is told.
+    fn tell_unenforced(
+        &self,
+        set: &ElementSet,
+        parent: &Chain<'a>,
+        dummies: Dummies,
+        inner: bool,
+        told: &dyn Fn(&Problem),
+    ) {
+        let name = parent.kind.name();
+        let enforced = matches!(parent.kind, Kind::Integer(_) | Kind::Null);
+
+        match set {
+            ElementSet::Union(sets) | ElementSet::Intersection(sets) => {
+                for set in sets {
+                    self.tell_unenforced(set, parent, dummies, inner, told);
+                }
+            }
+            ElementSet::Except(set, exclusions) => {
+                self.tell_unenforced(set, parent, dummies, inner, told);
+                self.tell_unenforced(exclusions, parent, dummies, inner, told);
+            }
+            ElementSet::All(exclusions) => {
+                self.tell_unenforced(exclusions, parent, dummies, inner, told)
+            }
+            ElementSet::Element(element) => match element {
+                Element::Value(Value::UnsupportedValue) if inner => {
+                    told(&Problem::Unresolved(
+                        "it has a single value in braces, or of a CHOICE, which the compiler \
+                         does not read in a constraint"
+                            .to_string(),
+                    ));
+                }
+                Element::Value(Value::UnsupportedValue | Value::ExtensionMarker) => {}
+                Element::Value(Value::Range(..)) if !enforced => {
+                    told(&Problem::Unresolved(format!(
+                        "it has a range of {name}, which no runtime checks"
+                    )));
+                }
+                Element::Value(_) if !enforced => {
+                    told(&Problem::Unresolved(format!(
+                        "it has a single value of {name}, which no runtime checks"
+                    )));
+                }
+                Element::Pattern(_) => {
+                    told(&Problem::Unresolved(
+                        "it has a PATTERN, which no runtime checks".to_string(),
+                    ));
+                }
+                Element::Size(_)
+                    if inner && matches!(parent.kind, Kind::Structured("CHARACTER STRING")) =>
+                {
+                    told(&Problem::NotEnforced(
+                        "the SIZE of a CHARACTER STRING counts the characters of its character \
+                         abstract syntax (X.680 51.5.4), which asnkit does not know"
+                            .to_string(),
+                    ));
+                }
+                Element::InnerType(constraint) => {
+                    let (Kind::SequenceOf(type_, _) | Kind::SetOf(type_, _)) = parent.kind else {
+                        return;
+                    };
+
+                    if let Ok(element) = self.chain(type_, parent.module, dummies) {
+                        self.tell_unenforced_in(constraint, &element, dummies, told);
+                    }
+                }
+                Element::InnerTypes { components, .. } => {
+                    let associated;
+                    let parent = match parent.kind {
+                        Kind::Structured("CHARACTER STRING") => {
+                            associated = associated_chain(parent);
+                            &associated
+                        }
+                        _ => parent,
+                    };
+                    let (Kind::Sequence(items) | Kind::Set(items) | Kind::Choice(items)) =
+                        parent.kind
+                    else {
+                        return;
+                    };
+                    let Some(index) = self.member_index(items, parent.module) else {
+                        return;
+                    };
+
+                    for component in components {
+                        let (Some(constraints), Some(&slot)) = (
+                            component.constraints.as_ref(),
+                            index.1.get(component.name.as_str()),
+                        ) else {
+                            continue;
+                        };
+                        let (member, _, module) = index.0[slot];
+
+                        if let Ok(chain) = self.chain(&member.type_, module, dummies) {
+                            for constraint in constraints {
+                                self.tell_unenforced_in(constraint, &chain, dummies, told);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+
+    /// `tell_unenforced()` of the sets of a constraint in a `WITH
+    /// COMPONENT` or a `WITH COMPONENTS`.
+    fn tell_unenforced_in(
+        &self,
+        constraint: &Constraint,
+        parent: &Chain<'a>,
+        dummies: Dummies,
+        told: &dyn Fn(&Problem),
+    ) {
+        if let Constraint::ElementSetSpecs {
+            root, additions, ..
+        } = constraint
+        {
+            let parent = Chain {
+                inner: Vec::new(),
+                sure: Sure::default(),
+                ..parent.clone()
+            };
+
+            for set in std::iter::once(root).chain(additions) {
+                self.tell_unenforced(set, &parent, dummies, true, told);
+            }
+        }
     }
 
     fn check_set(
@@ -5548,7 +5689,16 @@ mod tests {
             let values = Values::new(&modules);
 
             values.check_written(None).unwrap();
-            assert!(values.told().is_empty(), "{first}");
+
+            // That no runtime checks a single value of a BOOLEAN is told,
+            // once for each assignment.
+            let told = values.told();
+
+            assert!(
+                told.iter()
+                    .all(|warning| warning.message.contains("which no runtime checks")),
+                "{first}: {told:?}"
+            );
 
             let deepest = values.chain_depth.get().1;
 
