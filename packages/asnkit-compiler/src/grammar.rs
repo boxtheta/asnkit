@@ -50,6 +50,9 @@ struct Parsed {
     result: R<Type>,
     end: usize,
     last_failure: usize,
+    /// The error of a conversion it failed with, as a type nested too
+    /// deep, which is told again each time it is tried.
+    conversion: Option<(String, Option<usize>)>,
 }
 
 impl State {
@@ -2800,6 +2803,11 @@ pub fn parse_type(i: &mut Input) -> R<Type> {
         LAST_FAILURE.with(|cell| cell.set(parsed.last_failure));
         i.next_slice(parsed.end - start);
 
+        if let Some((message, offset)) = parsed.conversion {
+            i.state.conversion_error = Some(message);
+            i.state.conversion_offset = offset;
+        }
+
         return parsed.result;
     }
 
@@ -2815,6 +2823,12 @@ pub fn parse_type(i: &mut Input) -> R<Type> {
         result: result.clone(),
         end: i.current_token_start(),
         last_failure: LAST_FAILURE.with(|cell| cell.get()),
+        conversion: match (&result, &i.state.conversion_error) {
+            (Err(ErrMode::Cut(_)), Some(message)) => {
+                Some((message.clone(), i.state.conversion_offset))
+            }
+            _ => None,
+        },
     };
 
     i.state.types.insert(start, parsed);

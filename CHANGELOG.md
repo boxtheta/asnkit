@@ -33,10 +33,7 @@ security fixes.
   is used, in a setting, a set or a default. What could not be
   resolved is told for each object and set, with a reason and a place;
   an object or a set with one in it that is not resolved tells so in a
-  line that names it. Objects in objects are followed 64 levels deep,
-  by name as when written in place, and the sets of a specification
-  have 1 048 576 objects in all at most: what is beyond is not
-  resolved, and not told of. They are not yet stable, and may change
+  line that names it. They are not yet stable, and may change
   in a minor release until the packages for RPC that use them are
   stable.
 - Warnings of information objects that are wrong, which compiled in
@@ -61,6 +58,19 @@ security fixes.
   parameters, an object of a class given with actual parameters, and
   what has one of them in it are not resolved, and
   `information_objects()` tells so.
+- `LimitReached`, a warning of an object or an object set that meets a
+  limit of the compiler, which names the limit and what is therefore not
+  checked; the view tells it is not resolved. The limits are four:
+  objects in objects are followed, and types compared, 64 levels deep;
+  types, values and objects are read nested 64 levels deep; the object
+  sets of a specification have 1 048 576 objects in all, with those of
+  the sets in them; and objects of a set with the same value of a
+  `UNIQUE` field are compared for 16 777 216 steps in all, a step for
+  each pair of objects, each setting and each type compared and each
+  reference to a type followed. Of the warnings of one limit, the first
+  five are told, and then how many more there are. Values and types by
+  reference are followed however many there are, and a value defined by
+  itself is a `ValueNotOfType`.
 
 ### Changed
 

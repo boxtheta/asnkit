@@ -110,6 +110,9 @@ impl std::error::Error for Error {}
 ///   `MissingSetting`, an object with no setting of a field that needs
 ///   one; and `UnknownObject`, a name in an object set or an object
 ///   setting that names nothing.
+/// - `LimitReached`: an object or an object set that meets a limit of
+///   the compiler (see [`information`]), which says what is therefore
+///   not checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warning {
     pub kind: String,

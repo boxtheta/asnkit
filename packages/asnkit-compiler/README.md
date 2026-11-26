@@ -57,10 +57,23 @@ a setting, a set or a default: `objects[id]` is the object. What could
 not be resolved, as an object of a parameterized class, is told in
 `unresolved` of each object and set, with a reason and a place.
 
-Objects in objects are followed 64 levels deep, and the sets of a
-specification have 1 048 576 objects in all at most, with those of the
-sets in them. What is beyond is not resolved, and the compiler tells
-nothing of it; no specification of the tests comes near.
+The compiler has limits, which no specification of the tests comes
+near, so that one made to be slow is not:
+
+- Objects in objects are followed 64 levels deep, and two types are
+  compared 64 levels deep.
+- Types, values and objects are read nested 64 levels deep.
+- The object sets of a specification have 1 048 576 objects in all at
+  most, with those of the sets in them.
+- Objects of a set with the same value of a `UNIQUE` field are compared
+  for 16 777 216 steps in all: a step for each pair of objects, each
+  setting and each type compared, and each reference to a type
+  followed.
+
+What meets a limit is not resolved, with a reason that says so, and the
+compiler warns of it with a `LimitReached`, which tells what is
+therefore not checked. Of the warnings of one limit, the first five are
+told, and then how many more there are.
 
 ```rust
 use asnkit_compiler::information::{Setting, TypeSetting};

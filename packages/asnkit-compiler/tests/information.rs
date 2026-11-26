@@ -595,7 +595,7 @@ fn sets_in_sets_are_followed_however_many_there_are() {
 #[test]
 fn objects_in_objects_are_followed_to_a_depth() {
     // Objects in objects beyond the depth the parser reads are not
-    // wrong.
+    // wrong, but meet a limit of the compiler, which it tells.
     let class = "C ::= CLASS { &next C OPTIONAL, &id INTEGER } \
                  WITH SYNTAX { [NEXT &next] ID &id }\n";
     let nested = "{ NEXT ".repeat(200) + "{ ID 1 }" + &" ID 1 }".repeat(200);
@@ -607,7 +607,21 @@ fn objects_in_objects_are_followed_to_a_depth() {
         .join()
         .unwrap();
 
-    assert!(warnings.is_empty(), "{warnings:?}");
+    let kinds: Vec<&str> = warnings.iter().map(|w| w.kind.as_str()).collect();
+
+    assert_eq!(kinds, ["LimitReached", "LimitReached"], "{warnings:?}");
+    assert_eq!(
+        warnings[0].message,
+        "Something in object 'o' in module 'M' meets a limit of the compiler: types, values and \
+         objects are read nested 64 levels deep at most; it, or what is in it, is nested more \
+         than 64 levels deep, and is not read or checked, at line 3, column 1."
+    );
+    assert_eq!(
+        warnings[1].message,
+        "Object 'o' in module 'M' meets a limit of the compiler: objects in objects, and types \
+         that are compared, are followed 64 levels deep at most; it has objects in it more than \
+         64 levels deep, which are not followed and not checked, at line 3, column 1."
+    );
 
     // What is beyond is not resolved, as the object is not: each object
     // tells that the one in it is not, down to the deepest.
@@ -1160,13 +1174,34 @@ fn the_objects_of_all_sets_are_followed_to_a_limit() {
     let (warnings, view) =
         on_large_stack(move || (warnings_of(&input), information_objects(&input).unwrap()));
 
-    assert!(warnings.is_empty());
+    // Each set past the limit is told, the first five of them, and how
+    // many more there are.
+    let messages: Vec<&str> = warnings
+        .iter()
+        .map(|warning| warning.message.split(", at line").next().unwrap())
+        .collect();
+
+    assert!(
+        warnings
+            .iter()
+            .all(|warning| warning.kind == "LimitReached")
+    );
+    assert_eq!(messages.len(), 6, "{messages:?}");
+    assert!(messages[0].ends_with(
+        "meets a limit of the compiler: the object sets of a specification have 1048576 \
+         objects at most, in all, with those of the sets in them; it does not have all its \
+         objects, and its UNIQUE fields are not checked"
+    ));
+    assert!(messages[5].contains(
+        " more objects and object sets meet a limit of the compiler, \
+         which are not told: the object sets of a specification have 1048576 objects"
+    ));
     assert!(set(&view, "S1").is_resolved());
     assert_eq!(set(&view, "S1").objects.len(), 20_001);
 
     // The sets past the limit have what they had, and are not resolved;
     // that the last has an object with the same &id as one of S0 is not
-    // told.
+    // checked, as the warnings tell.
     let last = set(&view, "S60");
 
     assert!(!last.is_resolved());
@@ -1338,22 +1373,22 @@ fn names_are_found_through_a_chain_of_imports() {
 
 #[test]
 fn settings_the_compiler_does_not_read_are_not_resolved_and_not_told() {
-    // Information from objects (X.681 15), INSTANCE OF, EMBEDDED PDV, a
-    // selection type and a type nested deeper than the parser reads, in
-    // objects that follow the syntax of their class.
-    let deep = "SEQUENCE { a ".repeat(70) + "INTEGER" + &" }".repeat(70);
-    let input = module(&format!(
+    // Information from objects (X.681 15), INSTANCE OF, EMBEDDED PDV and
+    // a selection type, in objects that follow the syntax of their class.
+    // A type nested deeper than the parser reads meets a limit of the
+    // compiler, which it tells (tests/limits.rs).
+    let input = module(
         "IMPORTS EXT FROM Other;\n\
-         ERR ::= CLASS {{ &code INTEGER, &Param OPTIONAL }} WITH SYNTAX {{ CODE &code [PARAM &Param] }}\n\
-         OP ::= CLASS {{ &code INTEGER, &Arg OPTIONAL, &err ERR OPTIONAL }} \
-         WITH SYNTAX {{ CODE &code [ARG &Arg] [ERR &err] }}\n\
-         Ch ::= CHOICE {{ a INTEGER, b BOOLEAN }}\n\
-         e1 ERR ::= {{ CODE 1 }}\ne2 ERR ::= {{ CODE 2 PARAM INTEGER }}\n\
-         o1 OP ::= {{ CODE 1 ARG e2.&Param }}\no2 OP ::= {{ CODE e1.&code }}\n\
-         o3 OP ::= {{ CODE 3 ARG INSTANCE OF EXT }}\no4 OP ::= {{ CODE 4 ARG EMBEDDED PDV }}\n\
-         o5 OP ::= {{ CODE 5 ARG a < Ch }}\no6 OP ::= {{ CODE 6 ARG {deep} }}\n\
-         o7 OP ::= {{ &code 7, &Arg e2.&Param }}\no8 OP ::= {{ CODE 8 ERR e2.&next }}"
-    ));
+         ERR ::= CLASS { &code INTEGER, &Param OPTIONAL } WITH SYNTAX { CODE &code [PARAM &Param] }\n\
+         OP ::= CLASS { &code INTEGER, &Arg OPTIONAL, &err ERR OPTIONAL } \
+         WITH SYNTAX { CODE &code [ARG &Arg] [ERR &err] }\n\
+         Ch ::= CHOICE { a INTEGER, b BOOLEAN }\n\
+         e1 ERR ::= { CODE 1 }\ne2 ERR ::= { CODE 2 PARAM INTEGER }\n\
+         o1 OP ::= { CODE 1 ARG e2.&Param }\no2 OP ::= { CODE e1.&code }\n\
+         o3 OP ::= { CODE 3 ARG INSTANCE OF EXT }\no4 OP ::= { CODE 4 ARG EMBEDDED PDV }\n\
+         o5 OP ::= { CODE 5 ARG a < Ch }\n\
+         o7 OP ::= { &code 7, &Arg e2.&Param }\no8 OP ::= { CODE 8 ERR e2.&next }",
+    );
     let (warnings, view) =
         on_large_stack(move || (warnings_of(&input), information_objects(&input).unwrap()));
 
@@ -1365,7 +1400,6 @@ fn settings_the_compiler_does_not_read_are_not_resolved_and_not_told() {
         ("o3", "&Arg"),
         ("o4", "&Arg"),
         ("o5", "&Arg"),
-        ("o6", "&Arg"),
         ("o7", "&Arg"),
         ("o8", "&err"),
     ] {

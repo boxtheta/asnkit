@@ -24,8 +24,8 @@
 //! What could not be resolved is told, for each object and each set, in
 //! its `unresolved`, with a reason and a place: what the compiler does not
 //! support (parameterized classes and objects, `EXCEPT` in object sets,
-//! forms it does not read), what is beyond the limits below, and what is
-//! wrong in the specification, which the compiler also warns of. An
+//! forms it does not read), what meets one of the limits below, and what
+//! is wrong in the specification, which the compiler also warns of. An
 //! object or a set that has an object or a set in it that is not resolved
 //! tells so in a line of its own, which names it, so an object or a set
 //! is resolved if its `unresolved` is empty.
@@ -34,18 +34,32 @@
 //! near, and which keep a specification made to be slow from being so:
 //!
 //! - Objects in objects are followed 64 levels deep, by name as when
-//!   written in place. An object with objects deeper in it does not have
-//!   them: its settings of them are [`Setting::Unresolved`].
+//!   written in place, and two types are compared 64 levels deep. An
+//!   object with objects deeper in it does not have them: its settings of
+//!   them are [`Setting::Unresolved`]. Two objects of a set whose types
+//!   are not told apart within the depth are taken for two that may be
+//!   the same.
+//! - Types, values and objects are read nested 64 levels deep, as the
+//!   parser reads them. An object with what is deeper in it is not read.
 //! - The object sets of a specification, with the objects of the sets in
 //!   them, have 1 048 576 objects in all at most. A set that would have
 //!   more has those it had before, and the values of its `UNIQUE` fields
 //!   are not checked.
-//! - Two objects of a set with the same value of a `UNIQUE` field are
-//!   compared for 1 048 576 steps in all. A set whose objects are not
-//!   compared, as the steps are spent, is not checked further.
+//! - Objects of a set with the same value of a `UNIQUE` field are
+//!   compared for 16 777 216 steps in all, a step for each pair of
+//!   objects, each setting and each type compared and each reference to
+//!   a type followed. A set whose objects are not all compared, as the
+//!   steps are spent, is not checked further.
 //!
-//! What is beyond a limit is not resolved, with a reason that says so, and
-//! the compiler tells nothing of it.
+//! What meets a limit is not resolved, with a reason that says so, and
+//! the compiler warns of it, with a warning of the kind `LimitReached`
+//! that names the limit, what meets it and what is not checked. Of the
+//! warnings of one limit, the first five are told, and then how many
+//! more there are.
+//!
+//! Values by reference and types by reference are followed however many
+//! there are: a value defined by itself, through others or not, is not a
+//! value, and is told as a `ValueNotOfType`.
 
 use crate::Warning;
 use crate::ast::{self, Body, FieldKind, Form, Location, MemberItem, Module, Type, with_form};
@@ -69,12 +83,13 @@ const SETTING_OF_WRONG_KIND: &str = "SettingOfWrongKind";
 const VALUE_NOT_OF_TYPE: &str = "ValueNotOfType";
 const MISSING_SETTING: &str = "MissingSetting";
 const UNKNOWN_OBJECT: &str = "UnknownObject";
+const LIMIT_REACHED: &str = "LimitReached";
+
+/// How many warnings of each limit are told; of the others, how many.
+const SHOWN: usize = 5;
 
 /// How many names a message of a cycle lists.
 const LISTED: usize = 5;
-
-/// How many value references are followed to a value.
-const REFERENCES: usize = 32;
 
 /// How many objects the object sets of a specification have in all, with
 /// those of the sets in them.
@@ -603,6 +618,43 @@ type Unfolded<'s> = (&'s Type, usize, Option<(usize, usize)>);
 /// The fields of a class as the compiler resolved it, by name.
 type CompiledClass<'a> = HashMap<&'a str, &'a ast::ObjectClassField>;
 
+/// A limit of the compiler, which a specification made to be slow meets,
+/// and none of the tests and the examples comes near.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Limit {
+    /// `COMPARED`.
+    Compared,
+    /// `FLATTENED`.
+    Flattened,
+    /// `DEPTH`, of objects in objects and of types compared.
+    Depth,
+    /// `DEPTH`, of what the parser reads in one another.
+    Nesting,
+}
+
+impl Limit {
+    /// What it is, as a message tells it.
+    fn describe(self) -> String {
+        match self {
+            Limit::Compared => format!(
+                "objects with the same value of a UNIQUE field are compared for {COMPARED} steps \
+                 at most, in all"
+            ),
+            Limit::Flattened => format!(
+                "the object sets of a specification have {FLATTENED} objects at most, in all, \
+                 with those of the sets in them"
+            ),
+            Limit::Depth => format!(
+                "objects in objects, and types that are compared, are followed {DEPTH} levels \
+                 deep at most"
+            ),
+            Limit::Nesting => {
+                format!("types, values and objects are read nested {DEPTH} levels deep at most")
+            }
+        }
+    }
+}
+
 /// What a comparison of two objects tells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Answer {
@@ -673,6 +725,22 @@ enum Problem {
     Unresolved(String),
 }
 
+/// A value by reference that is defined by itself, through the values
+/// told, which is not a value.
+fn defined_by_itself(way: &[String]) -> Problem {
+    // The last is one before it again.
+    let names: Vec<&str> = way[1..way.len() - 1].iter().map(String::as_str).collect();
+    let through = match names.is_empty() {
+        true => String::new(),
+        false => format!(", through {}", listed(&names)),
+    };
+
+    Problem::NotOfType(
+        format!("'{}'", way[0]),
+        format!("is defined by itself{through}, and is not a value"),
+    )
+}
+
 /// Where a setting is, for what is told of it.
 #[derive(Clone)]
 struct Context {
@@ -680,6 +748,27 @@ struct Context {
     location: Option<Location>,
     /// What it is of, as `object 'op1' in module 'M'`.
     owner: String,
+    /// The assignment it is in, as `object 'op1' in module 'M'`.
+    root: String,
+}
+
+impl Context {
+    /// `context`, of an assignment.
+    fn new(context: Context) -> Context {
+        Context {
+            root: context.owner.clone(),
+            ..context
+        }
+    }
+
+    /// What it is, as the subject of a message of a limit: the
+    /// assignment, or what is in it, which may be deep in it.
+    fn subject(&self) -> String {
+        match self.owner == self.root {
+            true => capitalize(&self.owner),
+            false => format!("Something in {}", self.root),
+        }
+    }
 }
 
 /// What is resolved once, in an order in which each comes after what it
@@ -725,8 +814,15 @@ struct Builder<'a> {
     /// How many steps of comparing objects are left: one for each pair
     /// of objects, of settings and of types compared.
     compared: Cell<usize>,
+    /// The limit a comparison met, if one did, which cut it short.
+    met: Cell<Option<Limit>>,
+    /// The limit each warning of `LIMIT_REACHED` tells of, by its
+    /// message.
+    limits: HashMap<String, Limit>,
     /// What readers tell of the classes, to read objects again.
     reads: ClassReads,
+    /// How many type assignments the modules have, in all.
+    types: usize,
     /// The classes as the compiler resolved them, by module and name,
     /// with the place of each of their fields by name.
     compiled: Vec<HashMap<&'a str, CompiledClass<'a>>>,
@@ -782,7 +878,10 @@ pub(crate) fn build(
         keys: HashMap::new(),
         flattened: FLATTENED,
         compared: Cell::new(COMPARED),
+        met: Cell::new(None),
+        limits: HashMap::new(),
         reads: ClassReads::default(),
+        types: modules.iter().map(|module| module.types.len()).sum(),
         compiled: compiler
             .modules
             .iter()
@@ -868,12 +967,49 @@ pub(crate) fn build(
 
     let mut warnings = Vec::new();
     let mut told = HashSet::new();
+    // How many warnings of each limit there are, of which the first
+    // are told.
+    let mut met: Vec<(Limit, usize)> = Vec::new();
 
     for item in items {
         for warning in builder.told.remove(&item).unwrap_or_default() {
-            if told.insert(warning.message.clone()) {
-                warnings.push(warning);
+            // The same warning, of the same thing at the same place, is
+            // told once.
+            if !told.insert((warning.kind.clone(), warning.message.clone())) {
+                continue;
             }
+
+            if let Some(limit) = builder.limits.get(&warning.message) {
+                let count = match met.iter_mut().find(|(other, _)| other == limit) {
+                    Some((_, count)) => count,
+                    None => {
+                        met.push((*limit, 0));
+                        &mut met.last_mut().unwrap().1
+                    }
+                };
+
+                *count += 1;
+
+                if *count > SHOWN {
+                    continue;
+                }
+            }
+
+            warnings.push(warning);
+        }
+    }
+
+    for (limit, count) in met {
+        if count > SHOWN {
+            warnings.push(Warning {
+                kind: LIMIT_REACHED.to_string(),
+                message: format!(
+                    "{} more objects and object sets meet a limit of the compiler, which are \
+                     not told: {}.",
+                    count - SHOWN,
+                    limit.describe()
+                ),
+            });
         }
     }
 
@@ -1188,7 +1324,9 @@ impl Classes for Builder<'_> {
     fn builtin_type_name(&self, module: usize, type_name: &str) -> Option<String> {
         let (mut module, mut name) = (module, type_name.to_string());
 
-        for _ in 0..REFERENCES {
+        // A type defined by itself alone is an error of the compiler, so
+        // a way has no more steps than there are types.
+        for _ in 0..=self.types {
             let Some((m, t)) = self.lookup.at(module, Section::Type, &name) else {
                 // A built-in type has no lower case letters, as the
                 // reading of objects tells it.
@@ -1261,6 +1399,33 @@ impl<'a> Builder<'a> {
             kind: kind.to_string(),
             message,
         });
+    }
+
+    /// Tells that what `context` is of meets `limit`, and so that
+    /// `unchecked`, as a warning of its own kind, and gives what is not
+    /// resolved for it, `reason`.
+    fn limit_met(
+        &mut self,
+        limit: Limit,
+        unchecked: &str,
+        reason: String,
+        context: &Context,
+    ) -> Unresolved {
+        self.warn(
+            LIMIT_REACHED,
+            format!(
+                "{} meets a limit of the compiler: {}; {unchecked}",
+                context.subject(),
+                limit.describe()
+            ),
+            context,
+        );
+
+        let message = self.warnings.last().unwrap().message.clone();
+
+        self.limits.insert(message, limit);
+
+        self.unresolved(reason, context)
     }
 
     /// Runs `resolve`, and keeps the warnings it gives as those of
@@ -1823,11 +1988,12 @@ impl<'a> Builder<'a> {
         let modules = self.modules;
         let class = &modules[m].object_classes[c];
         let field = &class.fields[f];
-        let context = Context {
+        let context = Context::new(Context {
             module: m,
             location: field.location.or(class.location),
             owner: format!("class '{}' in module '{}'", class.name, modules[m].name),
-        };
+            root: String::new(),
+        });
         let subject = format!("The default of field '{}' of {}", field.name, context.owner);
         static UNSUPPORTED: ast::Value = ast::Value::UnsupportedValue;
         let value = field.default.as_ref().unwrap_or(&UNSUPPORTED);
@@ -1909,14 +2075,15 @@ impl<'a> Builder<'a> {
     fn named_object(&mut self, m: usize, o: usize) -> Result<(), String> {
         let modules = self.modules;
         let assignment = &modules[m].objects[o];
-        let context = Context {
+        let context = Context::new(Context {
             module: m,
             location: assignment.location,
             owner: format!(
                 "object '{}' in module '{}'",
                 assignment.name, modules[m].name
             ),
-        };
+            root: String::new(),
+        });
         let name = Name::new(&modules[m].name, &assignment.name);
         let (object, meta) = match self.object_parameters(m, o) {
             // Its class may be a dummy parameter, and so may anything in
@@ -2040,9 +2207,17 @@ impl<'a> Builder<'a> {
             ast::Value::UnresolvedObject(text) if self.reads_as_object(text, (m, c)) => {
                 // Left unread for how deep it is, as an object in many
                 // others.
-                object
-                    .unresolved
-                    .push(self.unresolved("it is nested too deep to be read".to_string(), context));
+                let unresolved = self.limit_met(
+                    Limit::Nesting,
+                    &format!(
+                        "it, or what is in it, is nested more than {DEPTH} levels deep, and is \
+                         not read or checked"
+                    ),
+                    "it is nested too deep to be read".to_string(),
+                    context,
+                );
+
+                object.unresolved.push(unresolved);
 
                 return Ok((object, meta));
             }
@@ -2309,12 +2484,19 @@ impl<'a> Builder<'a> {
                 })
             });
 
-            object.unresolved.push(self.unresolved(
+            let unresolved = self.limit_met(
+                Limit::Depth,
+                &format!(
+                    "it has objects in it more than {DEPTH} levels deep, which are not followed \
+                     and not checked"
+                ),
                 format!(
                     "it has objects in it more than {DEPTH} levels deep, which are not followed"
                 ),
                 context,
-            ));
+            );
+
+            object.unresolved.push(unresolved);
             meta.depth = 1;
         }
 
@@ -2459,7 +2641,7 @@ impl<'a> Builder<'a> {
                     _ => raw_of_value(value),
                 };
 
-                match self.value(raw, m, c, f, context.module, 0) {
+                match self.value(raw, m, c, f, context.module) {
                     Ok(value) => {
                         let (key, atomic) = self.value_key(&value, m, c, f, context.module);
 
@@ -2929,11 +3111,7 @@ impl<'a> Builder<'a> {
     /// its module, and the type assignment it is, if it is one, or
     /// `None` if the steps of comparing objects are spent on the way:
     /// each reference is one.
-    fn unfold<'s>(
-        &'s self,
-        type_: &'s Type,
-        module: usize,
-    ) -> Option<Unfolded<'s>> {
+    fn unfold<'s>(&'s self, type_: &'s Type, module: usize) -> Option<Unfolded<'s>> {
         let (mut type_, mut module, mut assignment) = (type_, module, None);
 
         // A type that is defined by itself alone is an error of the
@@ -2968,10 +3146,21 @@ impl<'a> Builder<'a> {
         Some((type_, module, assignment))
     }
 
+    /// Tells that a comparison met `DEPTH`, if it met no other limit.
+    fn met_depth(&self) {
+        if self.met.get().is_none() {
+            self.met.set(Some(Limit::Depth));
+        }
+    }
+
     /// Spends a step of comparing objects, if one is left.
     fn spend(&self) -> bool {
         match self.compared.get() {
-            0 => false,
+            0 => {
+                self.met.set(Some(Limit::Compared));
+
+                false
+            }
             left => {
                 self.compared.set(left - 1);
 
@@ -2985,7 +3174,13 @@ impl<'a> Builder<'a> {
     /// can not tell is not different. Each type it looks at, and each
     /// reference it follows, is a step of comparing objects.
     fn types_differ(&self, (a, ma): (&Type, usize), (b, mb): (&Type, usize), depth: usize) -> bool {
-        if depth > DEPTH || !self.spend() {
+        if depth > DEPTH {
+            self.met_depth();
+
+            return false;
+        }
+
+        if !self.spend() {
             return false;
         }
 
@@ -3117,7 +3312,9 @@ impl<'a> Builder<'a> {
         let mut module = m;
         let mut constraints = Vec::new();
 
-        for _ in 0..REFERENCES {
+        // A type defined by itself alone is an error of the compiler, so
+        // a way has no more steps than there are types.
+        for _ in 0..=self.types {
             if let Some(values) = &type_.common.restricted_to {
                 constraints.push(values.clone());
             }
@@ -3187,7 +3384,8 @@ impl<'a> Builder<'a> {
     }
 
     /// A value of the value field `f` of class `c` of module `m`, written
-    /// in module `module`, converted by the type of the field.
+    /// in module `module`, converted by the type of the field. A value
+    /// by reference is followed to the value it is, however long the way.
     fn value(
         &mut self,
         raw: Raw,
@@ -3195,9 +3393,13 @@ impl<'a> Builder<'a> {
         c: usize,
         f: usize,
         module: usize,
-        references: usize,
     ) -> Result<SettingValue, Problem> {
         let simple = self.simple(m, c, f);
+        let (mut raw, mut module) = (raw, module);
+        // The values by reference followed, to tell a value as it is
+        // written and one defined by itself.
+        let mut way: Vec<String> = Vec::new();
+        let mut passed: HashSet<(usize, usize)> = HashSet::new();
         let not_of_type = |raw: &Raw| {
             Err(Problem::NotOfType(
                 describe(raw),
@@ -3206,90 +3408,102 @@ impl<'a> Builder<'a> {
         };
         let not_read = || Err(Problem::Unresolved("its value is not read".to_string()));
 
-        if let Raw::Word(name) = &raw {
+        while let Raw::Word(name) = &raw {
             match &*simple {
                 Simple::Enumerated(items) if items.contains(name) => {
                     return Ok(SettingValue::Enumerated(name.clone()));
                 }
                 Simple::Integer { named, .. } => {
                     if let Some((_, number)) = named.iter().find(|(n, _)| n == name) {
-                        return self.value(Raw::Int(Some(*number)), m, c, f, module, references);
+                        raw = Raw::Int(Some(*number));
+
+                        break;
                     }
                 }
                 _ => {}
             }
 
-            if references >= REFERENCES {
-                return Err(Problem::Unresolved(format!(
-                    "value '{name}' refers to more than {REFERENCES} other values"
-                )));
-            }
+            let name = name.clone();
 
-            return match self.find(module, name, Section::Value) {
+            match self.find(module, &name, Section::Value) {
                 Found::At(found, v) => {
-                    let raw = raw_of_value(&self.modules[found].values[v].value);
+                    way.push(name);
 
-                    self.value(raw, m, c, f, found, references + 1)
-                        .map_err(|problem| match problem {
-                            Problem::NotOfType(value, why) => {
-                                Problem::NotOfType(format!("'{name}' ({value})"), why)
-                            }
-                            other => other,
-                        })
-                }
-                Found::Elsewhere(from) => Err(Problem::Unresolved(format!(
-                    "value '{name}' is imported from module '{from}', which is not given"
-                ))),
-                Found::Nowhere => match &*simple {
-                    Simple::Enumerated(_) => Err(Problem::NotOfType(
-                        format!("'{name}'"),
-                        "is not an item of its type, ENUMERATED, and names no value".to_string(),
-                    )),
-                    Simple::Other(_) => {
-                        Err(Problem::Unresolved(format!("'{name}' names no value")))
+                    if !passed.insert((found, v)) {
+                        return Err(defined_by_itself(&way));
                     }
-                    _ => Err(Problem::NotOfType(
-                        format!("'{name}'"),
-                        format!("names no value of {}", simple.name()),
-                    )),
-                },
-            };
+
+                    raw = raw_of_value(&self.modules[found].values[v].value);
+                    module = found;
+                }
+                Found::Elsewhere(from) => {
+                    return Err(Problem::Unresolved(format!(
+                        "value '{name}' is imported from module '{from}', which is not given"
+                    )));
+                }
+                Found::Nowhere => {
+                    let problem = match &*simple {
+                        Simple::Enumerated(_) => Problem::NotOfType(
+                            format!("'{name}'"),
+                            "is not an item of its type, ENUMERATED, and names no value"
+                                .to_string(),
+                        ),
+                        Simple::Other(_) => Problem::Unresolved(format!("'{name}' names no value")),
+                        _ => Problem::NotOfType(
+                            format!("'{name}'"),
+                            format!("names no value of {}", simple.name()),
+                        ),
+                    };
+
+                    return Err(Self::as_written(problem, &way));
+                }
+            }
         }
 
-        match (&*simple, raw) {
+        let result = match (&*simple, raw) {
             (_, Raw::Other(ast::Value::UnsupportedValue)) => not_read(),
             (Simple::Boolean, Raw::Bool(value)) => Ok(SettingValue::Boolean(value)),
-            (Simple::Integer { constraints, .. }, Raw::Int(Some(number))) => {
-                for values in constraints {
-                    if in_constraint(number, values) == Some(false) {
-                        return Err(Problem::NotOfType(
-                            number.to_string(),
-                            "the constraints of its type, INTEGER, do not permit".to_string(),
-                        ));
-                    }
-                }
-
-                Ok(SettingValue::Integer(number))
-            }
+            (Simple::Integer { constraints, .. }, Raw::Int(Some(number))) => constraints
+                .iter()
+                .find(|values| in_constraint(number, values) == Some(false))
+                .map_or(Ok(SettingValue::Integer(number)), |_| {
+                    Err(Problem::NotOfType(
+                        number.to_string(),
+                        "the constraints of its type, INTEGER, do not permit".to_string(),
+                    ))
+                }),
             (Simple::Integer { .. }, Raw::Int(None)) => Err(Problem::Unresolved(
                 "its value is too large to be read".to_string(),
             )),
             (Simple::Text(_), Raw::Text(text)) => Ok(SettingValue::String(text)),
             (Simple::Null, Raw::Null) => Ok(SettingValue::Null),
             (Simple::Other(Some(name)), raw) if !of_form(name, &raw) => not_of_type(&raw),
-            (Simple::Other(_), raw) => Ok(SettingValue::Other(match raw {
-                Raw::Bool(value) => ast::Value::Bool(value),
+            (Simple::Other(_), raw) => match raw {
+                Raw::Bool(value) => Ok(SettingValue::Other(ast::Value::Bool(value))),
                 Raw::Int(Some(number)) => match i64::try_from(number) {
-                    Ok(number) => ast::Value::int(number),
-                    Err(_) => return not_read(),
+                    Ok(number) => Ok(SettingValue::Other(ast::Value::int(number))),
+                    Err(_) => not_read(),
                 },
-                Raw::Text(text) => ast::Value::Str(text),
-                Raw::Null => ast::Value::Null,
-                Raw::Other(value) => value,
-                Raw::Int(None) | Raw::Float | Raw::Word(_) => return not_read(),
-            })),
+                Raw::Text(text) => Ok(SettingValue::Other(ast::Value::Str(text))),
+                Raw::Null => Ok(SettingValue::Other(ast::Value::Null)),
+                Raw::Other(value) => Ok(SettingValue::Other(value)),
+                Raw::Int(None) | Raw::Float | Raw::Word(_) => not_read(),
+            },
             (_, Raw::Other(_)) => not_read(),
             (_, raw) => not_of_type(&raw),
+        };
+
+        result.map_err(|problem| Self::as_written(problem, &way))
+    }
+
+    /// A problem of a value told with the value by reference it was
+    /// written as, the first of `way`, if any.
+    fn as_written(problem: Problem, way: &[String]) -> Problem {
+        match (problem, way.first()) {
+            (Problem::NotOfType(value, why), Some(first)) => {
+                Problem::NotOfType(format!("'{first}' ({value})"), why)
+            }
+            (problem, _) => problem,
         }
     }
 
@@ -3313,7 +3527,7 @@ impl<'a> Builder<'a> {
             SettingValue::Null => "null".to_string(),
             SettingValue::Other(value) => {
                 if self.simple(m, c, f).is_object_identifier() {
-                    return match self.arcs(value, module, 0) {
+                    return match self.arcs(value, module) {
                         Some(arcs) => (Some(format!("arcs {arcs:?}")), true),
                         None => (None, false),
                     };
@@ -3337,50 +3551,66 @@ impl<'a> Builder<'a> {
     }
 
     /// The arcs of an OBJECT IDENTIFIER or a RELATIVE-OID value written
-    /// in `module`, with the values it names followed, or `None` if a
-    /// name in it is not found.
-    fn arcs(&self, value: &ast::Value, module: usize, references: usize) -> Option<Vec<u128>> {
-        if references > REFERENCES {
-            return None;
-        }
-
+    /// in `module`, with the values it names followed, however many, or
+    /// `None` if a name in it is not found or a value is defined by
+    /// itself.
+    fn arcs(&self, value: &ast::Value, module: usize) -> Option<Vec<u128>> {
         let arc = |value: &ast::Value| match value {
             ast::Value::Number(number) => number.as_u64().map(u128::from),
             _ => None,
         };
+        // The components after a value by reference that begins a value
+        // (X.680 32.3), the last first, each of what it is written in.
+        let mut after: Vec<&[ast::Value]> = Vec::new();
+        let mut passed: HashSet<(usize, usize)> = HashSet::new();
+        let (mut value, mut module) = (value, module);
 
-        match value {
-            ast::Value::Identifier(name) => {
-                let (m, v) = self.lookup.at(module, Section::Value, name)?;
-
-                self.arcs(&self.modules[m].values[v].value, m, references + 1)
-            }
-            ast::Value::List(components) => {
-                let mut arcs = Vec::new();
-
-                for (index, component) in components.iter().enumerate() {
-                    match component {
-                        ast::Value::NamedValue(_, number) => arcs.push(arc(number)?),
-                        ast::Value::Identifier(name) => {
-                            // A value by reference begins it (X.680 32.3);
-                            // a name of X.660 is a number.
-                            match self.lookup.at(module, Section::Value, name) {
-                                Some((m, v)) if index == 0 => arcs.extend(self.arcs(
-                                    &self.modules[m].values[v].value,
-                                    m,
-                                    references + 1,
-                                )?),
-                                _ => arcs.push(named_arc(&arcs, name)?),
-                            }
-                        }
-                        other => arcs.push(arc(other)?),
+        loop {
+            let follow = match value {
+                ast::Value::Identifier(name) => Some((name, 0)),
+                ast::Value::List(components) => match components.first() {
+                    Some(ast::Value::Identifier(name))
+                        if self.lookup.at(module, Section::Value, name).is_some() =>
+                    {
+                        Some((name, 1))
                     }
-                }
+                    _ => None,
+                },
+                _ => return None,
+            };
+            let Some((name, skip)) = follow else {
+                break;
+            };
+            let (m, v) = self.lookup.at(module, Section::Value, name)?;
 
-                Some(arcs)
+            if !passed.insert((m, v)) {
+                return None;
             }
-            _ => None,
+
+            if let ast::Value::List(components) = value {
+                after.push(&components[skip..]);
+            }
+
+            (value, module) = (&self.modules[m].values[v].value, m);
         }
+
+        let ast::Value::List(first) = value else {
+            return None;
+        };
+        let mut arcs = Vec::new();
+
+        for components in std::iter::once(first.as_slice()).chain(after.into_iter().rev()) {
+            for component in components {
+                match component {
+                    ast::Value::NamedValue(_, number) => arcs.push(arc(number)?),
+                    // A name of X.660 is a number.
+                    ast::Value::Identifier(name) => arcs.push(named_arc(&arcs, name)?),
+                    other => arcs.push(arc(other)?),
+                }
+            }
+        }
+
+        Some(arcs)
     }
 
     /// How a value of field `f` of class `c` of module `m`, written in
@@ -3402,7 +3632,7 @@ impl<'a> Builder<'a> {
             SettingValue::Null => "NULL".to_string(),
             SettingValue::Other(value) => {
                 if self.simple(m, c, f).is_object_identifier()
-                    && let Some(arcs) = self.arcs(value, module, 0)
+                    && let Some(arcs) = self.arcs(value, module)
                 {
                     let arcs: Vec<String> = arcs.iter().map(u128::to_string).collect();
 
@@ -3421,14 +3651,15 @@ impl<'a> Builder<'a> {
     fn named_set(&mut self, m: usize, s: usize) -> Result<(), String> {
         let modules = self.modules;
         let assignment = &modules[m].object_sets[s];
-        let context = Context {
+        let context = Context::new(Context {
             module: m,
             location: assignment.location,
             owner: format!(
                 "object set '{}' in module '{}'",
                 assignment.name, modules[m].name
             ),
-        };
+            root: String::new(),
+        });
         let name = Name::new(&modules[m].name, &assignment.name);
         let (set, meta) = match assignment.source.parameterized {
             // Its class may be a dummy parameter, and so may its members.
@@ -3584,13 +3815,18 @@ impl<'a> Builder<'a> {
 
         if self.flattened == 0 {
             members.over = true;
-            set.unresolved.push(self.unresolved(
+
+            let unresolved = self.limit_met(
+                Limit::Flattened,
+                "it does not have all its objects, and its UNIQUE fields are not checked",
                 format!(
                     "the object sets of the specification have more than {FLATTENED} objects in \
                      all, which are not followed"
                 ),
                 context,
-            ));
+            );
+
+            set.unresolved.push(unresolved);
 
             return;
         }
@@ -3786,6 +4022,10 @@ impl<'a> Builder<'a> {
             .map(|(f, field)| (f, field.name.as_str()))
             .collect();
 
+        // Whether two objects compared too deep to tell them apart were
+        // told of.
+        let mut too_deep = false;
+
         for (f, field) in unique {
             let mut groups: HashMap<u32, Vec<ObjectId>> = HashMap::new();
 
@@ -3802,20 +4042,56 @@ impl<'a> Builder<'a> {
                 let group = groups.entry(key).or_default();
 
                 for &first in group.iter() {
-                    if self.compared.get() == 0 {
-                        set.unresolved.push(self.unresolved(
-                            format!(
-                                "the values of its UNIQUE fields are not checked, as objects \
-                                 with the same value were compared for more than {COMPARED} \
-                                 steps in all"
-                            ),
-                            context,
-                        ));
+                    self.met.set(None);
 
-                        return Ok(());
+                    let answer = match self.compared.get() {
+                        0 => {
+                            self.met.set(Some(Limit::Compared));
+
+                            Answer::Unknown
+                        }
+                        _ => self.compare(first, id, 0),
+                    };
+
+                    match self.met.take() {
+                        Some(Limit::Compared) => {
+                            let unresolved = self.limit_met(
+                                Limit::Compared,
+                                "the values of its UNIQUE fields are not all checked",
+                                format!(
+                                    "the values of its UNIQUE fields are not checked, as objects \
+                                     with the same value were compared for more than {COMPARED} \
+                                     steps in all"
+                                ),
+                                context,
+                            );
+
+                            set.unresolved.push(unresolved);
+
+                            return Ok(());
+                        }
+                        Some(_) if !too_deep => {
+                            too_deep = true;
+
+                            let unresolved = self.limit_met(
+                                Limit::Depth,
+                                &format!(
+                                    "objects of it with the same value of field '{field}' are \
+                                     not told apart, as what is in them is deeper"
+                                ),
+                                format!(
+                                    "objects of it with the same value of field '{field}' are \
+                                     compared {DEPTH} levels deep, and may be two"
+                                ),
+                                context,
+                            );
+
+                            set.unresolved.push(unresolved);
+                        }
+                        _ => {}
                     }
 
-                    if self.compare(first, id, 0) != Answer::Different {
+                    if answer != Answer::Different {
                         continue;
                     }
 
@@ -3864,7 +4140,13 @@ impl<'a> Builder<'a> {
             return Answer::Same;
         }
 
-        if depth > DEPTH || !self.spend() {
+        if depth > DEPTH {
+            self.met_depth();
+
+            return Answer::Unknown;
+        }
+
+        if !self.spend() {
             return Answer::Unknown;
         }
 
