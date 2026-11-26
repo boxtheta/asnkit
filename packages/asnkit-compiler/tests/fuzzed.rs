@@ -625,3 +625,31 @@ fn parameters_of_objects_sets_and_classes_given_anywhere_are_not_resolved() {
         ]
     );
 }
+
+#[test]
+fn a_default_with_objects_nested_in_it_deeper_than_are_read_ends() {
+    // The default of an object field, an object of the class itself with
+    // objects nested deeper than the parser reads: what the defaults of
+    // the class tell its objects was worked out from the default being
+    // resolved, which worked it out again, until the stack ran out.
+    for depth in [70, 5000] {
+        let nested = "{ &o ".repeat(depth) + "{ }" + &" }".repeat(depth);
+        let input = module(&format!(
+            "C ::= CLASS {{ &id INTEGER OPTIONAL, &o C DEFAULT {nested} }}"
+        ));
+        let warnings = on_main_stack(move || {
+            compile_to_asni_with_warnings(&input, &CompileOptions::default())
+                .unwrap()
+                .warnings
+        });
+
+        // The objects too deep to read, and those too deep to follow.
+        assert_eq!(warnings.len(), 2, "{depth}: {warnings:?}");
+        assert!(
+            warnings
+                .iter()
+                .all(|warning| warning.kind == "LimitReached"),
+            "{depth}: {warnings:?}"
+        );
+    }
+}

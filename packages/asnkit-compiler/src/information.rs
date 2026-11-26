@@ -832,6 +832,9 @@ struct Builder<'a> {
     first_class: Vec<usize>,
     defaults: HashMap<(usize, usize, usize), Rc<DefaultOf>>,
     class_defaults: HashMap<(usize, usize), Rc<ClassDefaults>>,
+    /// The defaults being resolved, which an object in one of them does
+    /// not take, as that would be a cycle, which `order()` tells.
+    resolving: HashSet<(usize, usize, usize)>,
     /// Whether the order is exact, each object after each default it
     /// takes and no more (see `order()`).
     exact: bool,
@@ -905,6 +908,7 @@ pub(crate) fn build(
             .collect(),
         defaults: HashMap::new(),
         class_defaults: HashMap::new(),
+        resolving: HashSet::new(),
         exact: false,
         simple: HashMap::new(),
         keys: HashMap::new(),
@@ -2146,9 +2150,16 @@ impl<'a> Builder<'a> {
         static UNSUPPORTED: ast::Value = ast::Value::UnsupportedValue;
         let value = field.default.as_ref().unwrap_or(&UNSUPPORTED);
         let mut problems = Vec::new();
-        let (setting, meta) = self.telling(Item::Default(m, c, f), |builder| {
+
+        self.resolving.insert((m, c, f));
+
+        let resolved = self.telling(Item::Default(m, c, f), |builder| {
             builder.setting(value, (m, c), f, &context, &subject, &mut problems)
-        })?;
+        });
+
+        self.resolving.remove(&(m, c, f));
+
+        let (setting, meta) = resolved?;
         let depth = self.depth_of(&setting);
         let default = Rc::new(DefaultOf {
             setting,
@@ -2174,8 +2185,17 @@ impl<'a> Builder<'a> {
 
         let info = self.infos[m][c].clone();
         let mut defaults = ClassDefaults::default();
+        // Whether a default is left out, so that this is not kept.
+        let mut partial = false;
 
         for &f in &info.defaults {
+            // Being resolved: the object being read, which is in it,
+            // gives its field, or it would be in itself.
+            if self.resolving.contains(&(m, c, f)) {
+                partial = true;
+                continue;
+            }
+
             if self.exact
                 && self.is_default_item(m, c, f)
                 && !self.defaults.contains_key(&(m, c, f))
@@ -2200,7 +2220,7 @@ impl<'a> Builder<'a> {
 
         let defaults = Rc::new(defaults);
 
-        if !self.exact {
+        if !self.exact && !partial {
             self.class_defaults.insert((m, c), defaults.clone());
         }
 
