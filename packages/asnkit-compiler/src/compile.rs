@@ -504,8 +504,9 @@ fn members_ref(type_: &Type) -> Option<&Vec<MemberItem>> {
 pub(crate) const TAKEN_IN_MEMBERS: usize = 1 << 17;
 
 /// The root members of a type, with what `COMPONENTS OF` in them takes
-/// in, and how many members they are, with those in their types.
-type Root = (Rc<Vec<MemberItem>>, usize);
+/// in, the module they are written in, and how many members they are,
+/// with those in their types.
+type Root = (Rc<Vec<MemberItem>>, usize, usize);
 
 /// What `COMPONENTS OF` takes in of each type, taken in once.
 #[derive(Default)]
@@ -715,10 +716,16 @@ impl Compiler {
             return Ok((Rc::new(taken), m, size));
         }
 
+        // The module it names, as a member taken in from another module
+        // has it.
+        let module = match &type_.common.module_name {
+            Some(name) => self.module_index(name).unwrap_or(module),
+            None => module,
+        };
         let (m, t) = self.lookup_type(&type_.type_name(), module)?;
 
-        if let Some((taken, size)) = taking.taken.get(&(m, t)) {
-            return Ok((taken.clone(), m, *size));
+        if let Some((taken, written_in, size)) = taking.taken.get(&(m, t)) {
+            return Ok((taken.clone(), *written_in, *size));
         }
 
         if !taking.taking.insert((m, t)) {
@@ -728,21 +735,71 @@ impl Compiler {
             ));
         }
 
-        let found = &self.modules[m].types[t].type_;
-        let items = root(members_ref(found).map(Vec::as_slice).unwrap_or_default());
+        // A type that is another, by reference, with a tag or constraints of
+        // its own, which are ignored, is the sequence type it refers to
+        // (X.680 25.5), as given actual parameters if it is.
+        let (found, found_module) = self.referred_sequence(m, t)?;
         // What it takes in is counted as that type's.
         let in_member = std::mem::take(&mut taking.in_member);
-        let taken = self.take_in_items(&items, m, taking);
+        let taken = match found.common.actual_parameters.is_some() {
+            true => self
+                .root_of(&found, found_module, taking)
+                .map(|(taken, at, _)| (taken.as_ref().clone(), at)),
+            false => {
+                let items = root(members_ref(&found).map(Vec::as_slice).unwrap_or_default());
+
+                self.take_in_items(&items, found_module, taking)
+                    .map(|taken| (taken, found_module))
+            }
+        };
 
         taking.in_member = in_member;
 
-        let taken = Rc::new(taken?);
+        taking.taking.remove(&(m, t));
+
+        let (taken, written_in) = taken?;
+        let taken = Rc::new(taken);
         let size = members_in(&taken);
 
-        taking.taking.remove(&(m, t));
-        taking.taken.insert((m, t), (taken.clone(), size));
+        taking
+            .taken
+            .insert((m, t), (taken.clone(), written_in, size));
 
-        Ok((taken, m, size))
+        Ok((taken, written_in, size))
+    }
+
+    /// The type that the type `t` of module `m` is, once its references are
+    /// followed, with the module it is written in: one with members, or one
+    /// given actual parameters, which is not followed further here.
+    fn referred_sequence(&self, m: usize, t: usize) -> CompileResult<(Type, usize)> {
+        let mut seen = HashSet::new();
+        let (mut found, mut module) = (self.modules[m].types[t].type_.clone(), m);
+
+        loop {
+            let Body::Referenced(name) = &found.body else {
+                return Ok((found, module));
+            };
+
+            if found.common.actual_parameters.is_some() || name.contains('&') {
+                return Ok((found, module));
+            }
+
+            let in_module = match &found.common.module_name {
+                Some(named) => self.module_index(named).unwrap_or(module),
+                None => module,
+            };
+            let (next_module, next) = self.lookup_type(name, in_module)?;
+
+            if !seen.insert((next_module, next)) {
+                return Err(format!(
+                    "Type '{}' in module '{}' is defined by itself.",
+                    self.modules[next_module].types[next].name, self.modules[next_module].name
+                ));
+            }
+
+            found = self.modules[next_module].types[next].type_.clone();
+            module = next_module;
+        }
     }
 
     /// Takes in what each `COMPONENTS OF` of the types of a module takes

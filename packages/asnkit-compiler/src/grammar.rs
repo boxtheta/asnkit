@@ -1849,11 +1849,23 @@ fn delimited<T>(i: &mut Input, item: fn(&mut Input) -> R<T>) -> R<Vec<T>> {
 /// A member of a sequence or a set, or `COMPONENTS OF type`.
 fn component_type(i: &mut Input) -> R<MemberItem> {
     if kw(i, "COMPONENTS OF").is_ok() {
+        let offset = here(i);
         let type_ = commit(parse_type(i))?;
 
         return match type_.body {
             Body::Referenced(_) | Body::Builtin(_) => Ok(MemberItem::ComponentsOf(Box::new(type_))),
-            _ => Ok(MemberItem::ExtensionMarker),
+            // A syntax tree has `COMPONENTS OF` of a type by its name only,
+            // and this one was an extension marker, in silence.
+            _ => conversion_error_at(
+                i,
+                format!(
+                    "COMPONENTS OF a type written in place, as COMPONENTS OF {} {{ ... }}, is \
+                     not read, a limit of asnkit, of which a syntax tree names the type: name \
+                     it in a type assignment of its own",
+                    type_.type_name()
+                ),
+                offset,
+            ),
         };
     }
 

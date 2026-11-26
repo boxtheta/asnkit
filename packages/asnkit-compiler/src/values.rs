@@ -3133,10 +3133,29 @@ impl<'a> Values<'a> {
                     return None;
                 }
                 MemberItem::ComponentsOf(type_) => {
-                    let (m, t) = self.lookup.at(module, Section::Type, &type_.type_name())?;
+                    let (mut m, mut t) =
+                        self.lookup.at(module, Section::Type, &type_.type_name())?;
 
                     if !seen.insert((m, t)) {
                         return None;
+                    }
+
+                    // A sequence type by reference is the type it refers
+                    // to (X.680 25.5).
+                    while let Body::Referenced(name) = &self.modules[m].types[t].type_.body {
+                        let referring = &self.modules[m].types[t].type_;
+
+                        if referring.common.actual_parameters.is_some()
+                            || referring.common.module_name.is_some()
+                        {
+                            return None;
+                        }
+
+                        (m, t) = self.lookup.at(m, Section::Type, name)?;
+
+                        if !seen.insert((m, t)) {
+                            return None;
+                        }
                     }
 
                     let type_ = &self.modules[m].types[t].type_;

@@ -141,6 +141,12 @@ number. An integer part with a zero
 before its other digits, as `01.5` or `00.0`, is refused as 12.9 says,
 and so is a number with one, as `007`, as 12.8 says.
 
+It does not read `COMPONENTS OF` of a type written in place, as
+`COMPONENTS OF SEQUENCE { e INTEGER }`, which is valid (X.680 25.5):
+a syntax tree names the type of `COMPONENTS OF`, and so the compiler
+refuses it with an error that says so. Name the type in a type
+assignment of its own.
+
 What meets a limit is not resolved, with a reason that says so, and the
 compiler warns of it with a `LimitReached`, which tells what is
 therefore not checked. Of the warnings of one limit, the first five are

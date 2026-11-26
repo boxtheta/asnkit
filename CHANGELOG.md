@@ -488,6 +488,16 @@ security fixes.
 
 ### Fixed
 
+- `COMPONENTS OF A`, where `A` is a sequence type by reference, as `A ::=
+  B`, with a tag or a constraint of its own, which are ignored, or given
+  actual parameters, as `A ::= P {INTEGER}`, took in nothing, in silence,
+  at the top of a type and in a type in a type. It takes in the members
+  of that sequence type (X.680 25.5), and a value of the type that takes
+  them in is checked as one of them. `COMPONENTS OF` of a type written in
+  place, as `COMPONENTS OF SEQUENCE { e INTEGER }`, which a syntax tree
+  can not tell as it names the type, was an extension marker, in
+  silence: it is an error that says so, a limit of asnkit.
+
 - A name in a member taken in by `COMPONENTS OF` from another module was
   looked up in the module that takes it in: its default, as `DEFAULT v`,
   a tag by reference, as `[v]`, and a named number its default names,

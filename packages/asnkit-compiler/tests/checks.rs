@@ -481,6 +481,50 @@ fn components_of_takes_in_the_members_of_the_type_it_names_where_it_is() {
     );
 }
 
+/// `COMPONENTS OF` a type that is a sequence type by reference, as `A`
+/// of `A ::= B`, through a tag or a constraint of its own, which are
+/// ignored, or given actual parameters, as `I` of `I ::= P {INTEGER}`,
+/// takes in the members of that sequence type (X.680 25.5): it took in
+/// nothing, in silence, at the top of a type and in a type in a type. Of
+/// a type written in place, which a syntax tree can not name, it is an
+/// error that says so, where it was an extension marker, in silence.
+#[test]
+fn components_of_a_type_by_reference_takes_in_its_members() {
+    let types = "B ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL, ..., x INTEGER }\n\
+                 A ::= B\nC ::= [5] A (WITH COMPONENTS { ..., b ABSENT })\n\
+                 P {T} ::= SEQUENCE { p T }\nI ::= P {INTEGER}\nJ ::= I\n\
+                 R ::= SEQUENCE { COMPONENTS OF A, c NULL }\n\
+                 S ::= SEQUENCE { m SEQUENCE { COMPONENTS OF C, c NULL } }\n\
+                 T ::= SET { COMPONENTS OF J, c NULL }\n\
+                 U ::= SEQUENCE { m SEQUENCE { COMPONENTS OF I } }";
+    let input = module(types);
+
+    assert_eq!(compiled_members(&input, "Foo", "R"), "a b c");
+    assert_eq!(compiled_members(&input, "Foo", "S"), "m{a b c}");
+    assert_eq!(compiled_members(&input, "Foo", "T"), "p c");
+    assert_eq!(compiled_members(&input, "Foo", "U"), "m{p}");
+
+    // A value of it is checked as one of those members.
+    assert!(compile(&module(&format!("{types}\nr R ::= {{ a 1, c NULL }}"))).is_ok());
+    assert!(
+        error_of(&format!("{types}\nr R ::= {{ a TRUE, c NULL }}"))
+            .starts_with("Value 'r' in module 'Foo' is { a TRUE, c NULL }, which has TRUE for 'a'"),
+    );
+
+    let error = compile(&module(
+        "I ::= SEQUENCE { COMPONENTS OF SEQUENCE { e INTEGER }, c NULL }",
+    ))
+    .unwrap_err();
+
+    assert!(
+        error.message.starts_with(
+            "COMPONENTS OF a type written in place, as COMPONENTS OF SEQUENCE { ... }, is not read, \
+             a limit of asnkit"
+        ),
+        "{error}"
+    );
+}
+
 /// Every name in a member taken in by `COMPONENTS OF` from another module
 /// is looked up in the module it is written in (X.680 25.5): its default,
 /// the tag of its type and the named number its default names, which were
