@@ -360,6 +360,44 @@ pub(crate) struct Chain<'a> {
     sure: Sure,
 }
 
+/// The arcs of an OBJECT IDENTIFIER from the root, as far as a check
+/// needs them: the first three, beneath which X.660 names no arc, and how
+/// many there are.
+#[derive(Debug, Clone, Default)]
+struct Arcs {
+    head: Vec<BigInt>,
+    count: usize,
+}
+
+impl Arcs {
+    fn push(&mut self, arc: BigInt) {
+        if self.head.len() < 3 {
+            self.head.push(arc);
+        }
+
+        self.count += 1;
+    }
+
+    /// Those of `other` after these.
+    fn extend(&mut self, other: &Arcs) {
+        for arc in &other.head {
+            if self.head.len() < 3 {
+                self.head.push(arc.clone());
+            }
+        }
+
+        self.count += other.count;
+    }
+
+    /// The arcs, if they are all held: X.660 names arcs only beneath them.
+    fn path(&self) -> Option<&[BigInt]> {
+        (self.count == self.head.len()).then_some(&self.head)
+    }
+}
+
+/// The arcs of a value of an OBJECT IDENTIFIER, if they are known.
+type KnownArcs = Option<Rc<Arcs>>;
+
 /// Where a way of integers ends: at a number, at a name passed already on
 /// it, with the names on it, or where the compiler can not tell.
 #[derive(Clone)]
@@ -634,6 +672,9 @@ pub(crate) struct Values<'a> {
     /// compiler can not tell (`integer_walk()`), so that each is followed
     /// once.
     walks: RefCell<HashMap<(usize, usize), Walk>>,
+    /// The arcs of each value assignment of an OBJECT IDENTIFIER found,
+    /// if they are known (`arcs_of()`).
+    arcs: RefCell<HashMap<(usize, usize), KnownArcs>>,
     /// The warnings of the check, and what each was told once for, by its
     /// kind and the assignment or the module not given: where it is, and
     /// how many more there are.
@@ -678,6 +719,7 @@ impl<'a> Values<'a> {
             resolving: RefCell::new(HashSet::new()),
             depth: std::cell::Cell::new(0),
             walks: RefCell::new(HashMap::new()),
+            arcs: RefCell::new(HashMap::new()),
             steps: std::cell::Cell::new(0),
             told: RefCell::new(Vec::new()),
             told_once: RefCell::new(HashMap::new()),
@@ -1664,7 +1706,9 @@ impl<'a> Values<'a> {
                 Typed::Other(value.clone())
             }
             (Kind::ObjectIdentifier | Kind::RelativeOid, Value::List(components)) => {
-                self.arcs_are_numbers(value, components, module, what, dummies)?;
+                let relative = matches!(chain.kind, Kind::RelativeOid);
+
+                self.arcs_are_numbers(value, components, module, what, relative, dummies)?;
 
                 Typed::Other(value.clone())
             }
@@ -1818,20 +1862,24 @@ impl<'a> Values<'a> {
         Ok(())
     }
 
-    /// Checks the components of a value of an OBJECT IDENTIFIER or a
-    /// RELATIVE-OID (X.680 32.3 to 32.7): there is one at least, a number
-    /// is not negative, a name given a number has one, by reference to an
-    /// INTEGER that is not negative, and a name alone is one of X.660 at
-    /// the top of the tree, or names a value: of an OBJECT IDENTIFIER
-    /// first, or of a RELATIVE-OID, or of an INTEGER that is not negative.
-    /// A name that names nothing deeper than X.660 names arcs is surely
-    /// no component.
+    /// Checks the components of a value of an OBJECT IDENTIFIER or, if
+    /// `relative`, of a RELATIVE-OID (X.680 32.3 to 32.7): there is one at
+    /// least, a number is not negative, a name given a number has one, by
+    /// reference to an INTEGER that is not negative, and a name alone is a
+    /// name that X.660 lets name the arc it is (32.7), or names a value: of
+    /// an OBJECT IDENTIFIER first, which is checked as a value of its own
+    /// and is in this one, as in itself it is not, of a RELATIVE-OID, or of
+    /// an INTEGER that is not negative. A name of X.660 is that arc before
+    /// a value of the same name (32.8). Where the arcs are known, there are
+    /// two at least, the first is 0 to 2 and the second, under 0 and 1, 0 to
+    /// 39 (X.660 7.6, X.680 32.11).
     fn arcs_are_numbers(
         &self,
         value: &Value,
         components: &[Value],
         module: usize,
         what: &str,
+        relative: bool,
         dummies: Dummies,
     ) -> Result<(), Problem> {
         let wrong = |why: String| Err(Problem::NotOfType(notation(value), why));
@@ -1840,6 +1888,10 @@ impl<'a> Values<'a> {
             return wrong(format!("has no component, which a value of {what} has"));
         }
 
+        // The arcs from the root, as far as they are known. Those of a
+        // RELATIVE-OID are not from the root.
+        let mut arcs: Option<Arcs> = (!relative).then(Arcs::default);
+
         for (at, component) in components.iter().enumerate() {
             let (number, named) = match component {
                 Value::NamedValue(_, number) => (number.as_ref(), true),
@@ -1847,60 +1899,95 @@ impl<'a> Values<'a> {
             };
 
             match number {
-                Value::Number(arc) => {
-                    if !integer_of(arc).is_some_and(|n| n >= BigInt::ZERO) {
+                Value::Number(arc) => match integer_of(arc) {
+                    Some(arc) if arc >= BigInt::ZERO => {
+                        if let Some(arcs) = arcs.as_mut() {
+                            arcs.push(arc);
+                        }
+                    }
+                    _ => {
                         return wrong(format!(
                             "has {}, which is not the number of an arc, of {what}",
                             notation(number)
                         ));
                     }
+                },
+                // A name X.660 gives the arc, before a value of that name.
+                Value::Identifier(name)
+                    if !named
+                        && let Some(known) = arcs.as_ref().and_then(Arcs::path)
+                        && let Some(arc) = x660_arc(known, name) =>
+                {
+                    arcs.as_mut().unwrap().push(BigInt::from(arc));
                 }
-                Value::Identifier(name) if !named && at < 2 && is_x660_name(name) => {}
                 Value::Identifier(name) => {
                     let found = match self.find_value(name, module, None, dummies) {
                         Ok(found) => found,
-                        // A second arc may be named as X.660 has it, and a
-                        // third below `itu-t recommendation` by a letter
-                        // (X.660 A.2); the first are those of `is_x660_name()`.
-                        Err(Problem::NotOfType(..))
-                            if !named
-                                && (at == 1
-                                    || (at == 2
-                                        && name.len() == 1
-                                        && top_arcs(components) == Some((0, 0)))) =>
-                        {
-                            continue;
+                        Err(Problem::NotOfType(..)) if !named => {
+                            let Some(known) = arcs.as_ref() else {
+                                return Err(Problem::Unresolved(format!(
+                                    "'{name}' names no value, and the arcs before it are not \
+                                     known, to tell whether X.660 names an arc so there"
+                                )));
+                            };
+
+                            return wrong(format!(
+                                "has '{name}', which names no value, and is not a name that \
+                                 X.660 gives an arc {} (X.680 32.7), of {what}",
+                                under(known)
+                            ));
                         }
                         Err(Problem::NotOfType(..)) => {
-                            return wrong(format!(
-                                "has '{name}', which names no value, and is not a name of an arc \
-                                 of X.660, of {what}"
-                            ));
+                            return wrong(format!("has '{name}', which names no value, of {what}"));
                         }
                         Err(problem) => return Err(problem),
                     };
                     let Some(type_) = self.type_of_value(found.0, found.1) else {
+                        arcs = None;
                         continue;
                     };
                     let Some((kind, _)) = self.kind_of(type_, found.0) else {
+                        arcs = None;
                         continue;
                     };
 
                     match kind {
-                        Kind::Integer(_) => {
-                            if let Walk::Number(arc) =
-                                self.integer_walk(number, &[], module, dummies)
-                                && arc < BigInt::ZERO
-                            {
+                        Kind::Integer(_) => match self.integer_walk(number, &[], module, dummies) {
+                            Walk::Number(arc) if arc < BigInt::ZERO => {
                                 return wrong(format!(
                                     "has '{name}' ({arc}), which is not the number of an arc, of \
                                      {what}"
                                 ));
                             }
+                            Walk::Number(arc) => {
+                                if let Some(arcs) = arcs.as_mut() {
+                                    arcs.push(arc);
+                                }
+                            }
+                            _ => arcs = None,
+                        },
+                        // The arcs of the value it names come first: it is
+                        // checked as a value of its own, and is in itself
+                        // through this one as it would be through a name.
+                        Kind::ObjectIdentifier if at == 0 && !named && !relative => {
+                            // What is wrong with it is told of it, but that it
+                            // is in itself through this one.
+                            match self
+                                .prefixes(found)
+                                .and_then(|()| self.deeper(|| self.assigned(found.0, found.1)))
+                            {
+                                Err(Problem::NotOfType(_, why))
+                                    if !why.starts_with(DEFINED_BY_ITSELF) => {}
+                                Err(problem) => return Err(as_written(problem, Some(name))),
+                                Ok(_) => {}
+                            }
+
+                            arcs = self
+                                .arcs_of(found.0, found.1)
+                                .map(|arcs| arcs.as_ref().clone());
                         }
-                        Kind::ObjectIdentifier if at == 0 && !named => {}
-                        Kind::RelativeOid if !named => {}
-                        Kind::Open => {}
+                        Kind::RelativeOid if !named => arcs = None,
+                        Kind::Open => arcs = None,
                         other => {
                             return wrong(format!(
                                 "has '{name}', which is a value of {}, not the number of an arc, of \
@@ -1919,7 +2006,175 @@ impl<'a> Values<'a> {
             }
         }
 
+        let Some(Arcs { head: arcs, count }) = arcs else {
+            return Ok(());
+        };
+
+        if count < 2 {
+            return wrong(format!(
+                "has one arc, where a value of {what} has two at least (X.680 32.11, X.660)"
+            ));
+        }
+
+        if arcs[0] > BigInt::from(2) {
+            return wrong(format!(
+                "has {} for its first arc, where X.660 has three arcs at the root, 0 to 2 (X.660 \
+                 7.6)",
+                arcs[0]
+            ));
+        }
+
+        if arcs[0] < BigInt::from(2) && arcs[1] > BigInt::from(39) {
+            return wrong(format!(
+                "has {} for its second arc, where X.660 has forty arcs under {}, 0 to 39 (X.660 \
+                 7.6)",
+                arcs[1], arcs[0]
+            ));
+        }
+
         Ok(())
+    }
+
+    /// The value of an OBJECT IDENTIFIER whose arcs come first in the
+    /// value assignment at `(m, v)`, as `p` in `{ p 5 }`, if it has one.
+    fn prefix_of(&self, m: usize, v: usize) -> Option<(usize, usize)> {
+        let assignment = &self.modules[m].values[v];
+        let value = written_value(&assignment.value, assignment.source.written.as_deref());
+        let first = match value.as_ref() {
+            Value::List(components) => match components.first()? {
+                Value::Identifier(name) => name.clone(),
+                _ => return None,
+            },
+            Value::SequenceValue(members) if members.len() == 1 => members[0].0.clone(),
+            _ => return None,
+        };
+
+        // A name of X.660 is an arc, before a value of that name (32.8).
+        if x660_arc(&[], &first).is_some() {
+            return None;
+        }
+
+        let (pm, pv) = self.lookup.at(m, Section::Value, &first)?;
+        let type_ = self.type_of_value(pm, pv)?;
+
+        matches!(self.kind_of(type_, pm), Some((Kind::ObjectIdentifier, _))).then_some((pm, pv))
+    }
+
+    /// Resolves the values of OBJECT IDENTIFIER that each comes first in
+    /// the one before, from `(m, v)`, from the last on, each once, so that
+    /// a long way of them is not resolved one in another; a way that comes
+    /// back to one on it is of values defined by themselves. What is wrong
+    /// with each is told of it.
+    fn prefixes(&self, (m, v): (usize, usize)) -> Result<(), Problem> {
+        let mut way: Vec<(usize, usize)> = Vec::new();
+        let mut current = (m, v);
+
+        let name = |(m, v): &(usize, usize)| self.modules[*m].values[*v].name.clone();
+
+        loop {
+            // Back to the value being resolved, which is defined by itself
+            // through those on the way.
+            if self.resolving.borrow().contains(&current) {
+                let cycle: Vec<String> = std::iter::once(name(&current))
+                    .chain(way.iter().map(name))
+                    .collect();
+
+                return Err(cycle_problem(&cycle, 0));
+            }
+
+            if self.assigned.borrow().contains_key(&current) {
+                break;
+            }
+
+            if let Some(at) = way.iter().position(|on| *on == current) {
+                let cycle: Vec<String> = way[at..].iter().map(name).collect();
+
+                return Err(cycle_problem(&cycle, 0));
+            }
+
+            way.push(current);
+
+            match self.prefix_of(current.0, current.1) {
+                Some(next) => current = next,
+                None => break,
+            }
+        }
+
+        for at in way.into_iter().skip(1).rev() {
+            let _ = self.deeper(|| self.assigned(at.0, at.1));
+        }
+
+        Ok(())
+    }
+
+    /// The arcs of the value assignment of an OBJECT IDENTIFIER at `(m,
+    /// v)`, from the root, if they are known: each found once, and none of
+    /// a value in itself or deeper than values are followed.
+    fn arcs_of(&self, m: usize, v: usize) -> Option<Rc<Arcs>> {
+        if let Some(found) = self.arcs.borrow().get(&(m, v)) {
+            return found.clone();
+        }
+
+        // Not known while it is found, as in itself.
+        self.arcs.borrow_mut().insert((m, v), None);
+
+        let found = (|| {
+            let assignment = &self.modules[m].values[v];
+            let value = written_value(&assignment.value, assignment.source.written.as_deref());
+            let components = match value.as_ref() {
+                Value::List(components) => components.clone(),
+                Value::SequenceValue(members) if members.len() == 1 => {
+                    let (name, component) = &members[0];
+
+                    vec![Value::Identifier(name.clone()), component.clone()]
+                }
+                _ => return None,
+            };
+            let mut arcs = Arcs::default();
+
+            for (at, component) in components.iter().enumerate() {
+                let arc = match component {
+                    Value::Number(arc) => integer_of(arc)?,
+                    Value::NamedValue(_, number) => match self.integer_walk(number, &[], m, None) {
+                        Walk::Number(arc) => arc,
+                        _ => return None,
+                    },
+                    Value::Identifier(name) => {
+                        if let Some(arc) = arcs.path().and_then(|path| x660_arc(path, name)) {
+                            BigInt::from(arc)
+                        } else if at == 0
+                            && let Some((pm, pv)) = self.prefix_of(m, v)
+                        {
+                            if self.depth.get() >= VALUE_DEPTH {
+                                return None;
+                            }
+
+                            self.depth.set(self.depth.get() + 1);
+                            let prefix = self.arcs_of(pm, pv);
+                            self.depth.set(self.depth.get() - 1);
+
+                            arcs.extend(prefix?.as_ref());
+
+                            continue;
+                        } else {
+                            match self.integer_walk(component, &[], m, None) {
+                                Walk::Number(arc) => arc,
+                                _ => return None,
+                            }
+                        }
+                    }
+                    _ => return None,
+                };
+
+                arcs.push(arc);
+            }
+
+            Some(Rc::new(arcs))
+        })();
+
+        self.arcs.borrow_mut().insert((m, v), found.clone());
+
+        found
     }
 
     /// Checks a value of a restricted character string type given in
@@ -2358,8 +2613,8 @@ fn written_value<'v>(value: &'v Value, written: Option<&str>) -> std::borrow::Co
 
 /// The components of an OBJECT IDENTIFIER as written in its braces: a
 /// number, written with a sign or a fraction, a name, or a name and a
-/// number or a name in parentheses; or `None` if what is written is not
-/// only those.
+/// number or a name in parentheses, and a text, which is surely none; or
+/// `None` if what is written is not only those.
 fn components_written(text: &str) -> Option<Vec<Value>> {
     let mut components = Vec::new();
     let mut chars = text.chars().peekable();
@@ -2387,6 +2642,15 @@ fn components_written(text: &str) -> Option<Vec<Value>> {
 
     while let Some(c) = chars.next() {
         if c.is_whitespace() {
+            continue;
+        }
+
+        // A text, which is no component, but is surely not one.
+        if c == '"' {
+            let text: String = chars.by_ref().take_while(|c| *c != '"').collect();
+
+            components.push(Value::Str(text));
+
             continue;
         }
 
@@ -2551,53 +2815,65 @@ pub(crate) fn instances(
     notes
 }
 
-/// The numbers of the first two arcs of an OBJECT IDENTIFIER, if they are
-/// written as numbers or named as X.660 names them.
-fn top_arcs(components: &[Value]) -> Option<(u8, u8)> {
-    let number = |component: &Value| match component {
-        Value::Number(number) => u8::try_from(integer_of(number)?).ok(),
-        Value::NamedValue(_, number) => match number.as_ref() {
-            Value::Number(number) => u8::try_from(integer_of(number)?).ok(),
-            _ => None,
-        },
-        _ => None,
-    };
-    let first = match components.first()? {
-        Value::Identifier(name) => match name.as_str() {
-            "itu-t" | "ccitt" => 0,
-            "iso" => 1,
-            "joint-iso-itu-t" | "joint-iso-ccitt" => 2,
-            _ => return None,
-        },
-        other => number(other)?,
-    };
-    let second = match components.get(1)? {
-        Value::Identifier(name) if first == 0 && name == "recommendation" => 0,
-        other => number(other)?,
-    };
+/// The number X.660 gives the arc beneath the arcs `above` that `name`
+/// names, of the names it lets name an arc alone, as a "NameForm" (X.680
+/// 32.7): those of the root (X.660 A.2.3, A.2.4), of the arcs beneath
+/// `itu-t` but `r-recommendation` and `data` (A.3.2), of the letters
+/// beneath `itu-t recommendation` (A.3.3.1), of the arcs beneath `iso`
+/// (A.4.2), and those Annex A gives beneath `joint-iso-itu-t`, `country`
+/// (A.5.5) and `registration-procedures` with the arcs beneath it (A.5.4),
+/// of which it does not say whether they may name an arc alone.
+pub(crate) fn x660_arc(above: &[BigInt], name: &str) -> Option<u32> {
+    let above: Vec<u32> = above
+        .iter()
+        .map(|arc| u32::try_from(arc).ok())
+        .collect::<Option<_>>()?;
 
-    Some((first, second))
+    Some(match (above.as_slice(), name) {
+        ([], "itu-t" | "ccitt") => 0,
+        ([], "iso") => 1,
+        ([], "joint-iso-itu-t" | "joint-iso-ccitt") => 2,
+        ([0], "recommendation") => 0,
+        ([0], "question") => 1,
+        ([0], "administration") => 2,
+        ([0], "network-operator") => 3,
+        ([0], "identified-organization") => 4,
+        ([0, 0], letter) if letter.len() == 1 && letter.as_bytes()[0].is_ascii_lowercase() => {
+            u32::from(letter.as_bytes()[0] - b'a' + 1)
+        }
+        ([1], "standard") => 0,
+        ([1], "registration-authority") => 1,
+        ([1], "member-body") => 2,
+        ([1], "identified-organization") => 3,
+        ([2], "country") => 16,
+        ([2], "registration-procedures") => 17,
+        ([2, 17], "module") => 1,
+        ([2, 17], "document-types") => 2,
+        ([2, 17], "asn-1") => 3,
+        ([2, 17], "international-md") => 5,
+        ([2, 17], "international-organization") => 6,
+        _ => return None,
+    })
 }
 
-/// Whether a name is one that X.660 gives an arc at the top of the tree
-/// of object identifiers (X.680 32.7), as a first or a second
-/// component.
-fn is_x660_name(name: &str) -> bool {
-    matches!(
-        name,
-        "itu-t"
-            | "ccitt"
-            | "iso"
-            | "joint-iso-itu-t"
-            | "joint-iso-ccitt"
-            | "recommendation"
-            | "question"
-            | "administration"
-            | "network-operator"
-            | "identified-organization"
-            | "standard"
-            | "registration-authority"
-            | "member-body"
+/// Where an arc is beneath `arcs`, in a message.
+fn under(arcs: &Arcs) -> String {
+    if arcs.count == 0 {
+        return "at the root".to_string();
+    }
+
+    let more = match arcs.count > arcs.head.len() {
+        true => " ...",
+        false => "",
+    };
+
+    format!(
+        "beneath {{ {}{more} }}",
+        arcs.head
+            .iter()
+            .map(BigInt::to_string)
+            .collect::<Vec<_>>()
+            .join(" ")
     )
 }
 

@@ -241,7 +241,23 @@ security fixes.
     `{ 1 2 nothing }` or `{ nowhere 2 }`, or that names a value that is
     not an `INTEGER` or an `OBJECT IDENTIFIER` where it may be one, or a
     negative number (X.680 32.3 to 32.7). Such a value was taken for
-    one not resolved, and compiled.
+    one not resolved, and compiled. A name alone is a name that X.660
+    lets name an arc alone, beneath the arcs before it (X.680 32.7, X.660
+    A.2 to A.5), or a value: `{ iso foo 3 }`, `{ joint-iso-itu-t ds 5 }`,
+    `{ standard 5 }`, `{ iso recommendation 5 }` and `{ itu-t data 9 }`
+    are refused, and `{ joint-iso-itu-t ds(5) 5 }` and `{ itu-t
+    recommendation x 680 }` compile. A name of X.660 is the arc before a
+    value of the module of that name (32.8). Where the arcs are known,
+    with those of a value that comes first, an `OBJECT IDENTIFIER` has
+    two arcs at least (X.680 32.11), the first 0 to 2 and the second,
+    under 0 and 1, 0 to 39 (X.660 7.6): `{ 1 }`, `{ iso }`, `{ 3 1 }` and
+    `{ 1 40 }` are refused. A text as a component, as `{ 1 2 "three" }`,
+    which was told as not read, is refused.
+  - A value of an `OBJECT IDENTIFIER` in itself through its first
+    component, as `a OBJECT IDENTIFIER ::= { a 1 }`, or `{ b 1 }` where
+    `b OBJECT IDENTIFIER ::= { a 1 }`, which is defined by itself as one
+    by reference is. Values that each come first in the next are
+    followed once, from the last, however many.
   - A value in braces of a restricted character string type, a list of
     strings, quadruples, tuples and values of the type, which was not
     looked into: an element that is none of them, a quadruple with a

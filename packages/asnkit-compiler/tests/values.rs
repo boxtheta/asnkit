@@ -967,12 +967,14 @@ fn an_object_identifier_and_null_are_judged_as_written() {
         (
             "x OBJECT IDENTIFIER ::= { 1 2 nothing }",
             "Value 'x' in module 'M' is { 1 2 nothing }, which has 'nothing', which names no \
-             value, and is not a name of an arc of X.660, of OBJECT IDENTIFIER",
+             value, and is not a name that X.660 gives an arc beneath { 1 2 } (X.680 32.7), of \
+             OBJECT IDENTIFIER",
         ),
         (
             "x OBJECT IDENTIFIER ::= { nothing 2 }",
             "Value 'x' in module 'M' is { nothing 2 }, which has 'nothing', which names no value, \
-             and is not a name of an arc of X.660, of OBJECT IDENTIFIER",
+             and is not a name that X.660 gives an arc at the root (X.680 32.7), of OBJECT \
+             IDENTIFIER",
         ),
         (
             "n INTEGER ::= -1\nx OBJECT IDENTIFIER ::= { 1 2 n }",
@@ -988,6 +990,129 @@ fn an_object_identifier_and_null_are_judged_as_written() {
          a OBJECT IDENTIFIER ::= { id-a 3 n }\nb OBJECT IDENTIFIER ::= { itu-t recommendation x 680 }\n\
          c OBJECT IDENTIFIER ::= { iso standard 8571 application-context(1) }\n\
          d OBJECT IDENTIFIER ::= { joint-iso-itu-t ds(5) module(1) }",
+    );
+}
+
+/// A name alone in an OBJECT IDENTIFIER, a "NameForm", is a name X.660
+/// gives the arc it is, beneath the arcs before it (X.680 32.7, X.660
+/// A.2 to A.5), or names a value; the arcs of a value of the module that
+/// comes first are those before the others. Where the arcs are known,
+/// there are two at least, three arcs at the root and forty under the
+/// first two (X.660 7.6, X.680 32.11). A value in itself through its
+/// first component is defined by itself, as one by reference is. Each
+/// of these compiled, and a text as a component was not read.
+#[test]
+fn an_object_identifier_names_its_arcs_as_x660_names_them() {
+    for (body, expected) in [
+        (
+            "a OBJECT IDENTIFIER ::= { iso foo 3 }",
+            "Value 'a' in module 'M' is { iso foo 3 }, which has 'foo', which names no value, and \
+             is not a name that X.660 gives an arc beneath { 1 } (X.680 32.7), of OBJECT \
+             IDENTIFIER",
+        ),
+        (
+            "a OBJECT IDENTIFIER ::= { joint-iso-itu-t ds 5 }",
+            "Value 'a' in module 'M' is { joint-iso-itu-t ds 5 }, which has 'ds', which names no \
+             value, and is not a name that X.660 gives an arc beneath { 2 } (X.680 32.7), of \
+             OBJECT IDENTIFIER",
+        ),
+        (
+            "a OBJECT IDENTIFIER ::= { standard 5 }",
+            "Value 'a' in module 'M' is { standard 5 }, which has 'standard', which names no \
+             value, and is not a name that X.660 gives an arc at the root (X.680 32.7), of OBJECT \
+             IDENTIFIER",
+        ),
+        (
+            "a OBJECT IDENTIFIER ::= { iso recommendation 5 }",
+            "Value 'a' in module 'M' is { iso recommendation 5 }, which has 'recommendation', \
+             which names no value, and is not a name that X.660 gives an arc beneath { 1 } (X.680 \
+             32.7), of OBJECT IDENTIFIER",
+        ),
+        // Of A.3.2, not to be named alone.
+        (
+            "a OBJECT IDENTIFIER ::= { itu-t data 9 }",
+            "Value 'a' in module 'M' is { itu-t data 9 }, which has 'data', which names no value, \
+             and is not a name that X.660 gives an arc beneath { 0 } (X.680 32.7), of OBJECT \
+             IDENTIFIER",
+        ),
+        (
+            "p OBJECT IDENTIFIER ::= { iso standard }\na OBJECT IDENTIFIER ::= { p x 5 }",
+            "Value 'a' in module 'M' is { p x 5 }, which has 'x', which names no value, and is \
+             not a name that X.660 gives an arc beneath { 1 0 } (X.680 32.7), of OBJECT \
+             IDENTIFIER",
+        ),
+        (
+            "a OBJECT IDENTIFIER ::= { a 1 }",
+            "Value 'a' in module 'M' is defined by itself, and is not a value",
+        ),
+        (
+            "a OBJECT IDENTIFIER ::= { b 1 }\nb OBJECT IDENTIFIER ::= { a 1 }",
+            "Value 'a' in module 'M' is defined by itself, through 'b', and is not a value",
+        ),
+        (
+            "a OBJECT IDENTIFIER ::= { 3 1 }",
+            "Value 'a' in module 'M' is { 3 1 }, which has 3 for its first arc, where X.660 has \
+             three arcs at the root, 0 to 2 (X.660 7.6)",
+        ),
+        (
+            "a OBJECT IDENTIFIER ::= { 1 40 }",
+            "Value 'a' in module 'M' is { 1 40 }, which has 40 for its second arc, where X.660 has \
+             forty arcs under 1, 0 to 39 (X.660 7.6)",
+        ),
+        (
+            "a OBJECT IDENTIFIER ::= { 1 }",
+            "Value 'a' in module 'M' is { 1 }, which has one arc, where a value of OBJECT \
+             IDENTIFIER has two at least (X.680 32.11, X.660)",
+        ),
+        (
+            "a OBJECT IDENTIFIER ::= { iso }",
+            "Value 'a' in module 'M' is { iso }, which has one arc, where a value of OBJECT \
+             IDENTIFIER has two at least (X.680 32.11, X.660)",
+        ),
+        (
+            "S ::= SEQUENCE { o OBJECT IDENTIFIER DEFAULT { 1 2 \"three\" } }",
+            "The default of 'S.o' in module 'M' is { 1, 2, \"three\" }, which has \"three\", which \
+             is not the number of an arc, of OBJECT IDENTIFIER",
+        ),
+    ] {
+        assert_eq!(error_of(body), expected, "{body}");
+    }
+
+    compiles(
+        "id-a OBJECT IDENTIFIER ::= { 1 2 }\nn INTEGER ::= 5\n\
+         a OBJECT IDENTIFIER ::= { id-a 3 n }\nb OBJECT IDENTIFIER ::= { itu-t recommendation x 680 }\n\
+         c OBJECT IDENTIFIER ::= { iso standard 8571 application-context(1) }\n\
+         d OBJECT IDENTIFIER ::= { joint-iso-itu-t ds(5) module(1) }\n\
+         e OBJECT IDENTIFIER ::= { ccitt question 5 }\nf OBJECT IDENTIFIER ::= { 2 40 }\n\
+         g OBJECT IDENTIFIER ::= { joint-iso-ccitt registration-procedures module 3 }\n\
+         h OBJECT IDENTIFIER ::= { iso member-body 250 }\ni OBJECT IDENTIFIER ::= { 0 39 }\n\
+         p OBJECT IDENTIFIER ::= { itu-t recommendation }\nj OBJECT IDENTIFIER ::= { p q 1248 }\n\
+         k OBJECT IDENTIFIER ::= { c 2 }\nl OBJECT IDENTIFIER ::= { id-a }",
+    );
+
+    // A name of X.660 is the arc before a value of that name (32.8).
+    compiles("standard BOOLEAN ::= TRUE\na OBJECT IDENTIFIER ::= { iso standard 1 }");
+
+    // A way of 3000 values that each come first in the next is followed
+    // once, and not one in another, and one that comes back is defined by
+    // itself; a value wrong at its end is told of it, and of those it is
+    // in, by their arcs.
+    let way = |last: &str| -> String {
+        (0..3000)
+            .map(|at| format!("o{at} OBJECT IDENTIFIER ::= {{ o{} 5 }}\n", at + 1))
+            .collect::<String>()
+            + &format!("o3000 OBJECT IDENTIFIER ::= {last}")
+    };
+
+    compiles(&way("{ iso standard 8571 }"));
+    assert!(
+        error_of(&way("{ o0 1 }"))
+            .starts_with("Value 'o0' in module 'M' is defined by itself, through 'o1', 'o2'")
+    );
+    assert_eq!(
+        error_of(&way("{ 1 40 }")),
+        "Value 'o0' in module 'M' is { o1 5 }, which has 40 for its second arc, where X.660 has \
+         forty arcs under 1, 0 to 39 (X.660 7.6)"
     );
 }
 
