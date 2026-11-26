@@ -666,3 +666,76 @@ impl Compiler {
             .collect()
     }
 }
+
+// ----------------------------------------------------------------------
+// Names of members
+
+impl Compiler {
+    /// The members of a SEQUENCE or a SET have distinct names, with those
+    /// of COMPONENTS OF, of groups and after the extension marker (X.680
+    /// 25.14, and 27.4), and the alternatives of a CHOICE too (29.10), in
+    /// every type of the specification and in the types in them.
+    pub(super) fn check_member_names(&self) -> CompileResult<()> {
+        for (m, module) in self.modules.iter().enumerate() {
+            for assignment in &module.types {
+                self.member_names(&assignment.type_, &assignment.name, m)?;
+            }
+
+            for class in &module.object_classes {
+                for field in &class.fields {
+                    let path = format!("{}.{}", class.name, field.name);
+                    self.member_names(&field.type_, &path, m)?;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    fn member_names(&self, type_: &Type, path: &str, module: usize) -> CompileResult<()> {
+        let (items, what, clause) = match &type_.body {
+            Body::Sequence(items) => (items, "SEQUENCE", "X.680 25.14"),
+            Body::Set(items) => (items, "SET", "X.680 25.14 and 27.4"),
+            Body::Choice(items) => (items, "CHOICE", "X.680 29.10"),
+            Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
+                return self.member_names(element, &format!("{path}[]"), module);
+            }
+            _ => return Ok(()),
+        };
+
+        // What COMPONENTS OF takes in, where it can be told: of a dummy
+        // parameter it can not, and that type is checked once given.
+        let expanded = match items
+            .iter()
+            .any(|i| matches!(i, MemberItem::ComponentsOf(_)))
+        {
+            true => self.expand_members(items, module).ok(),
+            false => None,
+        };
+        let members = members_with_place(expanded.as_deref().unwrap_or(items));
+        let mut seen = std::collections::HashSet::new();
+
+        for (member, _) in &members {
+            if !seen.insert(member.name.as_str()) {
+                let named = match what {
+                    "CHOICE" => "alternatives",
+                    _ => "members",
+                };
+
+                return Err(format!(
+                    "Type '{path}' in module '{}' has two {named} named '{}', which a {what} may \
+                     not have ({clause}){}.",
+                    self.modules[module].name,
+                    member.name,
+                    self.place(member.location)
+                ));
+            }
+        }
+
+        for (member, _) in &members {
+            self.member_names(&member.type_, &format!("{path}.{}", member.name), module)?;
+        }
+
+        Ok(())
+    }
+}

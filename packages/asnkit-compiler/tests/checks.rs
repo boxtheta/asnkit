@@ -301,3 +301,48 @@ fn a_warning_tells_the_file_it_is_in() {
         path.display()
     )));
 }
+
+/// The members of a SEQUENCE or a SET have distinct names, with those of
+/// COMPONENTS OF, of groups and after the extension marker (X.680 25.14,
+/// which 27.4 takes for a SET), and so have the alternatives of a CHOICE
+/// (29.10). Two of one name compiled, and a value took one of them.
+#[test]
+fn two_members_of_one_name_are_an_error() {
+    for (types, expected) in [
+        (
+            "S ::= SEQUENCE { a INTEGER, a BOOLEAN }",
+            "Type 'S' in module 'Foo' has two members named 'a', which a SEQUENCE may not have \
+             (X.680 25.14), at line 2, column 29.",
+        ),
+        (
+            "S ::= SET { a INTEGER, b BOOLEAN, ..., a NULL }",
+            "Type 'S' in module 'Foo' has two members named 'a', which a SET may not have (X.680 \
+             25.14 and 27.4), at line 2, column 40.",
+        ),
+        (
+            "S ::= CHOICE { a INTEGER, ..., [[ b NULL, a BOOLEAN ]] }",
+            "Type 'S' in module 'Foo' has two alternatives named 'a', which a CHOICE may not have \
+             (X.680 29.10), at line 2, column 43.",
+        ),
+        (
+            "T ::= SEQUENCE { a INTEGER }\nS ::= SEQUENCE { COMPONENTS OF T, a BOOLEAN }",
+            "Type 'S' in module 'Foo' has two members named 'a', which a SEQUENCE may not have \
+             (X.680 25.14), at line 3, column 35.",
+        ),
+        (
+            "S ::= SEQUENCE { x SEQUENCE OF CHOICE { a INTEGER, a NULL } }",
+            "Type 'S.x[]' in module 'Foo' has two alternatives named 'a', which a CHOICE may not \
+             have (X.680 29.10), at line 2, column 52.",
+        ),
+    ] {
+        assert_eq!(error_of(types), expected, "{types}");
+    }
+
+    // The members of different types may have one name.
+    assert!(
+        compile(&module(
+            "S ::= SEQUENCE { a INTEGER, b SEQUENCE { a INTEGER }, c CHOICE { a NULL } }"
+        ))
+        .is_ok()
+    );
+}

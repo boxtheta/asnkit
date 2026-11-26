@@ -1698,6 +1698,8 @@ impl Compiler {
             self.pre_process_defaults(module);
         }
 
+        self.check_member_names()?;
+
         // Whether a type is given actual parameters, of which what it is
         // with them is checked.
         let instances = self.modules.iter().any(|module| {

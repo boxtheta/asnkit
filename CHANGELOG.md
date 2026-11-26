@@ -263,6 +263,13 @@ security fixes.
   which is now `(1..5)`, and compiles to the same types. The syntax tree has `TRUE` and
   `FALSE` written for an `INTEGER` as the booleans they are, where it
   had the texts `"TRUE"` and `"FALSE"`.
+- Two members of a `SEQUENCE` or a `SET` with one name, with those of
+  `COMPONENTS OF`, of groups and after the extension marker, and two
+  alternatives of a `CHOICE` with one name, in a type assignment, a type
+  in it or the type of a field of a class, are an error that names the
+  second (X.680 25.14, 27.4, 29.10), as `SEQUENCE { a INTEGER, a BOOLEAN
+  }`, which compiled. No specification of the tests and the examples
+  has them.
 - `asnkit-compiler`: the syntax tree of the crate (`ast`) changes in
   ways that break code that makes its nodes:
   - `ObjectClassField` has `class_name`, `optional`, `unique` and
