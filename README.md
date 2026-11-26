@@ -438,11 +438,17 @@ to be slow meets, and is therefore not checked:
   limits. Of each limit, the first five are told, and then how many
   more there are.
 
-What the compiler cannot read is not warned of: a parameterized class,
-or a setting in a form it does not read, as information from objects
-(`e1.&code`, X.681 15), `INSTANCE OF` or a type nested too deep. Such
-an object is not resolved, and `information_objects()` tells which
-setting is not read. It refuses, as errors, what no runtime could use:
+What is valid ASN.1 that the compiler only does not read is not warned
+of: `EXCEPT` and `^` in object sets, the classes `TYPE-IDENTIFIER` and
+`ABSTRACT-SYNTAX`, a class, a type, a value or an object imported from a
+module that is not given, anything parameterized or given actual
+parameters, information from objects (`e1.&code`, X.681 15),
+`INSTANCE OF`, `EMBEDDED PDV`, a selection type, and an integer too
+large for 128 bits. What has one of them is not resolved, and
+`information_objects()` tells why. Anything else that is not a setting
+of its field, as `{ &id 1 junk }`, is warned of. A tagged type, a real
+number for a `REAL` field and a string over two lines are read. It
+refuses, as errors, what no runtime could use:
 
 - A type defined by itself alone, through references, as `A ::= B` and
   `B ::= [0] A`, or through `COMPONENTS OF`, which no runtime loads.

@@ -456,10 +456,13 @@ file with a field of another type than told here.
   `SEQUENCE` a `SequenceValue`, and `1.5` a real number whatever the
   type, never the integer 1. A value field of a class that is not
   found, or a value the parser does not read with its type, is what
-  it looks like. A setting the parser does not read, as information
-  from objects (`e1.&code`, X.681 15), `INSTANCE OF` or a type nested
-  too deep, in an object that otherwise follows the syntax of its
-  class, is an `UnsupportedValue`. That of an object field is an `Identifier`, the
+  it looks like. A type setting may have a tag, as `[1] INTEGER`, as a
+  type anywhere may, and a string may span lines (X.680 12.14). A
+  setting in a form the parser knows it does not read, as information
+  from objects (`e1.&code`, X.681 15), `INSTANCE OF`, `EMBEDDED PDV`, a
+  selection type or a name given actual parameters, as `po{plain}`, in
+  an object that otherwise follows the syntax of its class, is an
+  `UnsupportedValue`. That of an object field is an `Identifier`, the
   name of an object, or an `Object` in place. That of an object-set
   field is an `ObjectSet`, whose `members` are as those of an
   `ObjectSetAssignment`: names of objects or of object sets as text

@@ -11,8 +11,8 @@
 use crate::ast::*;
 use crate::data::{Data, Where, convert_value_text, is_identifier, value_from_data};
 use crate::grammar::{
-    ClassReads, Classes, Input, Reader, conversion_error_at, read_at, read_object, read_object_set,
-    read_setting, read_text, value_set_field,
+    ClassReads, Classes, Input, Reader, braced_text, conversion_error_at, read_at, read_object,
+    read_object_set, read_setting, read_text, value_set_field,
 };
 use crate::lookup::{Lookup, Section};
 use winnow::ModalResult;
@@ -517,6 +517,23 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
                 } else {
                     data = RawData::Data(convert_value_text(&format!("{{{text}}}")));
                 }
+            }
+
+            // An object of a class given with actual parameters, as
+            // `p PC{INTEGER} ::= { ... }`, that its class does not read:
+            // its text, as of an object.
+            if raw.source.class_parameters
+                && !matches!(data, RawData::Fields(_))
+                && let Some(offset) = raw.source.offset
+                && specification
+                    .find(Some(index), &raw.type_name, Kind::ObjectClass)
+                    .is_some()
+                && specification
+                    .find(Some(index), &raw.type_name, Kind::Type)
+                    .is_none()
+                && let Some(text) = read_at(i, offset, braced_text)
+            {
+                data = RawData::DefinedSyntax(text);
             }
 
             if let RawData::Data(value) = data {

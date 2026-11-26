@@ -50,6 +50,10 @@
 //!   objects, each setting and each type compared and each reference to
 //!   a type followed. A set whose objects are not all compared, as the
 //!   steps are spent, is not checked further.
+//! - A setting in a form the compiler knows it does not read, which is
+//!   skipped, is tried to end at 16 places in an object, before each
+//!   word of the syntax that may come after it, until the rest of the
+//!   object matches. An object that would need more is not read.
 //!
 //! What meets a limit is not resolved, with a reason that says so, and
 //! the compiler warns of it, with a warning of the kind `LimitReached`
@@ -67,7 +71,7 @@ use crate::compile::{
     Compiler, capitalize, cycles, is_builtin_type_name, is_restricted_string_type,
 };
 
-use crate::grammar::{ClassReads, Classes, DEPTH, Reader, read_object, read_text};
+use crate::grammar::{ClassReads, Classes, DEPTH, Reader, STOPS_TRIED, read_object, read_text};
 use crate::lookup::{Found, Lookup, Section};
 use serde_json::Value as Json;
 use std::cell::Cell;
@@ -630,6 +634,8 @@ enum Limit {
     Depth,
     /// `DEPTH`, of what the parser reads in one another.
     Nesting,
+    /// `STOPS_TRIED`, of the places a setting the reader skips may end.
+    Stops,
 }
 
 impl Limit {
@@ -651,6 +657,10 @@ impl Limit {
             Limit::Nesting => {
                 format!("types, values and objects are read nested {DEPTH} levels deep at most")
             }
+            Limit::Stops => format!(
+                "a setting in a form the compiler does not read is tried to end at {STOPS_TRIED} \
+                 places at most, in an object"
+            ),
         }
     }
 }
@@ -707,7 +717,8 @@ enum Raw {
     Bool(bool),
     /// An integer, or `None` if it is too large.
     Int(Option<i128>),
-    Float,
+    /// A real number, as the syntax tree has it.
+    Float(ast::Value),
     Text(String),
     /// An identifier: a value reference, or the name of an item or a
     /// number.
@@ -1230,7 +1241,7 @@ fn notation(value: &ast::Value) -> String {
 fn raw_of_value(value: &ast::Value) -> Raw {
     match value {
         ast::Value::Bool(value) => Raw::Bool(*value),
-        ast::Value::Number(number) if number.is_f64() => Raw::Float,
+        ast::Value::Number(number) if number.is_f64() => Raw::Float(value.clone()),
         ast::Value::Number(number) => Raw::Int(integer_of(number)),
         ast::Value::Str(text) => Raw::Text(text.clone()),
         ast::Value::Identifier(name) => Raw::Word(name.clone()),
@@ -1246,7 +1257,7 @@ fn describe(raw: &Raw) -> String {
         Raw::Bool(false) => "FALSE".to_string(),
         Raw::Int(Some(number)) => number.to_string(),
         Raw::Int(None) => "an integer".to_string(),
-        Raw::Float => "a real number".to_string(),
+        Raw::Float(_) => "a real number".to_string(),
         Raw::Text(text) => format!("\"{text}\""),
         Raw::Word(word) => format!("'{word}'"),
         Raw::Null => "NULL".to_string(),
@@ -1270,7 +1281,7 @@ fn of_form(name: &str, raw: &Raw) -> bool {
     };
 
     match raw {
-        Raw::Int(_) | Raw::Float => number,
+        Raw::Int(_) | Raw::Float(_) => number,
         Raw::Text(_) => text,
         Raw::Bool(_) => boolean,
         Raw::Null => null,
@@ -2204,18 +2215,34 @@ impl<'a> Builder<'a> {
 
         let fields = match value {
             ast::Value::Object(fields) => fields,
-            ast::Value::UnresolvedObject(text) if self.reads_as_object(text, (m, c)) => {
+            ast::Value::UnresolvedObject(text)
+                if let Some(limit) = self.reads_as_object(text, (m, c)) =>
+            {
                 // Left unread for how deep it is, as an object in many
-                // others.
-                let unresolved = self.limit_met(
-                    Limit::Nesting,
-                    &format!(
-                        "it, or what is in it, is nested more than {DEPTH} levels deep, and is \
-                         not read or checked"
+                // others, or for the places a setting it does not read
+                // may end at.
+                let unresolved = match limit {
+                    Limit::Stops => self.limit_met(
+                        limit,
+                        &format!(
+                            "it has a setting in a form the compiler does not read, which may end \
+                             at more places than {STOPS_TRIED}, and it is not read or checked"
+                        ),
+                        "it has a setting that is not read, which may end at more places than \
+                         are tried"
+                            .to_string(),
+                        context,
                     ),
-                    "it is nested too deep to be read".to_string(),
-                    context,
-                );
+                    _ => self.limit_met(
+                        limit,
+                        &format!(
+                            "it, or what is in it, is nested more than {DEPTH} levels deep, and is \
+                             not read or checked"
+                        ),
+                        "it is nested too deep to be read".to_string(),
+                        context,
+                    ),
+                };
 
                 object.unresolved.push(unresolved);
 
@@ -2775,18 +2802,23 @@ impl<'a> Builder<'a> {
         result
     }
 
-    /// Whether the text of an object that was left unread is an object
-    /// of class `c` of module `m`, read again from where it begins, as
-    /// one left unread only for how deep it is in others is, or has in it
-    /// what is too deep to be read.
-    fn reads_as_object(&self, text: &str, (m, c): (usize, usize)) -> bool {
+    /// The limit an object that was left unread meets, if it was left
+    /// unread for one: an object of class `c` of module `m`, read again
+    /// from where it begins, as one left unread only for how deep it is
+    /// in others is, or one that has in it what is too deep to be read,
+    /// or a setting skipped that may end at more places than are tried.
+    fn reads_as_object(&self, text: &str, (m, c): (usize, usize)) -> Option<Limit> {
         let class = &self.modules[m].object_classes[c];
         let mut reader = Reader::new(self);
         let read = read_text(&format!("{{{text}}}"), |i| {
             read_object(i, &mut reader, m, class)
         });
 
-        read.is_some() || reader.unreadable
+        if read.is_some() || reader.unreadable {
+            return Some(Limit::Nesting);
+        }
+
+        reader.out_of_tries.then_some(Limit::Stops)
     }
 
     /// The class of an object field or an object-set field.
@@ -3486,8 +3518,8 @@ impl<'a> Builder<'a> {
                 },
                 Raw::Text(text) => Ok(SettingValue::Other(ast::Value::Str(text))),
                 Raw::Null => Ok(SettingValue::Other(ast::Value::Null)),
-                Raw::Other(value) => Ok(SettingValue::Other(value)),
-                Raw::Int(None) | Raw::Float | Raw::Word(_) => not_read(),
+                Raw::Other(value) | Raw::Float(value) => Ok(SettingValue::Other(value)),
+                Raw::Int(None) | Raw::Word(_) => not_read(),
             },
             (_, Raw::Other(_)) => not_read(),
             (_, raw) => not_of_type(&raw),

@@ -288,3 +288,38 @@ fn references_are_followed_however_many_there_are() {
         ))
     );
 }
+
+/// A setting skipped, with more words of the syntax after its start than
+/// the places tried as its end: the object is not read, which is told,
+/// and not taken for one that does not follow its syntax. With fewer,
+/// it is read.
+#[test]
+fn the_places_tried_as_the_end_of_a_setting_are_told_when_spent() {
+    let object = |words: usize| {
+        let input = module(&format!(
+            "C ::= CLASS {{ &T, &id INTEGER }} WITH SYNTAX {{ TYPE &T OF &id }}\n\
+             a C ::= {{ TYPE EMBEDDED PDV {}OF 2 }}",
+            "OF ".repeat(words)
+        ));
+
+        compiled(input)
+    };
+    let (warnings, view) = object(10);
+
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(view.object("M", "a").unwrap().given("&id").is_some());
+
+    let (warnings, view) = object(20);
+
+    assert_eq!(
+        limits(&warnings),
+        [
+            "Object 'a' in module 'M' meets a limit of the compiler: a setting in a form the \
+             compiler does not read is tried to end at 16 places at most, in an object; it has a \
+             setting in a form the compiler does not read, which may end at more places than 16, \
+             and it is not read or checked"
+        ]
+    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(!view.object("M", "a").unwrap().is_resolved());
+}

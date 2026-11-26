@@ -1599,3 +1599,180 @@ fn settings_of_the_wrong_kind_and_fields_given_twice_are_told() {
         );
     }
 }
+
+/// A type setting with a tag is read as any other type is, a tag being
+/// part of a type, in the syntax of a class, with its fields, in a set
+/// and as a default: it was not read at all, and in the syntax of a
+/// class the object was not read. A setting that has a word of the
+/// syntax in it, as `OF` in `SEQUENCE OF`, is read to its end.
+#[test]
+fn a_tagged_type_setting_is_read_as_any_type() {
+    let input = string(
+        "M DEFINITIONS EXPLICIT TAGS ::= BEGIN\n\
+         C ::= CLASS { &id INTEGER UNIQUE, &T } WITH SYNTAX { ID &id TYPE &T }\n\
+         D ::= CLASS { &id INTEGER UNIQUE, &T DEFAULT [2] BOOLEAN }\n\
+         E ::= CLASS { &T, &id INTEGER UNIQUE } WITH SYNTAX { TYPE &T OF &id }\n\
+         F ::= CLASS { &T, &id INTEGER UNIQUE } WITH SYNTAX { TYPE &T IDENTIFIED BY &id }\n\
+         T ::= INTEGER\n\
+         o1 C ::= { ID 1 TYPE [1] INTEGER }\n\
+         o2 C ::= { ID 2 TYPE [APPLICATION 3] IMPLICIT OCTET STRING }\n\
+         o3 C ::= { ID 3 TYPE [4] T }\n\
+         d1 D ::= { &id 1, &T [1] INTEGER }\nd2 D ::= { &id 2 }\n\
+         e1 E ::= { TYPE [1] SEQUENCE OF INTEGER OF 2 }\n\
+         f1 F ::= { TYPE [0] ANY DEFINED BY x IDENTIFIED BY 1 }\n\
+         S E ::= { { TYPE [1] INTEGER OF 3 } | { TYPE [2] INTEGER OF 4 } }\n\
+         x INTEGER ::= 5\nEND\n",
+    );
+
+    assert!(warnings_of(&input).is_empty(), "{:?}", warnings_of(&input));
+
+    let view = information_objects(&input).unwrap();
+    let tag = |object: &str, field: &str| -> Option<String> {
+        let object = view.object("M", object).unwrap();
+
+        assert!(object.is_resolved(), "{:?}", object.unresolved);
+
+        match view.setting(object, field) {
+            Some(Setting::Type(
+                TypeSetting::Other(type_) | TypeSetting::ReferenceWith { type_, .. },
+            )) => type_.common.tag.as_ref().map(|tag| format!("{tag:?}")),
+            other => panic!("{other:?}"),
+        }
+    };
+
+    for (object, field) in [
+        ("o1", "&T"),
+        ("o2", "&T"),
+        ("d1", "&T"),
+        ("d2", "&T"),
+        ("e1", "&T"),
+        ("f1", "&T"),
+    ] {
+        assert!(tag(object, field).is_some(), "{object}");
+    }
+
+    // A reference with a tag is a reference with more than its name.
+    let o3 = view.object("M", "o3").unwrap();
+
+    assert!(matches!(
+        view.setting(o3, "&T"),
+        Some(Setting::Type(TypeSetting::ReferenceWith { reference, .. })) if reference.name == "T"
+    ));
+    assert_eq!(
+        view.setting(view.object("M", "e1").unwrap(), "&id"),
+        Some(&integer(2))
+    );
+    assert!(set(&view, "S").is_resolved());
+    assert_eq!(set(&view, "S").objects.len(), 2);
+}
+
+/// The second read of an object that does not follow its syntax skips
+/// only a setting in a form the reader knows it does not read; what is
+/// plainly not a setting of its field is told, as it was before the
+/// second read, where it was skipped in silence.
+#[test]
+fn what_is_plainly_not_a_setting_is_told() {
+    let classes = "E ::= CLASS { &id INTEGER UNIQUE, &T OPTIONAL }\n\
+                   C ::= CLASS { &id INTEGER UNIQUE, &T OPTIONAL } WITH SYNTAX { ID &id [TYPE &T] }\n";
+
+    for body in [
+        "o E ::= { &id 1 junk junk, &T INTEGER }",
+        "o E ::= { &id TRUE FALSE }",
+        "o E ::= { &id 1, &T INTEGER garbage }",
+        "o C ::= { ID BAD BAD }",
+        "o C ::= { ID 1 TYPE INTEGER garbage }",
+    ] {
+        let input = module(&format!("{classes}{body}"));
+
+        assert_eq!(
+            told(&input)
+                .into_iter()
+                .map(|(kind, _)| kind)
+                .collect::<Vec<_>>(),
+            ["ObjectNotOfSyntax"],
+            "{body}"
+        );
+    }
+}
+
+/// What is valid ASN.1 that the compiler only does not read is not
+/// warned of, and is not resolved in the view, with a reason; what is
+/// ordinary is read.
+#[test]
+fn what_the_compiler_only_does_not_read_is_not_told_and_what_is_ordinary_is_read() {
+    let input = string(
+        "M0 DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nEXPORTS ALL;\n\
+         C ::= CLASS { &id INTEGER UNIQUE, &T OPTIONAL, &o C OPTIONAL, &r REAL OPTIONAL, \
+         &s IA5String OPTIONAL } WITH SYNTAX { ID &id [TYPE &T] [O &o] [R &r] [S &s] }\n\
+         po{C:x} C ::= { ID 1 O x }\nplain C ::= { ID 5 }\n\
+         PC{T} ::= CLASS { &id INTEGER UNIQUE, &V OPTIONAL } WITH SYNTAX { ID &id [V &V] }\n\
+         END\n\
+         M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n\
+         IMPORTS C, po, plain, PC FROM M0 EXT, ext FROM Missing;\n\
+         Q ::= CLASS { &o PC OPTIONAL }\n\
+         b2 C ::= { ID 2 O po{plain} }\n\
+         e1 C ::= { ID 3 TYPE INTEGER }\ne2 C ::= { ID e1.&id }\n\
+         big C ::= { ID 340282366920938463463374607431768211456 }\n\
+         All C ::= { b2 | e1 }\nEx C ::= { All EXCEPT e1 }\nIn C ::= { All ^ e1 }\n\
+         ti TYPE-IDENTIFIER ::= { INTEGER IDENTIFIED BY { 1 2 3 } }\n\
+         e EXT ::= { whatever 1 }\nEs EXT ::= { e | ext }\n\
+         p1 PC{INTEGER} ::= { BAD }\nq Q ::= { &o p1 }\n\
+         r C ::= { ID 6 R 1.5 }\n\
+         s C ::= { ID 7 S \"a\n   b\" }\nEND\n",
+    );
+
+    assert!(warnings_of(&input).is_empty(), "{:?}", warnings_of(&input));
+
+    let view = information_objects(&input).unwrap();
+
+    for name in ["b2", "e2", "big", "ti", "e", "p1", "q"] {
+        let object = view.object("M", name).unwrap_or_else(|| panic!("{name}"));
+
+        assert!(!object.is_resolved(), "{name}");
+        assert!(!object.unresolved[0].reason.is_empty());
+    }
+
+    for name in ["Ex", "In", "Es"] {
+        assert!(!set(&view, name).is_resolved(), "{name}");
+    }
+
+    // A REAL value, and a string over two lines, without the spaces
+    // around the line break (X.680 12.14).
+    let r = view.object("M", "r").unwrap();
+
+    assert!(r.is_resolved(), "{:?}", r.unresolved);
+    assert!(matches!(
+        view.setting(r, "&r"),
+        Some(Setting::Value(SettingValue::Other(asnkit_compiler::ast::Value::Number(n)))) if n.as_f64() == Some(1.5)
+    ));
+
+    let s = view.object("M", "s").unwrap();
+
+    assert!(s.is_resolved(), "{:?}", s.unresolved);
+    assert_eq!(
+        view.setting(s, "&s"),
+        Some(&Setting::Value(SettingValue::String("ab".to_string())))
+    );
+}
+
+/// A setting the reader skips, which has a word of the syntax in it, is
+/// tried to end at each place it may, until the rest matches.
+#[test]
+fn a_setting_skipped_is_tried_to_end_at_each_word_of_the_syntax() {
+    let input = module(
+        "IMPORTS EXT FROM Other;\n\
+         C ::= CLASS { &T, &id INTEGER UNIQUE } WITH SYNTAX { TYPE &T OF &id }\n\
+         a C ::= { TYPE INSTANCE OF EXT OF 2 }",
+    );
+
+    assert!(warnings_of(&input).is_empty(), "{:?}", warnings_of(&input));
+
+    let view = information_objects(&input).unwrap();
+    let a = view.object("M", "a").unwrap();
+
+    assert_eq!(view.setting(a, "&id"), Some(&integer(2)));
+    assert!(matches!(
+        view.setting(a, "&T"),
+        Some(Setting::Unresolved(_))
+    ));
+}

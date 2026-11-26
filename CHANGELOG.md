@@ -51,23 +51,33 @@ security fixes.
   name in an object set or an object setting that names nothing. An
   object that does not follow the syntax of its class is read again,
   to tell it from one with settings of the wrong kind and from one with
-  settings the compiler does not read. What the compiler cannot read is
-  not warned of: a setting in a form it does not read, as information
-  from objects (X.681 15), `INSTANCE OF` or a type nested too deep, a
-  parameterized class, object or object set, whose names may be dummy
-  parameters, an object of a class given with actual parameters, and
-  what has one of them in it are not resolved, and
-  `information_objects()` tells so.
+  settings the compiler does not read; only a setting in a form the
+  compiler knows it does not read is skipped, and anything else that is
+  not a setting of its field is an `ObjectNotOfSyntax`. What is valid
+  ASN.1 that the compiler only does not read is not warned of: `EXCEPT`
+  and `^` in object sets, `TYPE-IDENTIFIER` and `ABSTRACT-SYNTAX`, what
+  is imported from a module that is not given, anything parameterized
+  or given actual parameters, whose names may be dummy parameters,
+  information from objects (X.681 15), `INSTANCE OF`, `EMBEDDED PDV`, a
+  selection type and an integer too large for 128 bits. What has one of
+  them in it is not resolved, and `information_objects()` tells so. A
+  type setting with a tag, as `[1] INTEGER`, a real number for a `REAL`
+  field and a string over two lines are read; an object in place with
+  a tagged type in an object set and a tagged `DEFAULT` of a type field
+  were syntax errors.
 - `LimitReached`, a warning of an object or an object set that meets a
   limit of the compiler, which names the limit and what is therefore not
-  checked; the view tells it is not resolved. The limits are four:
+  checked; the view tells it is not resolved. The limits are five:
   objects in objects are followed, and types compared, 64 levels deep;
   types, values and objects are read nested 64 levels deep; the object
   sets of a specification have 1 048 576 objects in all, with those of
   the sets in them; and objects of a set with the same value of a
   `UNIQUE` field are compared for 16 777 216 steps in all, a step for
   each pair of objects, each setting and each type compared and each
-  reference to a type followed. Of the warnings of one limit, the first
+  reference to a type followed; and a setting in a form the compiler
+  does not read, which it skips, is tried to end at 16 places in an
+  object, before each word of the syntax that may come after it. Of
+  the warnings of one limit, the first
   five are told, and then how many more there are. Values and types by
   reference are followed however many there are, and a value defined by
   itself is a `ValueNotOfType`.

@@ -69,6 +69,9 @@ near, so that one made to be slow is not:
   for 16 777 216 steps in all: a step for each pair of objects, each
   setting and each type compared, and each reference to a type
   followed.
+- A setting in a form the compiler does not read, which it skips, is
+  tried to end at 16 places in an object, before each word of the
+  syntax that may come after it.
 
 What meets a limit is not resolved, with a reason that says so, and the
 compiler warns of it with a `LimitReached`, which tells what is

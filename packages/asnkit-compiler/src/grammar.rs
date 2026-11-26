@@ -35,6 +35,10 @@ pub struct State {
     /// The names assigned in the module being parsed, to tell one
     /// assigned twice without looking at all those before it.
     assigned: std::collections::HashSet<String>,
+    /// Whether a string may span lines (X.680 12.14), as it is read in an
+    /// object and in a default of a field of a class. Elsewhere it is not
+    /// yet.
+    spanning_strings: bool,
 }
 
 /// How deep types, constraints and values may be in one another. The
@@ -453,6 +457,15 @@ fn quoted_string(i: &mut Input) -> R<String> {
     loop {
         match i.next_token() {
             Some('"') => return Ok(out),
+            // The spaces around a line break, and the break, are not of
+            // the string (X.680 12.14).
+            Some('\n') if i.state.spanning_strings => {
+                out.truncate(out.trim_end_matches([' ', '\t']).len());
+
+                while matches!(peek_char(i), Some(' ' | '\t' | '\n')) {
+                    i.next_token();
+                }
+            }
             Some('\n') | None => {
                 i.reset(&checkpoint);
 
@@ -3146,8 +3159,21 @@ fn setting_value(tokens: &ValueTokens) -> Value {
 
 /// The type of a type setting: a type, or `Module.Type`, a type of
 /// another module (X.680 14.6), which is the type with the name of its
-/// module in `module_name`.
+/// module in `module_name`, with a tag before it if it has one, as
+/// `[1] INTEGER`, as anywhere a type is.
 fn type_setting(i: &mut Input) -> R<Type> {
+    let tag = tag(i)?;
+    let mut type_ = untagged_type_setting(i)?;
+
+    if let Some(tag) = tag {
+        type_.common.tag = Some(tag);
+    }
+
+    Ok(type_)
+}
+
+/// `type_setting()` without its tag.
+fn untagged_type_setting(i: &mut Input) -> R<Type> {
     let checkpoint = i.checkpoint();
 
     if let Ok((module, _)) = type_reference(i) {
@@ -3344,6 +3370,11 @@ fn is_defined_syntax(text: &str) -> bool {
             }
         } else if c == '(' {
             if !skip_balanced(&mut at, '(', ')') {
+                return false;
+            }
+        } else if c == '[' {
+            // A tag of a type, as `[1] INTEGER`.
+            if !skip_balanced(&mut at, '[', ']') {
                 return false;
             }
         } else if c.is_ascii_graphic() && !",(){}[].:=;\"|".contains(c) {
@@ -4062,6 +4093,11 @@ pub(crate) struct Reader<'a> {
     /// Whether a setting was not read for an error that is not one of
     /// syntax, as one nested too deep, which is not skipped.
     pub(crate) unreadable: bool,
+    /// How many more places after a setting that is skipped may be tried
+    /// as its end, in the object being read (`STOPS_TRIED`).
+    tries: usize,
+    /// Whether an object did not match only as `tries` were spent.
+    pub(crate) out_of_tries: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -4072,6 +4108,8 @@ impl<'a> Reader<'a> {
             lenient: false,
             stops: Default::default(),
             unreadable: false,
+            tries: STOPS_TRIED,
+            out_of_tries: false,
         }
     }
 }
@@ -4188,7 +4226,12 @@ pub(crate) fn read_object<'a>(
 ) -> R<Vec<ObjectField>> {
     let checkpoint = i.checkpoint();
     let read = r.class_read(class);
-    let outer = (r.lenient, std::mem::replace(&mut r.stops, read.stops));
+    let outer = (
+        r.lenient,
+        std::mem::replace(&mut r.stops, read.stops),
+        r.tries,
+        std::mem::replace(&mut i.state.spanning_strings, true),
+    );
 
     r.lenient = false;
 
@@ -4199,10 +4242,11 @@ pub(crate) fn read_object<'a>(
     if result.is_err() {
         forget_failure(i, &checkpoint);
         r.lenient = true;
+        r.tries = STOPS_TRIED;
         result = read_object_once(i, r, module, class);
     }
 
-    (r.lenient, r.stops) = outer;
+    (r.lenient, r.stops, r.tries, i.state.spanning_strings) = outer;
 
     result
 }
@@ -4230,7 +4274,19 @@ fn read_object_once<'a>(
             };
             let field = &class.fields[at];
 
-            let setting = setting_of(i, r, module, field)?;
+            let setting = match setting_of(i, r, module, field)? {
+                Read::Setting(setting) => setting,
+                // The first place that may end it: a comma or the end, as
+                // the settings of the fields of a class are not read
+                // after a word.
+                Read::Skipped(ends) => {
+                    let start = here(i);
+
+                    i.next_slice(ends[0] - start);
+
+                    Value::UnsupportedValue
+                }
+            };
             fields.push(ObjectField { name, setting });
 
             if lit(i, ",").is_err() {
@@ -4247,7 +4303,7 @@ fn read_object_once<'a>(
         return backtrack();
     };
 
-    syntax_match(i, r, module, class, syntax, &mut fields)?;
+    syntax_match(i, r, module, class, syntax, &mut fields, true)?;
     lit(i, "}")?;
 
     // The fields are a dictionary, so a name that is given again takes
@@ -4304,7 +4360,12 @@ pub(crate) fn read_setting(
     match field.kind() {
         FieldKind::Type => Ok(Value::Type(Box::new(type_setting(i)?))),
         FieldKind::Value => {
-            let tokens = value_tokens(i)?;
+            let spanning = std::mem::replace(&mut i.state.spanning_strings, true);
+            let tokens = value_tokens(i);
+
+            i.state.spanning_strings = spanning;
+
+            let tokens = tokens?;
 
             Ok(typed_value(r, module, &tokens, &field.type_))
         }
@@ -4323,18 +4384,41 @@ pub(crate) fn read_setting(
     }
 }
 
+/// A setting of an object being read.
+enum Read {
+    Setting(Value),
+    /// A setting in a form the reader knows it does not read, which is
+    /// skipped, and the places it may end at, the first first: before
+    /// each word of the syntax that may come after it, a comma, or the
+    /// end of the object, at most `STOPS_TRIED`.
+    Skipped(Vec<usize>),
+}
+
+/// How many places after a setting that is skipped are tried as its end,
+/// in an object, when the first does not lead to a match. A syntax of a
+/// class has few words, and a setting that has one of them in it fewer.
+pub(crate) const STOPS_TRIED: usize = 16;
+
 /// The setting of `field` in an object being read: by the kind of the
 /// field or, if the object is read again as it did not match (see
-/// `Reader::lenient`), as it is.
-fn setting_of(i: &mut Input, r: &mut Reader, module: usize, field: &ObjectClassField) -> R<Value> {
+/// `Reader::lenient`), as it is: one of another kind is kept as it is,
+/// and one in a form the reader knows it does not read is skipped. What
+/// is neither does not match.
+fn setting_of(i: &mut Input, r: &mut Reader, module: usize, field: &ObjectClassField) -> R<Read> {
     if !r.lenient {
-        return read_setting(i, r, module, field);
+        return read_setting(i, r, module, field).map(Read::Setting);
     }
 
     let checkpoint = i.checkpoint();
 
+    // What the reader would read the start of as something else, as
+    // `INSTANCE` of `INSTANCE OF` as the name of a type.
+    if begins_unread_form(i, false) {
+        return skip(i, r, &checkpoint);
+    }
+
     match read_setting(i, r, module, field) {
-        Ok(read) if at_stop(i, r) => return Ok(read),
+        Ok(read) if at_stop(i, r) => return Ok(Read::Setting(read)),
         // Too deep to read: the object is not read, as it was not.
         Err(error) if i.state.conversion_error.is_some() => {
             r.unreadable = true;
@@ -4359,36 +4443,93 @@ fn setting_of(i: &mut Input, r: &mut Reader, module: usize, field: &ObjectClassF
     if let Ok(read) = other
         && at_stop(i, r)
     {
-        return Ok(read);
+        return Ok(Read::Setting(read));
     }
 
     forget_failure(i, &checkpoint);
-    skip_setting(i, r)?;
 
-    Ok(Value::UnsupportedValue)
+    if !begins_unread_form(i, true) {
+        return backtrack();
+    }
+
+    skip(i, r, &checkpoint)
 }
 
-/// Whether what comes next may come after a setting: the end of the
-/// object, a comma, or a word of the syntax of its class.
-fn at_stop(i: &mut Input, r: &Reader) -> bool {
-    match peek_char_ws(i) {
-        None | Some('}' | ',') => true,
-        Some(c) if c.is_ascii_alphanumeric() => {
-            let checkpoint = i.checkpoint();
-            let word = take_while_chars(i, |c| c.is_ascii_alphanumeric() || c == '-');
+/// A setting in a form the reader does not read, skipped, from
+/// `checkpoint`, where it begins.
+fn skip<'t>(
+    i: &mut Input<'t>,
+    r: &Reader,
+    checkpoint: &<Input<'t> as Stream>::Checkpoint,
+) -> R<Read> {
+    let ends = setting_ends(i, r);
 
-            i.reset(&checkpoint);
+    i.reset(checkpoint);
 
-            r.stops.contains(&word)
+    match ends.is_empty() {
+        true => {
+            let offset = here(i);
+
+            fail(i, offset, "setting")
         }
-        Some(_) => false,
+        false => Ok(Read::Skipped(ends)),
     }
 }
 
-/// Skips a setting that can not be read, up to what may come after it
-/// (`at_stop()`), with what is in brackets, braces and quotes.
-fn skip_setting(i: &mut Input, r: &Reader) -> R<()> {
-    let offset = here(i);
+/// Whether what comes next begins a form of ASN.1 that the reader knows
+/// it does not read, and skips: information from objects, as
+/// `e1.&code` or `e2.&Param` (X.681 15), `INSTANCE OF`, `EMBEDDED PDV`,
+/// a selection type, as `a < Choice`, and, if `parameters`, an object, a
+/// set or a value given actual parameters, as `po{plain}`, which is not
+/// read once it is known not to be a type, which is.
+fn begins_unread_form(i: &mut Input, parameters: bool) -> bool {
+    let checkpoint = i.checkpoint();
+    let word = |i: &mut Input| {
+        ws(i);
+        take_while_chars(i, |c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    let first = word(i);
+    let unread = match first.as_str() {
+        "" => false,
+        "INSTANCE" => word(i) == "OF",
+        "EMBEDDED" => word(i) == "PDV",
+        _ => {
+            // `name.&field`, or `Module.name.&field`.
+            let mut found = false;
+
+            while peek_char(i) == Some('.') {
+                i.next_token();
+
+                if peek_char(i) == Some('&') {
+                    found = true;
+                    break;
+                }
+
+                if word(i).is_empty() {
+                    break;
+                }
+            }
+
+            // A selection type, `a < Choice`, or a reference given actual
+            // parameters, `po{plain}`.
+            found
+                || (first.starts_with(|c: char| c.is_ascii_lowercase())
+                    && peek_char_ws(i) == Some('<'))
+                || (parameters && peek_char_ws(i) == Some('{'))
+        }
+    };
+
+    i.reset(&checkpoint);
+
+    unread
+}
+
+/// The places a setting that is skipped may end at (`Read::Skipped`):
+/// before each word of the syntax, comma or end of the object that comes
+/// after it, outside brackets, braces and quotes, the first first.
+fn setting_ends(i: &mut Input, r: &Reader) -> Vec<usize> {
+    let start = here(i);
+    let mut ends = Vec::new();
     let mut depth = 0usize;
 
     loop {
@@ -4398,8 +4539,12 @@ fn skip_setting(i: &mut Input, r: &Reader) -> R<()> {
             break;
         };
 
-        if depth == 0 && at_stop(i, r) {
-            break;
+        if depth == 0 && here(i) > start && at_stop(i, r) {
+            ends.push(here(i));
+
+            if c == '}' || c == ',' || ends.len() == STOPS_TRIED {
+                break;
+            }
         }
 
         match c {
@@ -4433,11 +4578,24 @@ fn skip_setting(i: &mut Input, r: &Reader) -> R<()> {
         }
     }
 
-    if here(i) == offset {
-        return fail(i, offset, "setting");
-    }
+    ends
+}
 
-    Ok(())
+/// Whether what comes next may come after a setting: the end of the
+/// object, a comma, or a word of the syntax of its class.
+fn at_stop(i: &mut Input, r: &Reader) -> bool {
+    match peek_char_ws(i) {
+        None | Some('}' | ',') => true,
+        Some(c) if c.is_ascii_alphanumeric() => {
+            let checkpoint = i.checkpoint();
+            let word = take_while_chars(i, |c| c.is_ascii_alphanumeric() || c == '-');
+
+            i.reset(&checkpoint);
+
+            r.stops.contains(&word)
+        }
+        Some(_) => false,
+    }
 }
 
 /// A value of `type_`, a type written in `module`, as a value of it is
@@ -4496,6 +4654,20 @@ fn object_in_place(i: &mut Input, r: &mut Reader, module: usize, class_name: &st
     Ok(value)
 }
 
+/// The text in braces that comes next, without them, as that of an
+/// object left unread.
+pub(crate) fn braced_text(i: &mut Input) -> R<String> {
+    ws(i);
+
+    let offset = here(i);
+
+    balanced_braces(i)?;
+
+    let text = text_since(i, offset);
+
+    Ok(text[1..text.len() - 1].trim().to_string())
+}
+
 /// Goes back to `checkpoint` from a failure that is not an error, as
 /// that of an object that is too deep to read.
 fn forget_failure<'t>(i: &mut Input<'t>, checkpoint: &<Input<'t> as Stream>::Checkpoint) {
@@ -4504,7 +4676,8 @@ fn forget_failure<'t>(i: &mut Input<'t>, checkpoint: &<Input<'t> as Stream>::Che
     i.state.conversion_offset = None;
 }
 
-/// Matches an object against the tokens of the syntax of its class.
+/// Matches an object against the tokens of the syntax of its class, of
+/// all of it if `top`, or of an optional group of it.
 fn syntax_match<'a>(
     i: &mut Input,
     r: &mut Reader<'a>,
@@ -4512,14 +4685,15 @@ fn syntax_match<'a>(
     class: &'a ObjectClassAssignment,
     tokens: &[SyntaxToken],
     fields: &mut Vec<ObjectField>,
+    top: bool,
 ) -> R<()> {
-    for token in tokens {
+    for (at_token, token) in tokens.iter().enumerate() {
         match token {
             SyntaxToken::Optional(group) => {
                 let checkpoint = i.checkpoint();
                 let mut inner = Vec::new();
 
-                match syntax_match(i, r, module, class, group, &mut inner) {
+                match syntax_match(i, r, module, class, group, &mut inner, false) {
                     Ok(()) => fields.extend(inner),
                     Err(ErrMode::Backtrack(_)) => i.reset(&checkpoint),
                     Err(error) => return Err(error),
@@ -4530,7 +4704,14 @@ fn syntax_match<'a>(
             SyntaxToken::Word(word) => {
                 let at = r.class_read(class).fields.get(word).copied();
                 let setting = match at.map(|at| &class.fields[at]) {
-                    Some(field) => setting_of(i, r, module, field)?,
+                    Some(field) => match setting_of(i, r, module, field)? {
+                        Read::Setting(setting) => setting,
+                        Read::Skipped(ends) => {
+                            let rest = &tokens[at_token + 1..];
+
+                            return skipped(i, r, module, class, (word, ends), rest, fields, top);
+                        }
+                    },
                     // A field the class does not have is read by the case
                     // of its name, as when the class was not known.
                     None if word[1..].starts_with(|c: char| c.is_ascii_uppercase()) => {
@@ -4548,6 +4729,61 @@ fn syntax_match<'a>(
     }
 
     Ok(())
+}
+
+/// A setting of `word` that is skipped, and the rest of the syntax after
+/// it: each place it may end at is tried in turn, until the rest
+/// matches, as many as `Reader::tries` permits.
+#[allow(clippy::too_many_arguments)]
+fn skipped<'a>(
+    i: &mut Input,
+    r: &mut Reader<'a>,
+    module: usize,
+    class: &'a ObjectClassAssignment,
+    (word, ends): (&str, Vec<usize>),
+    rest: &[SyntaxToken],
+    fields: &mut Vec<ObjectField>,
+    top: bool,
+) -> R<()> {
+    let checkpoint = i.checkpoint();
+    let start = here(i);
+
+    for &end in &ends {
+        if r.tries == 0 {
+            r.out_of_tries = true;
+
+            break;
+        }
+
+        r.tries -= 1;
+        i.reset(&checkpoint);
+        i.next_slice(end - start);
+
+        let mut after = Vec::new();
+
+        match syntax_match(i, r, module, class, rest, &mut after, top) {
+            Ok(()) if !top || peek_char_ws(i) == Some('}') => {
+                fields.push(ObjectField {
+                    name: word.to_string(),
+                    setting: Value::UnsupportedValue,
+                });
+                fields.extend(after);
+
+                return Ok(());
+            }
+            Ok(()) | Err(ErrMode::Backtrack(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+
+    // There may have been more places than were tried.
+    if ends.len() == STOPS_TRIED {
+        r.out_of_tries = true;
+    }
+
+    i.reset(&checkpoint);
+
+    backtrack()
 }
 
 /// A word of the syntax: the text as it is, not followed by a character
