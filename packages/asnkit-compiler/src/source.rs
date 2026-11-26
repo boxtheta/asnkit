@@ -155,32 +155,126 @@ pub fn number_with_zeros(text: &str) -> Option<(usize, &str, bool)> {
     })
 }
 
+/// Why a real number is not held: it has no finite double of IEEE 754
+/// (binary64), as `1e400`, or it is not zero and the double nearest it
+/// is, as `1.5e-400`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RealLimit {
+    Infinite,
+    Zero,
+}
+
 /// The first real number written, with its offset, that a double of IEEE
-/// 754 (binary64) does not hold as written: in which a specification has
-/// a REAL as an `.asni` file has it, and as the runtimes do. A number is
-/// held as the double nearest it, which is the number written if the
-/// shortest digits that give back the double are those written: so are
-/// `0.1` and `1.7976931348623157e308`, and not a number of more digits
-/// than a double tells apart, as `123456789012345678901234567890.5`, one
-/// beyond the greatest, as `1e309`, or one so near zero that its double
-/// is another, as `1.5e-400` or `4.9e-324`, of which the double is
-/// `5e-324`.
-pub fn real_beyond_double(text: &str) -> Option<(usize, &str)> {
+/// 754 (binary64) does not hold, in which a specification has a REAL as
+/// an `.asni` file has it, and as the runtimes do, and why. Every other
+/// one is held as the double nearest it, ties to even.
+pub fn real_beyond_double(text: &str) -> Option<(usize, &str, RealLimit)> {
     scan_numbers(text, |number| {
         let written = &text[number.begin..number.end];
 
-        (number.real && !held_by_double(written)).then_some((number.begin, written))
+        if !number.real {
+            return None;
+        }
+
+        double_of(written)
+            .err()
+            .map(|limit| (number.begin, written, limit))
     })
 }
 
-/// Whether the real number `written`, without a sign, is the double
-/// nearest it, as the shortest digits of that double tell.
-fn held_by_double(written: &str) -> bool {
-    let Ok(double) = written.parse::<f64>() else {
+/// The real numbers written, with their offsets and their doubles, that
+/// ask for a precision their double does not have: of more than 17
+/// significant digits, or a whole number written without an exponent, as
+/// `9007199254740993.0`, that are not their double. Those that have no
+/// double are not among them (see `real_beyond_double()`).
+pub fn imprecise_reals(text: &str) -> Vec<(usize, &str, f64)> {
+    let mut found = Vec::new();
+
+    scan_numbers(text, |number| {
+        let written = &text[number.begin..number.end];
+
+        if number.real
+            && let Ok(double) = double_of(written)
+            && is_imprecise(written, double)
+        {
+            found.push((number.begin, written, double));
+        }
+
+        None::<()>
+    });
+
+    found
+}
+
+/// The double of IEEE 754 nearest a number written without a sign, ties
+/// to even, or why there is none.
+pub fn double_of(written: &str) -> Result<f64, RealLimit> {
+    let double = written.parse::<f64>().map_err(|_| RealLimit::Infinite)?;
+
+    if !double.is_finite() {
+        return Err(RealLimit::Infinite);
+    }
+
+    if double == 0.0 && decimal(written).is_some_and(|(digits, _)| !digits.is_empty()) {
+        return Err(RealLimit::Zero);
+    }
+
+    Ok(double)
+}
+
+/// Whether a number written without a sign asks for a precision its
+/// double, `double`, does not have: it has more than 17 significant
+/// digits, or is a whole number written without an exponent, and is not
+/// exactly its double.
+pub fn is_imprecise(written: &str, double: f64) -> bool {
+    let Some((digits, first)) = decimal(written) else {
+        return false;
+    };
+    let has_exponent = written.contains(['e', 'E']);
+    let whole = !has_exponent && first + 1 >= digits.len() as i128;
+
+    (digits.len() > 17 || whole) && !is_exactly(&digits, first, double)
+}
+
+/// Whether the number of significant `digits`, of which the first is of
+/// the power of ten `first`, is exactly `double`, which is finite.
+fn is_exactly(digits: &str, first: i128, double: f64) -> bool {
+    use num_bigint::BigInt;
+
+    let Ok(written) = digits.parse::<BigInt>() else {
+        return digits.is_empty() && double == 0.0;
+    };
+
+    if double == 0.0 {
+        return false;
+    }
+
+    // The number written is `written` times ten to `ten`, the double
+    // `mantissa` times two to `two`.
+    let ten = first + 1 - digits.len() as i128;
+    let bits = double.abs().to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i128;
+    let fraction = bits & ((1 << 52) - 1);
+    let (mantissa, two) = match exponent {
+        0 => (fraction, -1074),
+        _ => (fraction | (1 << 52), exponent - 1075),
+    };
+    let power = |base: u32, exponent: i128| -> Option<BigInt> {
+        u32::try_from(exponent)
+            .ok()
+            .map(|e| BigInt::from(base).pow(e))
+    };
+    // Both sides as integers, each times what the other is divided by.
+    let (Some(ten_up), Some(ten_down), Some(two_up), Some(two_down)) = (
+        power(10, ten.max(0)),
+        power(10, (-ten).max(0)),
+        power(2, two.max(0)),
+        power(2, (-two).max(0)),
+    ) else {
         return false;
     };
 
-    double.is_finite() && decimal(written) == decimal(&format!("{double:e}"))
+    written * ten_up * two_down == BigInt::from(mantissa) * two_up * ten_down
 }
 
 /// A number written in decimal, as its significant digits, without zeros

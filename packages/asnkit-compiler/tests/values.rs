@@ -1573,22 +1573,21 @@ fn a_value_has_what_its_extension_additions_need() {
 }
 
 /// A real number written is held as the double of IEEE 754 nearest it,
-/// as an `.asni` file and the runtimes hold it, and must be that double:
-/// one beyond the greatest, so near zero that it is another, or of more
-/// digits than a double tells apart was refused as no number, made zero
-/// or rounded, in silence. It is an error that names the limit. A REAL
-/// of a mantissa, a base and an exponent is compared with the bounds of a
+/// as an `.asni` file and the runtimes hold it: one beyond the greatest,
+/// or not zero and so near zero that its double is zero, is an error that
+/// names the limit; any other compiles (see `tests/reals.rs`). A REAL of
+/// a mantissa, a base and an exponent is compared with the bounds of a
 /// constraint exactly, where it was made a double, and one of 10^400 was
 /// taken for none and compiled.
 #[test]
 fn a_real_number_is_held_exactly_or_refused_with_the_limit() {
-    for number in [
-        "1e309",
-        "1.0e400",
-        "1.5e-400",
-        "123456789012345678901234567890.5",
-        "4.9e-324",
-        "0.30000000000000001",
+    for (number, why) in [
+        ("1e309", "has no finite double of IEEE 754"),
+        ("1.0e400", "has no finite double of IEEE 754"),
+        (
+            "1.5e-400",
+            "is not zero, and the double of IEEE 754 nearest it is",
+        ),
     ] {
         for body in [
             format!("x REAL ::= {number}"),
@@ -1599,8 +1598,8 @@ fn a_real_number_is_held_exactly_or_refused_with_the_limit() {
 
             assert!(
                 error.message.starts_with(&format!(
-                    "The real number '{number}' is not one that asnkit holds: it holds a real \
-                     number as the double of IEEE 754 nearest it"
+                    "The real number '{number}' {why}, as which asnkit holds a REAL, a limit of \
+                     asnkit"
                 )),
                 "{body}: {error}"
             );
@@ -1609,7 +1608,8 @@ fn a_real_number_is_held_exactly_or_refused_with_the_limit() {
 
     compiles(
         "a REAL ::= 0.1\nb REAL ::= 1.7976931348623157e308\nc REAL ::= 5e-324\n\
-         d REAL ::= 2.2250738585072014e-308\ne REAL ::= 0.30000000000000004\nf REAL ::= 1e22",
+         d REAL ::= 2.2250738585072014e-308\ne REAL ::= 0.30000000000000004\nf REAL ::= 1e22\n\
+         g REAL ::= 4.9e-324\nh REAL ::= 0.30000000000000001",
     );
 
     for (value, permitted) in [

@@ -856,6 +856,10 @@ pub(crate) struct Values<'a> {
     told_once: RefCell<ToldOnce>,
     /// How many values met a limit, and what it is.
     limits: RefCell<(usize, String)>,
+    /// The whole numbers given as values of a REAL that are not their
+    /// double, each once, by the module and the number as written, with
+    /// the double.
+    reals: RefCell<Vec<(String, String, f64)>>,
     /// How many steps the check has taken: a value on a way of values, a
     /// value read as written, a named number or an item checked. Each is
     /// taken once, which the tests count.
@@ -898,6 +902,7 @@ impl<'a> Values<'a> {
             told: RefCell::new(Vec::new()),
             told_once: RefCell::new(HashMap::new()),
             limits: RefCell::new((0, String::new())),
+            reals: RefCell::new(Vec::new()),
         }
     }
 
@@ -2100,10 +2105,14 @@ impl<'a> Values<'a> {
                 }
             }
             (Kind::Enumerated(_), Value::Identifier(name)) => Typed::Enumerated(name.clone()),
-            (
-                Kind::Real,
-                Value::Number(_) | Value::PlusInfinity | Value::MinusInfinity | Value::NotANumber,
-            ) => Typed::Other(value.clone()),
+            (Kind::Real, Value::Number(number)) => {
+                self.whole_real(number, chain.module)?;
+
+                Typed::Other(value.clone())
+            }
+            (Kind::Real, Value::PlusInfinity | Value::MinusInfinity | Value::NotANumber) => {
+                Typed::Other(value.clone())
+            }
             (Kind::Real, Value::SequenceValue(members)) => {
                 self.real_components(value, members, module, dummies)?;
 
@@ -2292,6 +2301,39 @@ impl<'a> Values<'a> {
 
         self.inner_subtyping(value, module, chain, what, dummies)?;
         self.permitted(typed, chain, what)
+    }
+
+    /// Notes a whole number given as a value of a REAL, written in
+    /// `module`, that is not its double of IEEE 754, as which asnkit holds
+    /// a REAL, to be told once; one that has no finite double is not of
+    /// the REAL that asnkit holds. A real number written with a point or
+    /// an exponent is told of as it is read (`source::imprecise_reals()`).
+    fn whole_real(&self, number: &serde_json::Number, module: usize) -> Result<(), Problem> {
+        let text = number.to_string();
+        let written = text.trim_start_matches('-');
+
+        if !written.bytes().all(|b| b.is_ascii_digit()) {
+            return Ok(());
+        }
+
+        let double = crate::source::double_of(written).map_err(|_| {
+            Problem::NotOfType(
+                text.clone(),
+                "has no finite double of IEEE 754, as which asnkit holds a REAL, a limit of asnkit"
+                    .to_string(),
+            )
+        })?;
+
+        if crate::source::is_imprecise(written, double) {
+            let module = self.modules[module].name.clone();
+            let mut reals = self.reals.borrow_mut();
+
+            if !reals.iter().any(|(m, w, _)| *m == module && w == written) {
+                reals.push((module, written.to_string(), double));
+            }
+        }
+
+        Ok(())
     }
 
     /// Checks the components of a REAL given as a SEQUENCE (X.680 21.5).
@@ -4307,6 +4349,7 @@ impl<'a> Values<'a> {
         self.told.replace(written.told.take());
         self.told_once.replace(written.told_once.take());
         self.limits.replace(written.limits.take());
+        self.reals.replace(written.reals.take());
         self.resolve_in_order();
 
         for (m, module) in self.modules.iter().enumerate() {
@@ -4445,6 +4488,20 @@ impl<'a> Values<'a> {
 
             told[*at].message.push_str(&more);
         }
+        told.extend(crate::limited_reals(
+            self.reals
+                .borrow()
+                .iter()
+                .map(|(module, written, double)| {
+                    format!(
+                        "The number '{written}', a value of a REAL in module '{module}', is held \
+                         as {double:e}, the double of IEEE 754 nearest it, which is not it: asnkit \
+                         holds a REAL as such a double, a limit of asnkit."
+                    )
+                })
+                .collect(),
+        ));
+
         let (count, why) = &*self.limits.borrow();
 
         if *count > SHOWN {

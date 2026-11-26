@@ -375,7 +375,42 @@ pub fn parse(input: &Input) -> Result<Value, Error> {
 /// The syntax tree of an input, and the names of its files, if it is
 /// files.
 fn parse_tree(input: &Input) -> Result<(ast::SyntaxTree, Option<Vec<String>>), Error> {
-    with_stack(|| parse_tree_here(input))
+    with_stack(|| parse_tree_here(input)).map(|(tree, names, _)| (tree, names))
+}
+
+/// The syntax tree of an input, the names of its files, and the warnings
+/// of the real numbers that ask for a precision a double does not have.
+type Parsed = (ast::SyntaxTree, Option<Vec<String>>, Vec<Warning>);
+
+/// How many of the warnings of a limit are told, before how many more
+/// there are.
+const SHOWN: usize = 5;
+
+/// Warnings of `LimitReached` of real numbers, the first `SHOWN` of
+/// them, and how many more there are.
+pub(crate) fn limited_reals(messages: Vec<String>) -> Vec<Warning> {
+    let count = messages.len();
+    let mut warnings: Vec<Warning> = messages
+        .into_iter()
+        .take(SHOWN)
+        .map(|message| Warning {
+            kind: LIMIT_REACHED.to_string(),
+            message,
+        })
+        .collect();
+
+    if count > SHOWN {
+        warnings.push(Warning {
+            kind: LIMIT_REACHED.to_string(),
+            message: format!(
+                "{} more real numbers are held as doubles that have fewer digits than they are \
+                 written with, which are not told: asnkit holds a REAL as a double of IEEE 754.",
+                count - SHOWN
+            ),
+        });
+    }
+
+    warnings
 }
 
 /// How much stack the work of the compiler has, on a thread of its own:
@@ -406,7 +441,7 @@ fn with_stack<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
-fn parse_tree_here(input: &Input) -> Result<(ast::SyntaxTree, Option<Vec<String>>), Error> {
+fn parse_tree_here(input: &Input) -> Result<Parsed, Error> {
     let (sources, names) = read_sources(input)?;
     let string = sources.join("\n");
     let sizes: Vec<usize> = sources.iter().map(|s| s.len() + 1).collect();
@@ -444,25 +479,44 @@ fn parse_tree_here(input: &Input) -> Result<(ast::SyntaxTree, Option<Vec<String>
         )));
     }
 
-    if let Some((offset, number)) = source::real_beyond_double(&stripped) {
+    if let Some((offset, number, limit)) = source::real_beyond_double(&stripped) {
         let (source, line, column, _) = locator.locate_error(offset);
+        let why = match limit {
+            source::RealLimit::Infinite => "has no finite double of IEEE 754",
+            source::RealLimit::Zero => "is not zero, and the double of IEEE 754 nearest it is",
+        };
 
         return Err(parse_error(format!(
-            "The real number '{number}' is not one that asnkit holds: it holds a real number as \
-             the double of IEEE 754 nearest it, which must give back the number as written, of \
-             no more digits than a double tells apart, about 17, from 2.2250738585072014e-308 \
-             to 1.7976931348623157e308 and the numbers of a double nearer zero, {}at line \
-             {line}, column {column}.",
+            "The real number '{number}' {why}, as which asnkit holds a REAL, a limit of asnkit: \
+             a double is at most 1.7976931348623157e308, and at least 5e-324 but for zero, {}at \
+             line {line}, column {column}.",
             where_(source)
         )));
     }
+
+    // What asks for a precision a double does not have is told, the first
+    // of them, and how many more.
+    let mut reals = Vec::new();
+
+    for (offset, number, double) in source::imprecise_reals(&stripped) {
+        let (source, line, column, _) = locator.locate_error(offset);
+
+        reals.push(format!(
+            "The real number '{number}' is held as {double:e}, the double of IEEE 754 nearest \
+             it, which has fewer digits than it is written with: asnkit holds a REAL as such a \
+             double, a limit of asnkit, {}at line {line}, column {column}.",
+            where_(source)
+        ));
+    }
+
+    let warnings = limited_reals(reals);
 
     let mut grammar_input = grammar::make_input(&stripped, locator.clone());
     grammar::reset_failures();
 
     match grammar::parse_all(&mut grammar_input) {
         Ok(mut tree) => match pragma::attach(&mut tree, &pragmas, &stripped, &locator) {
-            Ok(()) => Ok((tree, names)),
+            Ok(()) => Ok((tree, names, warnings)),
             Err(error) => {
                 let (source, line, column, marked) = locator.locate_error(error.offset);
 
@@ -585,7 +639,7 @@ fn compile_all_here(
         kind: "CompileError".to_string(),
         message,
     };
-    let (tree, files) = parse_tree_here(input)?;
+    let (tree, files, real_warnings) = parse_tree_here(input)?;
     // What the objects are read from, as resolving leaves them out.
     let parsed = tree.modules.clone();
     let mut compiler = compile::Compiler {
@@ -623,6 +677,7 @@ fn compile_all_here(
 
     let mut warnings = compiler.warnings();
 
+    warnings.extend(real_warnings);
     warnings.extend(value_warnings);
     // What no runtime reads as a value is not written as one.
     warnings.extend(compiler.leave_out_unread_defaults());

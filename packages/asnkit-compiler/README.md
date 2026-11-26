@@ -78,12 +78,14 @@ crash:
   value of the tests or of hostile inputs meets. A value deeper than it
   would not be checked, which is told as a `LimitReached`.
 - A real number written is held as the double of IEEE 754 (binary64)
-  nearest it, as `.asni` files and the runtimes hold a REAL: the double
-  must be the number as written, of no more digits than a double tells
-  apart, about 17, not beyond 1.7976931348623157e308, and not so near
-  zero that the double of it is another. Any other is an error, `The
-  real number '1e309' is not one that asnkit holds`, with its place. A
-  REAL of a mantissa, a base and an exponent is held as written, and is
+  nearest it, ties to even, as `.asni` files and the runtimes hold a
+  REAL. One beyond 1.7976931348623157e308, or not zero and so near zero
+  that its double is zero, is an error, `The real number '1e309' has no
+  finite double of IEEE 754, as which asnkit holds a REAL, a limit of
+  asnkit`, with its place. One that asks for a precision a double does
+  not have, of more than 17 significant digits or a whole number written
+  without an exponent, and is not its double, is held as its double and
+  told as a `LimitReached` with that double. A REAL of a mantissa, a base and an exponent is held as written, and is
   compared with the bounds of a constraint exactly, worked out to 2^20
   bits at most where it is too near a bound to tell otherwise, beyond
   which it is not checked, which is told as a `LimitReached`.

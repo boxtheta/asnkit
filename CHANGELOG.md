@@ -148,14 +148,21 @@ security fixes.
   assignments meets so. The README of `asnkit-compiler` tells every
   limit of the compiler.
 - A real number written in a specification is held as the double of
-  IEEE 754 nearest it, as an `.asni` file and the runtimes hold a REAL,
-  and is a `ParseError` that names this limit where that double is not
-  the number written: beyond 1.7976931348623157e308, as `1e309` or
-  `1.0e400`, which were syntax errors, so near zero that its double is
-  another, as `1.5e-400` or `4.9e-324`, which became 0 and 5e-324, or of
-  more digits than a double tells apart, as
-  `123456789012345678901234567890.5`, which was rounded. All in silence.
-  `0.1` and `1.7976931348623157e308` are held.
+  IEEE 754 nearest it, ties to even, as an `.asni` file and the runtimes
+  hold a REAL: X.680 12.9 puts no bound on its digits, and every one
+  compiles, but one beyond 1.7976931348623157e308, as `1e309` or
+  `1.0e400`, which were syntax errors, and one not zero so near zero that
+  its double is zero, as `1.5e-400`, which became 0 in silence: each is a
+  `ParseError` that names this limit. A number that asks for a precision
+  a double does not have is told as a `LimitReached`, with the double it
+  is held as and its place: one of more than 17 significant digits, as
+  `3.14159265358979323846`, or a whole number written without an
+  exponent, as `9007199254740993.0` or a value `9007199254740993` of a
+  REAL, that is not its double. Each is told once, the first five, and
+  then how many more. `0.1`, `0.10000000000000001`, `4.9E-324` and a
+  number that is exactly its double however many digits it has are not
+  told. `1e22`, `1e-7`, `5e-324` and `0e0`, syntax errors before, are
+  read.
 - The types of a specification take in at most 65 536 members by
   `COMPONENTS OF`, with those in the types of the members: more is an
   error that names the limit, as each of twenty types that take in two
