@@ -2132,10 +2132,11 @@ pub(crate) fn twos_complement_of(negative: bool, magnitude: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// What a `DEFAULT` is as a value of a type: none if it is `Null`.
+/// What a `DEFAULT` is as a value of a type: none if it is `Null`, but
+/// of a NULL, of which it is the value, as `NULL DEFAULT NULL` has it.
 fn default_value(types: &Types, ty: TypeId, constant: &Const) -> Result<Option<Value<'static>>> {
     match constant {
-        Const::Null => Ok(None),
+        Const::Null if !matches!(types.kind(ty), Kind::Null) => Ok(None),
         _ => value_of_default(types, ty, constant),
     }
 }
@@ -2295,7 +2296,8 @@ pub fn is_default(types: &Types, member: &MemberInfo, value: &Value) -> bool {
     };
 
     match (types.kind(member.ty), value, default) {
-        (Kind::Null, _, _) => false,
+        // Its one value is its default, as of `NULL DEFAULT NULL`.
+        (Kind::Null, value, _) => matches!(value, Value::Null),
         (Kind::Integer(named), Value::Text(name), _) => named
             .iter()
             .find(|(candidate, _)| candidate == name)

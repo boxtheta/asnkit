@@ -479,9 +479,7 @@ class MembersType(Type):
         self.root_members = root_members
         self.additions = additions
         self.optionals = [
-            member
-            for member in root_members
-            if member.optional or member.default is not None
+            member for member in root_members if member.optional or member.has_default()
         ]
 
     def encode(self, data, encoder):
@@ -564,7 +562,7 @@ class MembersType(Type):
             try:
                 if isinstance(member, AnyDefinedBy):
                     member.encode(data[name], encoder, data)
-                elif member.default is None:
+                elif not member.has_default():
                     member.encode(data[name], encoder)
                 elif not member.is_default(data[name]) or encode_default:
                     member.encode(data[name], encoder)

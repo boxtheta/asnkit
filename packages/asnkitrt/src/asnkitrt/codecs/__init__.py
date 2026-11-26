@@ -25,15 +25,18 @@ class BaseType(object):
         self.type_name = type_name
         self.optional = False
         self.default: Any = None
+        # Whether it has a default, which is None of a NULL.
+        self.defaulted = False
 
     def set_default(self, value: Any) -> None:
         self.default = value
+        self.defaulted = True
 
     def get_default(self) -> Any:
         return self.default
 
     def has_default(self) -> bool:
-        return self.default is not None
+        return self.defaulted
 
     def is_default(self, value: Any) -> bool:
         return value == self.default

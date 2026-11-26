@@ -1432,12 +1432,12 @@ private fun bitsOf(bits: String): Value? {
     return Value.Bits(bytes, bits.length)
 }
 
-/** What a `DEFAULT` is as a value of a type: none if it is `Null`. */
+/** What a `DEFAULT` is as a value of a type: none if it is `Null`, but of a NULL, of which it is the value, as `NULL DEFAULT NULL` has it. */
 private fun defaultValue(
     types: Types,
     type: Int,
     constant: Const,
-): Value? = if (constant is Const.Null) null else valueOfDefault(types, type, constant)
+): Value? = if (constant is Const.Null && types.kind(type) !is Kind.Null) null else valueOfDefault(types, type, constant)
 
 /** What a value in a `DEFAULT` is as a value of a type, as the default is or as an alternative, a member or an item in it. */
 private fun valueOfDefault(
@@ -1548,7 +1548,8 @@ internal fun isDefault(
     val kind = types.kind(member.type)
 
     return when {
-        kind is Kind.Null -> false
+        // Its one value is its default, as of `NULL DEFAULT NULL`.
+        kind is Kind.Null -> value == Value.Null
         kind is Kind.Integer && value is Value.Text -> kind.number(value.value)?.let { Value.Integer(it) == default } ?: false
         kind is Kind.BitString && value is Value.Bits && default is Value.Bits -> {
             val named = kind.named.isNotEmpty()

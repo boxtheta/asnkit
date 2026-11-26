@@ -1240,7 +1240,12 @@ class Compiler(object):
             compiled_member = self.copy(compiled_member)
             compiled_member.optional = member["optional"]
 
-        if "default" in member:
+        # A default of None is none, but of a NULL, of which it is the
+        # value, as NULL DEFAULT NULL has it.
+        if "default" in member and (
+            member["default"] is not None
+            or self.resolve_type_descriptor(member, module_name)["type"] == "NULL"
+        ):
             compiled_member = self.copy(compiled_member)
             compiled_member.set_default(member["default"])
 

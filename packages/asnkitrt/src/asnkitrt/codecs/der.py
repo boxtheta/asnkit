@@ -418,7 +418,7 @@ class BitString(ConstructedMixin, Type):
         return segments[-1][:1] + b"".join(segment[1:] for segment in segments)
 
     def is_default(self, value):
-        if self.default is None:
+        if not self.has_default():
             return False
 
         clean_value = clean_bit_string_value(value, self.has_named_bits)

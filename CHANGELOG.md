@@ -499,6 +499,13 @@ security fixes.
 
 ### Fixed
 
+- `NULL DEFAULT NULL` had no default in any runtime, which took the
+  `Null` of the default for none, and a member left out was a decode
+  error, and one given was written: it is the value of the NULL, as the
+  table of defaults of `docs/file_formats.md` now says, and the member is
+  left out where a default is left out (X.690 11.5, X.691 19.5, X.696
+  16.3), and decoded as `NULL` where it is not there.
+
 - The compiler took in silence a constraint that no runtime checks, as
   it is not visible to PER (X.691 10.3.8, 10.3.14, 10.3.17, 10.3.18)
   and is not written in a compiled specification: a single value or a

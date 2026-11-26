@@ -994,7 +994,7 @@ and the member then has to be there.
 
 | Type of the member | `default` | Value |
 |---|---|---|
-| any | `Null` | No default. So a `NULL` with a default has none. In a `NamedValue`, a `SequenceValue` or a list, it is the value of a `NULL`. |
+| any | `Null` | No default, but of a `NULL`, of which it is the value, as `NULL DEFAULT NULL` has it. In a `NamedValue`, a `SequenceValue` or a list, it is the value of a `NULL`. |
 | `BOOLEAN` | `true` or `false` | The boolean. |
 | `INTEGER` | an integer, also a bignum | The integer. |
 | `REAL` | a floating point number or an integer | The number. |

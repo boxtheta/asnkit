@@ -1336,8 +1336,9 @@ class Null(StandardDecodeMixin, Type):
     def __init__(self, name):
         super(Null, self).__init__(name, "NULL", Tag.NULL)
 
+    # Its one value is its default, if it has one.
     def is_default(self, value):
-        return False
+        return self.has_default()
 
     def encode(self, _, encoded, values=None):
         encoded.extend(self.tag)
@@ -1359,7 +1360,7 @@ class BitString(StandardEncodeMixin, PrimitiveOrConstructedType):
         self.has_named_bits = has_named_bits
 
     def is_default(self, value):
-        if self.default is None:
+        if not self.has_default():
             return False
 
         clean_value = clean_bit_string_value(value, self.has_named_bits)
