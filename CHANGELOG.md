@@ -593,7 +593,10 @@ security fixes.
   }`, is read by its governor, the type given for it if that is a
   dummy (X.683 8.3, 9.2), as a default written so is, and is checked
   as one: it was the text of an object, of which a warning told that
-  the compiler did not read it with its class. A value of a
+  the compiler did not read it with its class. So one that is not a
+  value of its governor is an error: `{ 15, 10, -1 }` given for a dummy
+  value of a `REAL`, which compiled, is refused, as a value of a REAL
+  in braces names its components (X.680 21.5, 21.6). A value of a
   `CHOICE`, as `a : 1`, which was not read, and a special value of a
   `REAL`, as `PLUS-INFINITY`, which was read as a type, each told as
   information from objects or a name given actual parameters, which
