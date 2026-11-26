@@ -911,6 +911,28 @@ fn what_the_compiler_does_not_support_is_not_resolved_and_not_told() {
             "C ::= CLASS { &id INTEGER }\no C ::= { &id { 1 2 } }",
             "setting '&id': its value is not read",
         ),
+        // Parameterized classes and objects, and objects of them, whose
+        // names may be dummy parameters (X.683 8).
+        (
+            "PC {T} ::= CLASS { &id INTEGER, &Type DEFAULT T } WITH SYNTAX { ID &id [TYPE &Type] }\n\
+             T ::= INTEGER\no PC {BOOLEAN} ::= { ID 1 }",
+            "its class 'PC' is given with actual parameters, which is not supported",
+        ),
+        (
+            "PC {T} ::= CLASS { &id INTEGER, &Type DEFAULT T } WITH SYNTAX { ID &id [TYPE &Type] }\n\
+             o PC ::= { ID 1 }",
+            "its class 'PC' is parameterized, which is not supported",
+        ),
+        (
+            "C ::= CLASS { &id INTEGER, &Type OPTIONAL } WITH SYNTAX { ID &id [TYPE &Type] }\n\
+             o {INTEGER: x, T} C ::= { ID x TYPE T }",
+            "it is parameterized, which is not supported",
+        ),
+        (
+            "C ::= CLASS { &id INTEGER, &next C OPTIONAL } WITH SYNTAX { ID &id [NEXT &next] }\n\
+             o {C: p} C ::= { ID 1 NEXT p }\np C ::= { ID 2 NEXT o }",
+            "it is parameterized, which is not supported",
+        ),
     ] {
         let input = module(body);
 
@@ -920,6 +942,41 @@ fn what_the_compiler_does_not_support_is_not_resolved_and_not_told() {
 
         assert_eq!(reasons(&object(&view, "o").unresolved), [reason], "{body}");
     }
+
+    // A parameterized class, set and object, and what uses them.
+    let input = module(
+        "PC {T} ::= CLASS { &id INTEGER, &Type DEFAULT T } WITH SYNTAX { ID &id [TYPE &Type] }\n\
+         C ::= CLASS { &id INTEGER UNIQUE, &Type OPTIONAL, &p PC OPTIONAL } \
+         WITH SYNTAX { ID &id [TYPE &Type] [P &p] }\n\
+         P {INTEGER: x, T} C ::= { { ID x TYPE T } }\nq {INTEGER: x, T} C ::= { ID x TYPE T }\n\
+         a C ::= { ID 1 P { ID 2 } }\nUses C ::= { q | a }",
+    );
+
+    assert!(warnings_of(&input).is_empty(), "{:?}", warnings_of(&input));
+
+    let view = information_objects(&input).unwrap();
+    let class = view.class("M", "PC").unwrap();
+
+    assert_eq!(
+        reasons(&class.unresolved),
+        ["it is parameterized, which is not supported"]
+    );
+    assert!(matches!(
+        class.field("&Type").unwrap().default,
+        Some(Setting::Unresolved(_))
+    ));
+    assert_eq!(
+        reasons(&set(&view, "P").unresolved),
+        ["it is parameterized, which is not supported"]
+    );
+    assert_eq!(
+        reasons(&object(&view, "a").unresolved),
+        ["setting '&p': the object in it is not resolved"]
+    );
+    assert_eq!(
+        reasons(&set(&view, "Uses").unresolved),
+        ["'q' is not resolved", "'a' is not resolved"]
+    );
 
     // Intersections and exclusions.
     let input = module(

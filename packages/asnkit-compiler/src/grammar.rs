@@ -3588,6 +3588,7 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
                         pragmas: Vec::new(),
                         source: Source {
                             offset: Some(members_offset),
+                            parameterized: parameters.is_some(),
                             ..Source::default()
                         },
                     };
@@ -3611,7 +3612,8 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
 
         if kw(i, "CLASS").is_ok() {
             i.reset(&after_assign);
-            let class = class_definition(i, name.clone(), offset)?;
+            let mut class = class_definition(i, name.clone(), offset)?;
+            class.source.parameterized = parameters.is_some();
             assign_once(i, module, &name, offset)?;
             module.object_classes.push(class);
 
@@ -3641,7 +3643,7 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
     }
 
     let (name, offset) = value_reference(i)?;
-    let _ = parameter_list(i)?;
+    let parameterized = parameter_list(i)?.is_some();
 
     // An object: name CLASS ::= { ... }
     let after_name = i.checkpoint();
@@ -3659,6 +3661,7 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
                     pragmas: Vec::new(),
                     source: Source {
                         offset: Some(object_offset),
+                        parameterized,
                         ..Source::default()
                     },
                 };
@@ -3687,6 +3690,8 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
         pragmas: Vec::new(),
         source: Source {
             offset: braced.then_some(value_offset),
+            parameterized,
+            class_parameters: type_.common.actual_parameters.is_some(),
             ..Source::default()
         },
     };

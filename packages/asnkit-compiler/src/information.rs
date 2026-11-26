@@ -986,6 +986,31 @@ impl<'a> Builder<'a> {
         self.lookup.at(module, Section::Class, name)
     }
 
+    /// Whether class `c` of module `m` has dummy parameters, which the
+    /// compiler does not resolve.
+    fn is_parameterized(&self, (m, c): (usize, usize)) -> bool {
+        self.modules[m].object_classes[c].source.parameterized
+    }
+
+    /// Why object assignment `o` of module `m` is not resolved for
+    /// parameters, if it is not.
+    fn object_parameters(&self, m: usize, o: usize) -> Option<String> {
+        let assignment = &self.modules[m].objects[o];
+
+        if assignment.source.parameterized {
+            return Some("it is parameterized, which is not supported".to_string());
+        }
+
+        if assignment.source.class_parameters {
+            return Some(format!(
+                "its class '{}' is given with actual parameters, which is not supported",
+                assignment.class_name
+            ));
+        }
+
+        None
+    }
+
     fn intern(&mut self, key: String) -> u32 {
         let next = self.keys.len() as u32;
 
@@ -1086,7 +1111,9 @@ impl<'a> Builder<'a> {
     fn is_default_item(&self, m: usize, c: usize, f: usize) -> bool {
         let field = &self.modules[m].object_classes[c].fields[f];
 
-        field.default.is_some() && matches!(field.kind(), FieldKind::Object | FieldKind::ObjectSet)
+        !self.is_parameterized((m, c))
+            && field.default.is_some()
+            && matches!(field.kind(), FieldKind::Object | FieldKind::ObjectSet)
     }
 
     /// The objects, sets and defaults an object names, in its settings,
@@ -1105,7 +1132,7 @@ impl<'a> Builder<'a> {
                 }
             }
             ast::Value::Object(fields) => {
-                let Some((cm, cc)) = class else {
+                let Some((cm, cc)) = class.filter(|class| !self.is_parameterized(*class)) else {
                     return;
                 };
 
@@ -1160,6 +1187,10 @@ impl<'a> Builder<'a> {
         let mut names = Vec::new();
 
         match item {
+            // What has parameters names its dummy parameters, which are
+            // not what has their names.
+            Item::Object(m, o) if self.object_parameters(m, o).is_some() => {}
+            Item::ObjectSet(m, s) if self.modules[m].object_sets[s].source.parameterized => {}
             Item::Object(m, o) => {
                 let object = &self.modules[m].objects[o];
                 let class = self.find_class(m, &object.class_name);
@@ -1376,9 +1407,19 @@ impl<'a> Builder<'a> {
     ) -> Result<ObjectClass, String> {
         let mut fields = Vec::new();
         let mut unresolved = Vec::new();
+        let parameterized = self.is_parameterized((m, c));
+
+        if parameterized {
+            unresolved.push(Unresolved {
+                reason: "it is parameterized, which is not supported".to_string(),
+                place: self.place(class.location),
+            });
+        }
 
         for (f, field) in class.fields.iter().enumerate() {
-            let default = match field.default {
+            let default = match &field.default {
+                // The default may be a dummy parameter.
+                Some(default) if parameterized => Some(Setting::Unresolved(default.clone())),
                 Some(_) => {
                     let (setting, _, problems) = self.default(m, c, f)?;
 
@@ -1461,11 +1502,30 @@ impl<'a> Builder<'a> {
             ),
         };
         let name = Name::new(&modules[m].name, &assignment.name);
-        let (object, meta) = self.telling(Item::Object(m, o), |builder| {
-            let class = builder.class_of(m, &assignment.class_name, &context);
+        let (object, meta) = match self.object_parameters(m, o) {
+            // Its class may be a dummy parameter, and so may anything in
+            // it.
+            Some(reason) => {
+                let class = self
+                    .find_class(m, &assignment.class_name)
+                    .map(|found| self.class_name(found))
+                    .unwrap_or_else(|| Name::new(&modules[m].name, &assignment.class_name));
+                let object = Object {
+                    name: Some(name),
+                    place: self.place(assignment.location),
+                    class,
+                    settings: Vec::new(),
+                    unresolved: vec![self.unresolved(reason, &context)],
+                };
 
-            builder.object(&assignment.object, class, Some(name), &context)
-        })?;
+                (object, Meta::default())
+            }
+            None => self.telling(Item::Object(m, o), |builder| {
+                let class = builder.class_of(m, &assignment.class_name, &context);
+
+                builder.object(&assignment.object, class, Some(name), &context)
+            })?,
+        };
         let id = self.named_objects[&(m, o)];
 
         self.objects[id.0] = object;
@@ -1543,6 +1603,18 @@ impl<'a> Builder<'a> {
         let modules = self.modules;
         let class = &modules[m].object_classes[c];
         let subject = capitalize(&context.owner);
+
+        if self.is_parameterized((m, c)) {
+            object.unresolved.push(self.unresolved(
+                format!(
+                    "its class '{}' is parameterized, which is not supported",
+                    class.name
+                ),
+                context,
+            ));
+
+            return Ok((object, meta));
+        }
 
         let fields = match value {
             ast::Value::Object(fields) => fields,
@@ -2797,11 +2869,33 @@ impl<'a> Builder<'a> {
             ),
         };
         let name = Name::new(&modules[m].name, &assignment.name);
-        let (set, meta) = self.telling(Item::ObjectSet(m, s), |builder| {
-            let class = builder.class_of(m, &assignment.class_name, &context);
+        let (set, meta) = match assignment.source.parameterized {
+            // Its class may be a dummy parameter, and so may its members.
+            true => {
+                let class = self
+                    .find_class(m, &assignment.class_name)
+                    .map(|found| self.class_name(found))
+                    .unwrap_or_else(|| Name::new(&modules[m].name, &assignment.class_name));
+                let set = ObjectSet {
+                    name: Some(name),
+                    place: self.place(assignment.location),
+                    class,
+                    objects: Vec::new(),
+                    extensible: false,
+                    unresolved: vec![self.unresolved(
+                        "it is parameterized, which is not supported".to_string(),
+                        &context,
+                    )],
+                };
 
-            builder.set(&assignment.members, class, Some(name), &context)
-        })?;
+                (set, SetMeta::default())
+            }
+            false => self.telling(Item::ObjectSet(m, s), |builder| {
+                let class = builder.class_of(m, &assignment.class_name, &context);
+
+                builder.set(&assignment.members, class, Some(name), &context)
+            })?,
+        };
         let id = self.named_sets[&(m, s)];
 
         self.sets[id.0] = set;
@@ -2840,6 +2934,18 @@ impl<'a> Builder<'a> {
                 return Ok((set, meta));
             }
         };
+
+        if self.is_parameterized(class) {
+            set.unresolved.push(self.unresolved(
+                format!(
+                    "its class '{}' is parameterized, which is not supported",
+                    set.class.name
+                ),
+                context,
+            ));
+
+            return Ok((set, meta));
+        }
 
         let mut members_of = Members::default();
 

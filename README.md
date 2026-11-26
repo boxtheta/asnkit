@@ -163,11 +163,13 @@ tells what each codec reads.
 
 - Of the fields of information object classes (X.681 9), a value-set
   field, as `&Values INTEGER`, and a field whose type is another field,
-  as `&value &Type`, are refused with an error. Parameterized classes
-  and objects, the classes of X.681 Annex A, as `TYPE-IDENTIFIER`, and
-  `EXCEPT`, `ALL EXCEPT`, `^` and `INTERSECTION` in object sets are
-  read but not resolved: `information_objects()` of `asnkit-compiler`
-  tells that they are not, and the compiler says nothing of them.
+  as `&value &Type`, are refused with an error. Parameterized classes,
+  objects and object sets, objects of a class given with actual
+  parameters, and what has one of them in it, the classes of X.681
+  Annex A, as `TYPE-IDENTIFIER`, and `EXCEPT`, `ALL EXCEPT`, `^` and
+  `INTERSECTION` in object sets are read but not resolved:
+  `information_objects()` of `asnkit-compiler` tells that they are not,
+  and the compiler says nothing of them.
 
 ## Installation
 

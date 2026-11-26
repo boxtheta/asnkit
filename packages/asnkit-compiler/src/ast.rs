@@ -211,6 +211,13 @@ pub struct Source {
     /// The text of a value setting, or of the value after `DEFAULT` of a
     /// value field, as it is written.
     pub(crate) text: Option<String>,
+    /// Whether a class, an object or an object set has dummy parameters
+    /// (X.683 8), which the syntax tree does not have.
+    pub(crate) parameterized: bool,
+    /// Whether the class of an object is given with actual parameters,
+    /// as `p1 PC {BOOLEAN} ::= { ... }`, which the syntax tree does not
+    /// have.
+    pub(crate) class_parameters: bool,
 }
 
 impl PartialEq for Source {

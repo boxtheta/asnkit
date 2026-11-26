@@ -47,8 +47,10 @@ security fixes.
   constraint; `MissingSetting`, an object with no setting of a field
   that is not `OPTIONAL` and has no `DEFAULT`; and `UnknownObject`, a
   name in an object set or an object setting that names nothing. What
-  the compiler cannot read, as a parameterized class, is not warned
-  of.
+  the compiler cannot read is not warned of: a parameterized class,
+  object or object set, whose names may be dummy parameters, an object
+  of a class given with actual parameters, and what has one of them in
+  it are not resolved, and `information_objects()` tells so.
 
 ### Changed
 
