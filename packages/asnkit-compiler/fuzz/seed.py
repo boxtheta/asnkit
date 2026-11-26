@@ -76,6 +76,32 @@ OBJECTS = (
 )
 
 
+def diamonds():
+    """Objects, defaults and sets that each name the one before them twice,
+    and chains of them, which are many if each is copied where it is
+    named or followed on the stack."""
+    depth = 12
+    yield "C ::= CLASS { &id INTEGER, &a C OPTIONAL, &b C OPTIONAL }\no0 C ::= { &id 0 }\n" + "".join(
+        f"o{n} C ::= {{ &id {n}, &a o{n - 1}, &b o{n - 1} }}\n" for n in range(1, depth)
+    )
+    yield "".join(
+        f"C{n} ::= CLASS {{ &id INTEGER DEFAULT {n}, &a C{n + 1} DEFAULT {{ }}, &b C{n + 1} DEFAULT {{ }} }}\n"
+        for n in range(depth)
+    ) + f"C{depth} ::= CLASS {{ &id INTEGER DEFAULT 0 }}\no C0 ::= {{ }}"
+    yield "C ::= CLASS { &id INTEGER, &A C OPTIONAL, &B C OPTIONAL }\nS0 C ::= { { &id 0 } }\n" + "".join(
+        f"S{n} C ::= {{ {{ &id {n}, &A {{ S{n - 1} }}, &B {{ S{n - 1} }} }} }}\n" for n in range(1, depth)
+    )
+    yield "C ::= CLASS { &id INTEGER UNIQUE }\no C ::= { &id 0 }\nS0 C ::= { o }\n" + "".join(
+        f"S{n} C ::= {{ S{n - 1} | S{n - 1} | {{ &id {n} }} }}\n" for n in range(1, 200)
+    )
+    yield "C ::= CLASS { &id INTEGER UNIQUE }\nS0 C ::= { { &id 0 } }\n" + "".join(
+        f"S{n} C ::= {{ S{n - 1} | {{ &id {n} }} }}\n" for n in range(1, 200)
+    )
+    yield "C ::= CLASS { &id INTEGER, &next C OPTIONAL }\no0 C ::= { &id 0 }\n" + "".join(
+        f"o{n} C ::= {{ &id {n}, &next o{n - 1} }}\n" for n in range(1, 200)
+    )
+
+
 def test_specifications():
     """The whole specifications that the tests of the compiler have as
     constants, as one with modules that import from one another."""
@@ -107,7 +133,7 @@ def main():
         write(types, body.encode())
         count[types] += 1
 
-    for body in OBJECTS:
+    for body in [*OBJECTS, *diamonds()]:
         write(types, body.encode())
         count[types] += 1
 

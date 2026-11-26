@@ -19,6 +19,14 @@ fn error_of(text: &str) -> String {
 }
 
 #[test]
+fn a_name_may_be_assigned_once_in_each_module() {
+    let text = "Foo DEFINITIONS ::= BEGIN\nA ::= INTEGER\nEND\n\
+                Bar DEFINITIONS ::= BEGIN\nA ::= BOOLEAN\nEND\n";
+
+    assert!(compile(&Input::String(text.to_string())).is_ok());
+}
+
+#[test]
 fn a_name_assigned_twice_is_an_error() {
     let message = error_of("Foo DEFINITIONS ::= BEGIN\nA ::= INTEGER\nA ::= BOOLEAN\nEND\n");
 

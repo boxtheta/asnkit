@@ -13,20 +13,49 @@
 //! change in a minor release, until the packages for RPC that use them
 //! are stable.
 //!
+//! Each object and each set is held once, in
+//! [`InformationObjects::objects`] and [`InformationObjects::object_sets`],
+//! and is named by its [`ObjectId`] or [`ObjectSetId`] wherever it is
+//! used: in a setting, in a set, as the default of a field. An object
+//! named in a hundred sets is one object.
+//!
 //! What could not be resolved is told, for each object and each set, in
 //! its `unresolved`, with a reason and a place: what the compiler does not
 //! support (parameterized classes and objects, `EXCEPT` in object sets,
-//! forms it does not read), and what is wrong in the specification,
-//! which the compiler also warns of. An object or a set is resolved if
-//! its `unresolved` is empty, which also tells of what is in it.
+//! forms it does not read), what is beyond the limits below, and what is
+//! wrong in the specification, which the compiler also warns of. An
+//! object or a set that has an object or a set in it that is not resolved
+//! tells so in a line of its own, which names it, so an object or a set
+//! is resolved if its `unresolved` is empty.
+//!
+//! The limits, which no specification of the tests and the examples comes
+//! near, and which keep a specification made to be slow from being so:
+//!
+//! - Objects in objects are followed 64 levels deep, by name as when
+//!   written in place. An object with objects deeper in it does not have
+//!   them: its settings of them are [`Setting::Unresolved`].
+//! - The object sets of a specification, with the objects of the sets in
+//!   them, have 1 048 576 objects in all at most. A set that would have
+//!   more has those it had before, and the values of its `UNIQUE` fields
+//!   are not checked.
+//! - Two objects of a set with the same value of a `UNIQUE` field are
+//!   compared for 1 048 576 steps in all. A set whose objects are not
+//!   compared, as the steps are spent, is not checked further.
+//!
+//! What is beyond a limit is not resolved, with a reason that says so, and
+//! the compiler tells nothing of it.
 
 use crate::Warning;
-use crate::ast::{self, Body, FieldKind, Location, Module, Type};
-use crate::compile::{Compiler, cycles, is_builtin_type_name};
-use crate::data::{Data, Where, value_from_data};
-use crate::grammar::{Classes, Reader, read_object, read_text};
+use crate::ast::{self, Body, FieldKind, Form, Location, MemberItem, Module, Type, with_form};
+use crate::compile::{
+    Compiler, capitalize, cycles, is_builtin_type_name, is_restricted_string_type,
+};
+use crate::data::{Data, Where, is_identifier, value_from_data};
+use crate::grammar::{Classes, DEPTH, Reader, read_object, read_text};
+use crate::lookup::{Found, Lookup, Section};
 use serde_json::Value as Json;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 /// The kinds of the warnings told of objects.
 const UNKNOWN_OBJECT_CLASS: &str = "UnknownObjectClass";
@@ -37,49 +66,127 @@ const VALUE_NOT_OF_TYPE: &str = "ValueNotOfType";
 const MISSING_SETTING: &str = "MissingSetting";
 const UNKNOWN_OBJECT: &str = "UnknownObject";
 
-/// How deep objects and sets in objects and sets are followed.
-const DEPTH: usize = 64;
-
 /// How many names a message of a cycle lists.
 const LISTED: usize = 5;
 
 /// How many value references are followed to a value.
 const REFERENCES: usize = 32;
 
-/// The classes, objects and object sets of a specification, in the order
-/// of the modules and, in a module, of their assignments.
+/// How many objects the object sets of a specification have in all, with
+/// those of the sets in them.
+const FLATTENED: usize = 1 << 20;
+
+/// How many steps objects with the same value of a `UNIQUE` field are
+/// compared for, in all.
+const COMPARED: usize = 1 << 20;
+
+/// An object of [`InformationObjects::objects`], by its place there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ObjectId(usize);
+
+impl ObjectId {
+    /// Its place in [`InformationObjects::objects`].
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
+
+/// An object set of [`InformationObjects::object_sets`], by its place
+/// there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ObjectSetId(usize);
+
+impl ObjectSetId {
+    /// Its place in [`InformationObjects::object_sets`].
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
+
+/// The classes, objects and object sets of a specification.
 ///
 /// **Not yet stable**: see the [module](self).
 #[derive(Debug, Clone, PartialEq)]
 pub struct InformationObjects {
+    /// The classes, in the order of the modules and, in a module, of
+    /// their assignments.
     pub classes: Vec<ObjectClass>,
-    /// The object assignments.
+    /// Every object, each once: first the object assignments, in the
+    /// order of the modules and of their assignments, and then the
+    /// objects written in place, in a set, in a setting or as a default,
+    /// which have no name. An [`ObjectId`] is a place in it.
     pub objects: Vec<Object>,
-    /// The object-set assignments. A value set, as `Codes MY-INT ::= {
-    /// 1 | 2 }` where `MY-INT` is a type, is not one.
+    /// Every object set, each once: first the object-set assignments, as
+    /// the objects are, and then the settings of object-set fields. A
+    /// value set, as `Codes MY-INT ::= { 1 | 2 }` where `MY-INT` is a
+    /// type, is not one. An [`ObjectSetId`] is a place in it.
     pub object_sets: Vec<ObjectSet>,
+    names: Names,
+}
+
+/// The classes, objects and sets that have names, by them.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Names {
+    classes: HashMap<Name, usize>,
+    objects: HashMap<Name, ObjectId>,
+    sets: HashMap<Name, ObjectSetId>,
 }
 
 impl InformationObjects {
     /// The class `name` defined in `module`.
     pub fn class(&self, module: &str, name: &str) -> Option<&ObjectClass> {
-        self.classes
-            .iter()
-            .find(|class| class.name.is(module, name))
+        let index = self.names.classes.get(&Name::new(module, name))?;
+
+        Some(&self.classes[*index])
     }
 
     /// The object `name` assigned in `module`.
     pub fn object(&self, module: &str, name: &str) -> Option<&Object> {
-        self.objects
-            .iter()
-            .find(|object| object.name.as_ref().is_some_and(|n| n.is(module, name)))
+        let id = self.names.objects.get(&Name::new(module, name))?;
+
+        Some(&self[*id])
     }
 
     /// The object set `name` assigned in `module`.
     pub fn object_set(&self, module: &str, name: &str) -> Option<&ObjectSet> {
-        self.object_sets
+        let id = self.names.sets.get(&Name::new(module, name))?;
+
+        Some(&self[*id])
+    }
+
+    /// The objects of `set`.
+    pub fn objects_of<'s>(&'s self, set: &'s ObjectSet) -> impl Iterator<Item = &'s Object> + 's {
+        set.objects.iter().map(|id| &self[*id])
+    }
+
+    /// The object assignments, in the order of the modules and of their
+    /// assignments.
+    pub fn named_objects(&self) -> impl Iterator<Item = &Object> {
+        self.objects
             .iter()
-            .find(|set| set.name.as_ref().is_some_and(|n| n.is(module, name)))
+            .take_while(|object| object.name.is_some())
+    }
+
+    /// The object-set assignments, in the order of the modules and of
+    /// their assignments.
+    pub fn named_object_sets(&self) -> impl Iterator<Item = &ObjectSet> {
+        self.object_sets.iter().take_while(|set| set.name.is_some())
+    }
+}
+
+impl std::ops::Index<ObjectId> for InformationObjects {
+    type Output = Object;
+
+    fn index(&self, id: ObjectId) -> &Object {
+        &self.objects[id.0]
+    }
+}
+
+impl std::ops::Index<ObjectSetId> for InformationObjects {
+    type Output = ObjectSet;
+
+    fn index(&self, id: ObjectSetId) -> &ObjectSet {
+        &self.object_sets[id.0]
     }
 }
 
@@ -97,10 +204,6 @@ impl Name {
             module: module.to_string(),
             name: name.to_string(),
         }
-    }
-
-    fn is(&self, module: &str, name: &str) -> bool {
-        self.module == module && self.name == name
     }
 }
 
@@ -126,7 +229,8 @@ pub struct ObjectClass {
     pub name: Name,
     pub place: Option<Place>,
     pub fields: Vec<Field>,
-    /// What of the defaults of its fields could not be resolved.
+    /// What of it, and of the defaults of its fields, could not be
+    /// resolved.
     pub unresolved: Vec<Unresolved>,
 }
 
@@ -134,6 +238,11 @@ impl ObjectClass {
     /// The field `name`, as `&code`.
     pub fn field(&self, name: &str) -> Option<&Field> {
         self.fields.iter().find(|field| field.name == name)
+    }
+
+    /// Whether all of it is resolved.
+    pub fn is_resolved(&self) -> bool {
+        self.unresolved.is_empty()
     }
 }
 
@@ -157,7 +266,7 @@ pub struct Field {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Object {
     /// The name of an object assignment, and `None` for an object written
-    /// where it is used, in a set or in a setting.
+    /// where it is used, in a set, in a setting or as a default.
     pub name: Option<Name>,
     /// Where it is assigned, or, for an object written in place, where
     /// the assignment it is in is.
@@ -169,13 +278,13 @@ pub struct Object {
     /// of the fields, with the defaults of the class where the object
     /// gives none.
     pub settings: Vec<FieldSetting>,
-    /// What of it could not be resolved, also in the objects and sets in
-    /// it.
+    /// What of it could not be resolved, and the objects and sets in it
+    /// that are not.
     pub unresolved: Vec<Unresolved>,
 }
 
 impl Object {
-    /// Whether all of it is resolved.
+    /// Whether all of it is resolved, with the objects and sets in it.
     pub fn is_resolved(&self) -> bool {
         self.unresolved.is_empty()
     }
@@ -186,12 +295,6 @@ impl Object {
             .iter()
             .find(|setting| setting.field == name)
             .map(|setting| &setting.setting)
-    }
-
-    /// Whether it was told only by what is left of an object that could
-    /// not be read.
-    fn is_stub(&self) -> bool {
-        self.settings.is_empty() && !self.unresolved.is_empty()
     }
 }
 
@@ -210,8 +313,10 @@ pub struct FieldSetting {
 pub enum Setting {
     Type(TypeSetting),
     Value(SettingValue),
-    Object(Box<Object>),
-    ObjectSet(ObjectSet),
+    /// An object of [`InformationObjects::objects`].
+    Object(ObjectId),
+    /// An object set of [`InformationObjects::object_sets`].
+    ObjectSet(ObjectSetId),
     /// A setting that could not be resolved, as the syntax tree has it.
     /// The `unresolved` of the object tells why.
     Unresolved(ast::Value),
@@ -287,56 +392,73 @@ pub struct ObjectSet {
     pub place: Option<Place>,
     /// Its class, as that of an object.
     pub class: Name,
-    pub objects: Vec<Object>,
+    /// Its objects, of [`InformationObjects::objects`], each once: an
+    /// object named twice, or two objects that are surely the same, are
+    /// one.
+    pub objects: Vec<ObjectId>,
     /// Whether it, or a set in it, has an extension marker.
     pub extensible: bool,
-    /// What of it could not be resolved, also in its objects.
+    /// What of it could not be resolved, and the objects and sets in it
+    /// that are not.
     pub unresolved: Vec<Unresolved>,
 }
 
 impl ObjectSet {
-    /// Whether all of it is resolved.
+    /// Whether all of it is resolved, with its objects.
     pub fn is_resolved(&self) -> bool {
         self.unresolved.is_empty()
     }
 }
 
 // ----------------------------------------------------------------------
-// Looking up names in the syntax tree
+// What the builder keeps of each object and set, to compare them
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Section {
-    Type,
-    Value,
-    Object,
-    ObjectSet,
-    Class,
+/// What is told of an object beside what the view has of it.
+#[derive(Debug, Clone, Default)]
+struct Meta {
+    /// What tells it from an object that is not the same, if it is
+    /// resolved: two objects of one class with the same key are the
+    /// same.
+    key: Option<u32>,
+    /// How deep the objects in it are, it counting as one.
+    depth: usize,
+    /// Of each setting, in the order of the settings.
+    settings: Vec<SettingMeta>,
 }
 
-impl Section {
-    fn what(self) -> &'static str {
-        match self {
-            Section::Type => "a type",
-            Section::Value => "a value",
-            Section::Object => "an object",
-            Section::ObjectSet => "an object set",
-            Section::Class => "a class",
-        }
-    }
+#[derive(Debug, Clone, Copy, Default)]
+struct SettingMeta {
+    /// The module the setting is written in, where the names in it are
+    /// looked up.
+    module: usize,
+    /// What tells it from a setting that is not the same.
+    key: Option<u32>,
+    /// Whether two settings with different keys are surely different,
+    /// as two integers are.
+    atomic: bool,
 }
 
-/// Where a name is found.
-enum Found {
-    At(usize, usize),
-    /// Imported from a module that is not in the input, which may well
-    /// have it.
-    Elsewhere(String),
-    /// Not defined, and not imported or imported from a module of the
-    /// input that does not have it.
-    Nowhere,
+#[derive(Debug, Clone, Copy, Default)]
+struct SetMeta {
+    key: Option<u32>,
+    /// How deep the objects of the set are.
+    depth: usize,
 }
+
+/// What a comparison of two objects tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Same,
+    Different,
+    /// The compiler can not tell.
+    Unknown,
+}
+
+// ----------------------------------------------------------------------
+// Reading values
 
 /// What a value field takes, as its type tells.
+#[derive(Debug)]
 enum Simple {
     Boolean,
     Integer {
@@ -362,6 +484,11 @@ impl Simple {
             Simple::Null => "NULL",
             Simple::Other(name) => name.as_deref().unwrap_or("its type"),
         }
+    }
+
+    /// Whether it is an OBJECT IDENTIFIER or a RELATIVE-OID.
+    fn is_object_identifier(&self) -> bool {
+        matches!(self, Simple::Other(Some(name)) if name == "OBJECT IDENTIFIER" || name == "RELATIVE-OID")
     }
 }
 
@@ -397,22 +524,39 @@ struct Context {
     owner: String,
 }
 
+/// What is resolved once, in an order in which each comes after what it
+/// names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Item {
     Object(usize, usize),
     ObjectSet(usize, usize),
+    /// The default of an object field or an object-set field: module,
+    /// class, field.
     Default(usize, usize, usize),
 }
+
+/// A default of a field, resolved, and what of it is not.
+type Default = (Setting, SettingMeta, Vec<Unresolved>);
 
 struct Builder<'a> {
     modules: &'a [Module],
     compiler: &'a Compiler,
     files: Option<&'a [String]>,
-    objects: HashMap<(usize, usize), Object>,
-    sets: HashMap<(usize, usize), ObjectSet>,
-    defaults: HashMap<(usize, usize, usize), (Setting, Vec<Unresolved>)>,
-    /// What is being resolved, to tell a cycle.
-    stack: Vec<(Item, String)>,
+    lookup: Lookup,
+    objects: Vec<Object>,
+    meta: Vec<Meta>,
+    sets: Vec<ObjectSet>,
+    set_meta: Vec<SetMeta>,
+    named_objects: HashMap<(usize, usize), ObjectId>,
+    named_sets: HashMap<(usize, usize), ObjectSetId>,
+    defaults: HashMap<(usize, usize, usize), Default>,
+    simple: HashMap<(usize, usize, usize), Rc<Simple>>,
+    /// The keys of objects, settings and sets, each by a number.
+    keys: HashMap<String, u32>,
+    /// How many objects the sets may still have, in all.
+    flattened: usize,
+    /// How many steps of comparing objects are left.
+    compared: usize,
     /// The warnings of what is being resolved.
     warnings: Vec<Warning>,
     /// The warnings of each object, set and default, told in the order
@@ -431,47 +575,70 @@ pub(crate) fn build(
         modules,
         compiler,
         files: compiler.files.as_deref(),
-        objects: HashMap::new(),
-        sets: HashMap::new(),
+        lookup: Lookup::new(modules),
+        objects: Vec::new(),
+        meta: Vec::new(),
+        sets: Vec::new(),
+        set_meta: Vec::new(),
+        named_objects: HashMap::new(),
+        named_sets: HashMap::new(),
         defaults: HashMap::new(),
-        stack: Vec::new(),
+        simple: HashMap::new(),
+        keys: HashMap::new(),
+        flattened: FLATTENED,
+        compared: COMPARED,
         warnings: Vec::new(),
         told: HashMap::new(),
     };
 
-    // What others name first, so that nothing is followed far.
+    builder.reserve();
+
+    // What others name first, so that each is resolved once and nothing
+    // is followed far.
     for item in builder.order()? {
         match item {
-            Item::Object(m, o) => {
-                builder.named_object(m, o, 0)?;
+            Item::Object(m, o) => builder.named_object(m, o)?,
+            Item::ObjectSet(m, s) => builder.named_set(m, s)?,
+            Item::Default(m, c, f) => {
+                builder.default(m, c, f)?;
             }
-            Item::ObjectSet(m, s) => {
-                builder.named_set(m, s, 0)?;
-            }
-            Item::Default(..) => {}
         }
     }
 
     let mut classes = Vec::new();
-    let mut objects = Vec::new();
-    let mut object_sets = Vec::new();
+    let mut names = Names::default();
     // The order the warnings are told in: that of the assignments.
     let mut items = Vec::new();
 
     for (m, module) in modules.iter().enumerate() {
         for (c, class) in module.object_classes.iter().enumerate() {
-            classes.push(builder.object_class(m, c)?);
-            items.extend((0..class.fields.len()).map(|f| Item::Default(m, c, f)));
+            let class = builder.object_class(m, c, class)?;
+
+            names
+                .classes
+                .entry(class.name.clone())
+                .or_insert(classes.len());
+            classes.push(class);
+            items
+                .extend((0..module.object_classes[c].fields.len()).map(|f| Item::Default(m, c, f)));
         }
 
         for o in 0..module.objects.len() {
-            objects.push(builder.named_object(m, o, 0)?);
+            let id = builder.named_objects[&(m, o)];
+
+            names
+                .objects
+                .entry(Name::new(&module.name, &module.objects[o].name))
+                .or_insert(id);
             items.push(Item::Object(m, o));
         }
 
         for s in 0..module.object_sets.len() {
-            if let Some(set) = builder.named_set(m, s, 0)? {
-                object_sets.push(set);
+            if let Some(id) = builder.named_sets.get(&(m, s)) {
+                names
+                    .sets
+                    .entry(Name::new(&module.name, &module.object_sets[s].name))
+                    .or_insert(*id);
                 items.push(Item::ObjectSet(m, s));
             }
         }
@@ -491,53 +658,28 @@ pub(crate) fn build(
     Ok((
         InformationObjects {
             classes,
-            objects,
-            object_sets,
+            objects: builder.objects,
+            object_sets: builder.sets,
+            names,
         },
         warnings,
     ))
 }
 
-fn capitalize(text: &str) -> String {
+/// `text` with its first letter in lower case, to be told after
+/// something else.
+fn lower(text: &str) -> String {
     let mut chars = text.chars();
 
     match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        Some(first) => first.to_lowercase().collect::<String>() + chars.as_str(),
         None => String::new(),
     }
-}
-
-/// `[a-z][a-zA-Z0-9]*(-[a-zA-Z0-9]+)*`
-fn is_identifier(text: &str) -> bool {
-    text.starts_with(|c: char| c.is_ascii_lowercase())
-        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        && !text.ends_with('-')
-        && !text.contains("--")
 }
 
 /// The classes of X.681 Annex A, which the compiler does not define.
 fn is_builtin_class(name: &str) -> bool {
     matches!(name, "TYPE-IDENTIFIER" | "ABSTRACT-SYNTAX")
-}
-
-/// The restricted character string types (X.680 41).
-fn is_string_type(name: &str) -> bool {
-    matches!(
-        name,
-        "BMPString"
-            | "GeneralString"
-            | "GraphicString"
-            | "IA5String"
-            | "ISO646String"
-            | "NumericString"
-            | "PrintableString"
-            | "T61String"
-            | "TeletexString"
-            | "UTF8String"
-            | "UniversalString"
-            | "VideotexString"
-            | "VisibleString"
-    )
 }
 
 fn integer_of(number: &serde_json::Number) -> Option<i128> {
@@ -575,114 +717,109 @@ fn in_constraint(number: i128, values: &[ast::Value]) -> Option<bool> {
     Some(within)
 }
 
-/// A tree without the places in it, to compare what is written in two
-/// places.
-fn without_places(tree: Json) -> Json {
+/// A tree without the places and the pragmas in it, to compare what is
+/// written in two places.
+fn without_places(tree: &mut Json) {
     match tree {
-        Json::Object(map) => Json::Object(
-            map.into_iter()
-                .filter(|(key, _)| key != "location")
-                .map(|(key, value)| (key, without_places(value)))
-                .collect(),
-        ),
-        Json::Array(items) => Json::Array(items.into_iter().map(without_places).collect()),
-        other => other,
+        Json::Object(map) => {
+            map.remove("location");
+            map.remove("pragmas");
+            map.values_mut().for_each(without_places);
+        }
+        Json::Array(items) => items.iter_mut().for_each(without_places),
+        _ => {}
     }
 }
 
-/// What tells an object from another that is not the same: what each
-/// of its settings is, of a class. Two objects that are the same are one
-/// in a set, as an object given twice is.
-fn content_key(object: &Object) -> Json {
-    Json::Array(vec![
-        Json::from(object.class.module.as_str()),
-        Json::from(object.class.name.as_str()),
-        Json::Array(
-            object
-                .settings
+/// Whether a tree names something, as a value by reference does, which
+/// would be another thing in another module.
+fn has_names(tree: &Json) -> bool {
+    match tree {
+        Json::Object(map) => {
+            matches!(
+                map.get("kind").and_then(Json::as_str),
+                Some(
+                    "Identifier" | "Object" | "ObjectSet" | "UnresolvedObject" | "UnsupportedValue"
+                )
+            ) || map.values().any(has_names)
+        }
+        Json::Array(items) => items.iter().any(has_names),
+        _ => false,
+    }
+}
+
+/// The arcs of the OBJECT IDENTIFIERs that X.660 names, under the root
+/// and under its first two arcs (X.680 32.3).
+fn named_arc(above: &[u128], name: &str) -> Option<u128> {
+    let number = match (above, name) {
+        ([], "itu-t" | "ccitt") => 0,
+        ([], "iso") => 1,
+        ([], "joint-iso-itu-t" | "joint-iso-ccitt") => 2,
+        ([0], "recommendation") => 0,
+        ([0], "question") => 1,
+        ([0], "administration") => 2,
+        ([0], "network-operator") => 3,
+        ([0], "identified-organization") => 4,
+        ([1], "standard") => 0,
+        ([1], "registration-authority") => 1,
+        ([1], "member-body") => 2,
+        ([1], "identified-organization") => 3,
+        _ => return None,
+    };
+
+    Some(number)
+}
+
+/// A value as a person writes it, as a message tells it.
+fn notation(value: &ast::Value) -> String {
+    let components = |items: &[ast::Value]| {
+        items.iter().all(|item| {
+            matches!(
+                item,
+                ast::Value::Number(_) | ast::Value::Identifier(_) | ast::Value::NamedValue(..)
+            )
+        })
+    };
+
+    match value {
+        ast::Value::Number(number) => number.to_string(),
+        ast::Value::Bool(true) => "TRUE".to_string(),
+        ast::Value::Bool(false) => "FALSE".to_string(),
+        ast::Value::Str(text) => format!("\"{}\"", text.replace('"', "\"\"")),
+        ast::Value::Identifier(name) => name.clone(),
+        ast::Value::BinaryString(bits) => format!("'{bits}'B"),
+        ast::Value::HexString(digits) => format!("'{}'H", digits.to_uppercase()),
+        ast::Value::Null => "NULL".to_string(),
+        ast::Value::PlusInfinity => "PLUS-INFINITY".to_string(),
+        ast::Value::MinusInfinity => "MINUS-INFINITY".to_string(),
+        ast::Value::NotANumber => "NOT-A-NUMBER".to_string(),
+        ast::Value::List(items) if items.is_empty() => "{ }".to_string(),
+        ast::Value::List(items) if components(items) => {
+            let items: Vec<String> = items
                 .iter()
-                .map(|setting| {
-                    Json::Array(vec![
-                        Json::from(setting.field.as_str()),
-                        setting_key(&setting.setting),
-                    ])
+                .map(|item| match item {
+                    ast::Value::NamedValue(name, number) => format!("{name}({})", notation(number)),
+                    other => notation(other),
                 })
-                .collect(),
-        ),
-    ])
-}
+                .collect();
 
-fn setting_key(setting: &Setting) -> Json {
-    let type_key = |type_: &Type| without_places(type_.to_tree());
-
-    match setting {
-        Setting::Type(TypeSetting::Reference(name)) => {
-            serde_json::json!(["reference", name.module, name.name])
+            format!("{{ {} }}", items.join(" "))
         }
-        Setting::Type(TypeSetting::ReferenceWith { type_, .. })
-        | Setting::Type(TypeSetting::Other(type_)) => {
-            serde_json::json!(["type", setting_reference(setting), type_key(type_)])
+        ast::Value::List(items) => {
+            let items: Vec<String> = items.iter().map(notation).collect();
+
+            format!("{{ {} }}", items.join(", "))
         }
-        Setting::Value(value) => serde_json::json!(["value", value_key(value)]),
-        Setting::Object(object) => serde_json::json!(["object", content_key(object)]),
-        Setting::ObjectSet(set) => serde_json::json!([
-            "set",
-            set.extensible,
-            set.objects.iter().map(content_key).collect::<Vec<_>>()
-        ]),
-        Setting::Unresolved(value) => {
-            serde_json::json!(["unresolved", without_places(value.to_tree())])
+        ast::Value::NamedValue(name, value) => format!("{name} : {}", notation(value)),
+        ast::Value::SequenceValue(members) => {
+            let members: Vec<String> = members
+                .iter()
+                .map(|(name, value)| format!("{name} {}", notation(value)))
+                .collect();
+
+            format!("{{ {} }}", members.join(", "))
         }
-    }
-}
-
-fn setting_reference(setting: &Setting) -> Json {
-    match setting {
-        Setting::Type(type_) => match type_.reference() {
-            Some(name) => serde_json::json!([name.module, name.name]),
-            None => Json::Null,
-        },
-        _ => Json::Null,
-    }
-}
-
-/// What tells a value from another, which is the value of a UNIQUE
-/// field told of.
-fn value_key(value: &SettingValue) -> Json {
-    match value {
-        SettingValue::Boolean(value) => serde_json::json!(["boolean", value]),
-        SettingValue::Integer(number) => serde_json::json!(["integer", number.to_string()]),
-        SettingValue::Enumerated(name) => serde_json::json!(["enumerated", name]),
-        SettingValue::String(text) => serde_json::json!(["string", text]),
-        SettingValue::Null => serde_json::json!(["null"]),
-        SettingValue::Other(value) => serde_json::json!(["other", without_places(value.to_tree())]),
-    }
-}
-
-/// How a value is told in a message.
-fn describe(raw: &Raw) -> String {
-    match raw {
-        Raw::Bool(true) => "TRUE".to_string(),
-        Raw::Bool(false) => "FALSE".to_string(),
-        Raw::Int(Some(number)) => number.to_string(),
-        Raw::Int(None) => "an integer".to_string(),
-        Raw::Float => "a real number".to_string(),
-        Raw::Text(text) => format!("\"{text}\""),
-        Raw::Word(word) => format!("'{word}'"),
-        Raw::Null => "NULL".to_string(),
-        Raw::Other(_) => "a value".to_string(),
-    }
-}
-
-fn describe_value(value: &SettingValue) -> String {
-    match value {
-        SettingValue::Boolean(true) => "TRUE".to_string(),
-        SettingValue::Boolean(false) => "FALSE".to_string(),
-        SettingValue::Integer(number) => number.to_string(),
-        SettingValue::Enumerated(name) => name.clone(),
-        SettingValue::String(text) => format!("\"{text}\""),
-        SettingValue::Null => "NULL".to_string(),
-        SettingValue::Other(value) => value.to_tree().to_string(),
+        _ => "a value".to_string(),
     }
 }
 
@@ -712,9 +849,61 @@ fn raw_of_value(value: &ast::Value) -> Raw {
     }
 }
 
+/// How a value is told in a message.
+fn describe(raw: &Raw) -> String {
+    match raw {
+        Raw::Bool(true) => "TRUE".to_string(),
+        Raw::Bool(false) => "FALSE".to_string(),
+        Raw::Int(Some(number)) => number.to_string(),
+        Raw::Int(None) => "an integer".to_string(),
+        Raw::Float => "a real number".to_string(),
+        Raw::Text(text) => format!("\"{text}\""),
+        Raw::Word(word) => format!("'{word}'"),
+        Raw::Null => "NULL".to_string(),
+        Raw::Other(_) => "a value".to_string(),
+    }
+}
+
+/// A type with no more than a name, and the name of a module for it.
+fn is_plain(type_: &Type) -> bool {
+    let common = ast::Common {
+        module_name: type_.common.module_name.clone(),
+        ..ast::Common::default()
+    };
+
+    type_.common == common
+}
+
+/// The built-in type a type is, as far as it tells, to tell two types
+/// apart: types of two such kinds are surely different.
+fn kind_of(type_: &Type) -> Option<&str> {
+    let name = match &type_.body {
+        Body::Builtin(name) | Body::Referenced(name) => name.as_str(),
+        Body::Integer(_) => "INTEGER",
+        Body::BitString(_) => "BIT STRING",
+        Body::Enumerated(_) => "ENUMERATED",
+        Body::Sequence(_) => "SEQUENCE",
+        Body::Set(_) => "SET",
+        Body::Choice(_) => "CHOICE",
+        Body::SequenceOf(..) => "SEQUENCE OF",
+        Body::SetOf(..) => "SET OF",
+        Body::AnyDefinedBy(..) => return None,
+    };
+
+    match name {
+        "ANY" | "OpenType" => None,
+        // Names of the same type (X.680 41.1).
+        "ISO646String" => Some("VisibleString"),
+        "T61String" => Some("TeletexString"),
+        name if crate::compile::is_x680_type_name(name) => Some(name),
+        _ => None,
+    }
+}
+
 impl Classes for Builder<'_> {
     fn class(&self, module: usize, name: &str) -> Option<(usize, &ast::ObjectClassAssignment)> {
-        self.find_class(module, name)
+        self.lookup
+            .at(module, Section::Class, name)
             .map(|(m, c)| (m, &self.modules[m].object_classes[c]))
     }
 }
@@ -723,51 +912,8 @@ impl<'a> Builder<'a> {
     // ------------------------------------------------------------------
     // Names and places
 
-    fn module_index(&self, name: &str) -> Option<usize> {
-        self.modules.iter().position(|module| module.name == name)
-    }
-
-    fn position(&self, module: usize, section: Section, name: &str) -> Option<usize> {
-        let module = &self.modules[module];
-
-        match section {
-            Section::Type => module.types.iter().position(|t| t.name == name),
-            Section::Value => module.values.iter().position(|v| v.name == name),
-            Section::Object => module.objects.iter().position(|o| o.name == name),
-            Section::ObjectSet => module.object_sets.iter().position(|s| s.name == name),
-            Section::Class => module.object_classes.iter().position(|c| c.name == name),
-        }
-    }
-
-    /// Where `name` is, as seen from `module`, through its imports.
     fn find(&self, module: usize, name: &str, section: Section) -> Found {
-        let mut module = module;
-        let mut through = Vec::new();
-
-        loop {
-            if let Some(index) = self.position(module, section, name) {
-                return Found::At(module, index);
-            }
-
-            if through.contains(&module) {
-                return Found::Nowhere;
-            }
-
-            through.push(module);
-
-            let Some(import) = self.modules[module]
-                .imports
-                .iter()
-                .find(|import| import.symbols.iter().any(|symbol| symbol == name))
-            else {
-                return Found::Nowhere;
-            };
-
-            match self.module_index(&import.module) {
-                Some(from) => module = from,
-                None => return Found::Elsewhere(import.module.clone()),
-            }
-        }
+        self.lookup.find(module, section, name)
     }
 
     /// What else than `section` a name is, if it is found.
@@ -837,91 +983,119 @@ impl<'a> Builder<'a> {
 
     /// The class `name`, as seen from `module`.
     fn find_class(&self, module: usize, name: &str) -> Option<(usize, usize)> {
-        match self.find(module, name, Section::Class) {
-            Found::At(m, c) => Some((m, c)),
-            _ => None,
+        self.lookup.at(module, Section::Class, name)
+    }
+
+    fn intern(&mut self, key: String) -> u32 {
+        let next = self.keys.len() as u32;
+
+        *self.keys.entry(key).or_insert(next)
+    }
+
+    // ------------------------------------------------------------------
+    // The objects and sets that have names, and the order they are
+    // resolved in
+
+    /// A place in the view for each object assignment and object-set
+    /// assignment, in the order of the assignments, filled once each is
+    /// resolved.
+    fn reserve(&mut self) {
+        for (m, module) in self.modules.iter().enumerate() {
+            for (o, assignment) in module.objects.iter().enumerate() {
+                let id = ObjectId(self.objects.len());
+
+                self.objects.push(Object {
+                    name: Some(Name::new(&module.name, &assignment.name)),
+                    place: self.place(assignment.location),
+                    class: Name::new(&module.name, &assignment.class_name),
+                    settings: Vec::new(),
+                    unresolved: Vec::new(),
+                });
+                self.meta.push(Meta::default());
+                self.named_objects.insert((m, o), id);
+            }
+
+            for (s, assignment) in module.object_sets.iter().enumerate() {
+                if self.is_value_set(m, s) {
+                    continue;
+                }
+
+                let id = ObjectSetId(self.sets.len());
+
+                self.sets.push(ObjectSet {
+                    name: Some(Name::new(&module.name, &assignment.name)),
+                    place: self.place(assignment.location),
+                    class: Name::new(&module.name, &assignment.class_name),
+                    objects: Vec::new(),
+                    extensible: false,
+                    unresolved: Vec::new(),
+                });
+                self.set_meta.push(SetMeta::default());
+                self.named_sets.insert((m, s), id);
+            }
         }
     }
 
-    // ------------------------------------------------------------------
-    // Cycles
+    fn push_object(&mut self, object: Object, meta: Meta) -> ObjectId {
+        self.objects.push(object);
+        self.meta.push(meta);
 
-    fn enter(&mut self, item: Item, name: String, context: &Context) -> Result<(), String> {
-        let Some(start) = self.stack.iter().position(|(i, _)| *i == item) else {
-            self.stack.push((item, name));
-
-            return Ok(());
-        };
-        let names: Vec<String> = self.stack[start + 1..]
-            .iter()
-            .map(|(_, name)| format!("'{name}'"))
-            .collect();
-        let through = match names.len() {
-            0 => String::new(),
-            1 => format!(", through {}", names[0]),
-            _ => format!(
-                ", through {} and {}",
-                names[..names.len() - 1].join(", "),
-                names[names.len() - 1]
-            ),
-        };
-        let (what, refers) = match item {
-            Item::Object(..) => ("Object", "refers to itself"),
-            Item::ObjectSet(..) => ("Object set", "contains itself"),
-            Item::Default(..) => ("The default of field", "refers to itself"),
-        };
-
-        Err(format!(
-            "{what} '{}' in module '{}' {refers}{through}{}.",
-            self.stack[start].1,
-            self.modules[context.module].name,
-            self.place_text(context.location)
-        ))
+        ObjectId(self.objects.len() - 1)
     }
 
-    fn leave(&mut self) {
-        self.stack.pop();
-    }
+    fn push_set(&mut self, set: ObjectSet, meta: SetMeta) -> ObjectSetId {
+        self.sets.push(set);
+        self.set_meta.push(meta);
 
-    // ------------------------------------------------------------------
-    // The names objects and sets have of one another
+        ObjectSetId(self.sets.len() - 1)
+    }
 
     /// Whether object-set assignment `s` of module `m` is a set of values
     /// of a type, as `Codes MY-INT ::= { 1 | 2 }`.
     fn is_value_set(&self, m: usize, s: usize) -> bool {
-        self.find_class_of_set(m, s).is_none()
-            && matches!(
-                self.find(m, &self.modules[m].object_sets[s].class_name, Section::Type),
-                Found::At(..)
-            )
+        let class_name = &self.modules[m].object_sets[s].class_name;
+
+        self.find_class(m, class_name).is_none()
+            && matches!(self.find(m, class_name, Section::Type), Found::At(..))
+    }
+
+    /// The sections a member of a set that is a name is looked up in, in
+    /// turn: a set first if its name is upper case, as names of sets are.
+    fn member_sections(name: &str) -> [Section; 2] {
+        match name.starts_with(|c: char| c.is_ascii_uppercase()) {
+            true => [Section::ObjectSet, Section::Object],
+            false => [Section::Object, Section::ObjectSet],
+        }
     }
 
     /// The object or the set a member of a set names, as seen from
-    /// `module`: a set first if its name is upper case, as names of sets
-    /// are.
+    /// `module`.
     fn member_item(&self, module: usize, name: &str) -> Option<Item> {
-        let sections = match name.starts_with(|c: char| c.is_ascii_uppercase()) {
-            true => [Section::ObjectSet, Section::Object],
-            false => [Section::Object, Section::ObjectSet],
-        };
-
-        sections
-            .into_iter()
-            .find_map(|section| match self.find(module, name, section) {
+        Self::member_sections(name).into_iter().find_map(|section| {
+            match self.find(module, name, section) {
                 Found::At(m, o) if section == Section::Object => Some(Item::Object(m, o)),
                 Found::At(m, s) if !self.is_value_set(m, s) => Some(Item::ObjectSet(m, s)),
                 _ => None,
-            })
+            }
+        })
     }
 
-    /// The objects and sets an object names, in its settings, in the
-    /// objects written in it and in the defaults of its class.
+    /// Whether the default of field `f` of class `c` of module `m` is
+    /// resolved as an item of its own: that of an object field or an
+    /// object-set field, which may name objects and sets.
+    fn is_default_item(&self, m: usize, c: usize, f: usize) -> bool {
+        let field = &self.modules[m].object_classes[c].fields[f];
+
+        field.default.is_some() && matches!(field.kind(), FieldKind::Object | FieldKind::ObjectSet)
+    }
+
+    /// The objects, sets and defaults an object names, in its settings,
+    /// in the objects written in it and as the defaults of its class.
     fn object_names(
         &self,
         value: &ast::Value,
         class: Option<(usize, usize)>,
         module: usize,
-        defaults: &mut HashSet<(usize, usize, usize)>,
         out: &mut Vec<Item>,
     ) {
         match value {
@@ -940,21 +1114,21 @@ impl<'a> Builder<'a> {
                     .iter()
                     .enumerate()
                 {
-                    let (setting, module) = match fields.iter().find(|g| g.name == field.name) {
-                        Some(given) => (&given.setting, module),
-                        None => match &field.default {
-                            Some(default) if defaults.insert((cm, cc, f)) => (default, cm),
-                            _ => continue,
-                        },
+                    let Some(given) = fields.iter().find(|g| g.name == field.name) else {
+                        if self.is_default_item(cm, cc, f) {
+                            out.push(Item::Default(cm, cc, f));
+                        }
+
+                        continue;
                     };
                     let class = self.field_class(cm, cc, f);
 
-                    match (field.kind(), setting) {
-                        (FieldKind::Object, _) => {
-                            self.object_names(setting, class, module, defaults, out);
+                    match (field.kind(), &given.setting) {
+                        (FieldKind::Object, setting) => {
+                            self.object_names(setting, class, module, out);
                         }
                         (FieldKind::ObjectSet, ast::Value::ObjectSet(members)) => {
-                            self.set_names(members, class, module, defaults, out);
+                            self.set_names(members, class, module, out);
                         }
                         _ => {}
                     }
@@ -964,25 +1138,61 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The objects and sets the members of a set name.
+    /// The objects, sets and defaults the members of a set name.
     fn set_names(
         &self,
         members: &[ast::Value],
         class: Option<(usize, usize)>,
         module: usize,
-        defaults: &mut HashSet<(usize, usize, usize)>,
         out: &mut Vec<Item>,
     ) {
         for member in members {
             match member {
                 ast::Value::Str(name) => out.extend(self.member_item(module, name)),
-                ast::Value::Object(_) => self.object_names(member, class, module, defaults, out),
+                ast::Value::Object(_) => self.object_names(member, class, module, out),
                 _ => {}
             }
         }
     }
 
-    /// The object assignments and object-set assignments, in an order in
+    /// What an item names.
+    fn names_of(&self, item: Item) -> Vec<Item> {
+        let mut names = Vec::new();
+
+        match item {
+            Item::Object(m, o) => {
+                let object = &self.modules[m].objects[o];
+                let class = self.find_class(m, &object.class_name);
+
+                self.object_names(&object.object, class, m, &mut names);
+            }
+            Item::ObjectSet(m, s) => {
+                let set = &self.modules[m].object_sets[s];
+                let class = self.find_class(m, &set.class_name);
+
+                self.set_names(&set.members, class, m, &mut names);
+            }
+            Item::Default(m, c, f) => {
+                let field = &self.modules[m].object_classes[c].fields[f];
+                let class = self.field_class(m, c, f);
+
+                match (field.kind(), &field.default) {
+                    (FieldKind::Object, Some(value)) => {
+                        self.object_names(value, class, m, &mut names)
+                    }
+                    (FieldKind::ObjectSet, Some(ast::Value::ObjectSet(members))) => {
+                        self.set_names(members, class, m, &mut names)
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        names
+    }
+
+    /// The object assignments, the object-set assignments and the
+    /// defaults of object fields and object-set fields, in an order in
     /// which each comes after those it names, or an error if one names
     /// itself, through others or not.
     fn order(&self) -> Result<Vec<Item>, String> {
@@ -992,9 +1202,19 @@ impl<'a> Builder<'a> {
             items.extend((0..module.objects.len()).map(|o| Item::Object(m, o)));
             items.extend(
                 (0..module.object_sets.len())
-                    .filter(|s| !self.is_value_set(m, *s))
+                    .filter(|s| self.named_sets.contains_key(&(m, *s)))
                     .map(|s| Item::ObjectSet(m, s)),
             );
+        }
+
+        for (m, module) in self.modules.iter().enumerate() {
+            for (c, class) in module.object_classes.iter().enumerate() {
+                items.extend(
+                    (0..class.fields.len())
+                        .filter(|f| self.is_default_item(m, c, *f))
+                        .map(|f| Item::Default(m, c, f)),
+                );
+            }
         }
 
         let ids: HashMap<Item, usize> = items
@@ -1005,26 +1225,7 @@ impl<'a> Builder<'a> {
         let edges: Vec<Vec<usize>> = items
             .iter()
             .map(|item| {
-                let mut names = Vec::new();
-                let defaults = &mut HashSet::new();
-
-                match *item {
-                    Item::Object(m, o) => {
-                        let object = &self.modules[m].objects[o];
-                        let class = self.find_class(m, &object.class_name);
-
-                        self.object_names(&object.object, class, m, defaults, &mut names);
-                    }
-                    Item::ObjectSet(m, s) => {
-                        let set = &self.modules[m].object_sets[s];
-                        let class = self.find_class(m, &set.class_name);
-
-                        self.set_names(&set.members, class, m, defaults, &mut names);
-                    }
-                    Item::Default(..) => {}
-                }
-
-                names
+                self.names_of(*item)
                     .iter()
                     .filter_map(|name| ids.get(name).copied())
                     .collect()
@@ -1068,11 +1269,12 @@ impl<'a> Builder<'a> {
         Ok(order)
     }
 
-    /// The error of a group of objects and sets that name one another,
-    /// told from the first of them, through the others on the way back
-    /// to it.
+    /// The error of a group of objects, sets and defaults that name one
+    /// another, told from the first of them, through the objects and
+    /// sets on the way back to it.
     fn cycle_error(&self, items: &[Item], edges: &[Vec<usize>], cycle: &[usize]) -> String {
         let start = cycle[0];
+        let group: HashSet<usize> = cycle.iter().copied().collect();
         // The shortest way from the first back to it, within the group.
         let mut from: HashMap<usize, usize> = HashMap::new();
         let mut queue = std::collections::VecDeque::from([start]);
@@ -1085,7 +1287,7 @@ impl<'a> Builder<'a> {
                     break 'search;
                 }
 
-                if cycle.contains(&target) && !from.contains_key(&target) {
+                if group.contains(&target) && !from.contains_key(&target) {
                     from.insert(target, node);
                     queue.push_back(target);
                 }
@@ -1104,10 +1306,16 @@ impl<'a> Builder<'a> {
         let name = |item: Item| match item {
             Item::Object(m, o) => self.modules[m].objects[o].name.clone(),
             Item::ObjectSet(m, s) => self.modules[m].object_sets[s].name.clone(),
-            Item::Default(..) => String::new(),
+            Item::Default(m, c, f) => {
+                let class = &self.modules[m].object_classes[c];
+
+                format!("{}.{}", class.name, class.fields[f].name)
+            }
         };
+        // The objects and sets on the way, which are what is written.
         let names: Vec<String> = way
             .iter()
+            .filter(|id| !matches!(items[**id], Item::Default(..)))
             .map(|id| format!("'{}'", name(items[*id])))
             .collect();
         let through = match names.len() {
@@ -1137,7 +1345,16 @@ impl<'a> Builder<'a> {
                 m,
                 self.modules[m].object_sets[s].location,
             ),
-            Item::Default(m, ..) => ("", "", m, None),
+            Item::Default(m, c, f) => {
+                let class = &self.modules[m].object_classes[c];
+
+                (
+                    "The default of field",
+                    "refers to itself",
+                    m,
+                    class.fields[f].location.or(class.location),
+                )
+            }
         };
 
         format!(
@@ -1151,17 +1368,24 @@ impl<'a> Builder<'a> {
     // ------------------------------------------------------------------
     // Classes
 
-    fn object_class(&mut self, m: usize, c: usize) -> Result<ObjectClass, String> {
-        let class = &self.modules[m].object_classes[c];
+    fn object_class(
+        &mut self,
+        m: usize,
+        c: usize,
+        class: &'a ast::ObjectClassAssignment,
+    ) -> Result<ObjectClass, String> {
         let mut fields = Vec::new();
         let mut unresolved = Vec::new();
 
         for (f, field) in class.fields.iter().enumerate() {
             let default = match field.default {
                 Some(_) => {
-                    let (setting, problems) = self.default(m, c, f, 0)?;
+                    let (setting, _, problems) = self.default(m, c, f)?;
 
-                    unresolved.extend(problems);
+                    unresolved.extend(problems.into_iter().map(|problem| Unresolved {
+                        reason: format!("the default of '{}': {}", field.name, problem.reason),
+                        place: problem.place,
+                    }));
 
                     Some(setting)
                 }
@@ -1193,57 +1417,28 @@ impl<'a> Builder<'a> {
 
     /// The default of field `f` of class `c` of module `m`, resolved
     /// once, and what of it is not.
-    fn default(
-        &mut self,
-        m: usize,
-        c: usize,
-        f: usize,
-        depth: usize,
-    ) -> Result<(Setting, Vec<Unresolved>), String> {
+    fn default(&mut self, m: usize, c: usize, f: usize) -> Result<Default, String> {
         if let Some(default) = self.defaults.get(&(m, c, f)) {
             return Ok(default.clone());
         }
 
-        let class = &self.modules[m].object_classes[c];
+        let modules = self.modules;
+        let class = &modules[m].object_classes[c];
         let field = &class.fields[f];
         let context = Context {
             module: m,
             location: field.location.or(class.location),
-            owner: format!(
-                "class '{}' in module '{}'",
-                class.name, self.modules[m].name
-            ),
+            owner: format!("class '{}' in module '{}'", class.name, modules[m].name),
         };
         let subject = format!("The default of field '{}' of {}", field.name, context.owner);
-        let value = field
-            .default
-            .clone()
-            .unwrap_or(ast::Value::UnsupportedValue);
-        let text = field.source.default_text.clone();
-
-        self.enter(
-            Item::Default(m, c, f),
-            format!("{}.{}", class.name, field.name),
-            &context,
-        )?;
-
+        static UNSUPPORTED: ast::Value = ast::Value::UnsupportedValue;
+        let value = field.default.as_ref().unwrap_or(&UNSUPPORTED);
+        let text = field.source.default_text.as_deref();
         let mut problems = Vec::new();
-        let setting = self.telling(Item::Default(m, c, f), |builder| {
-            builder.setting(
-                &value,
-                text.as_deref(),
-                (m, c),
-                f,
-                &context,
-                &subject,
-                depth,
-                &mut problems,
-            )
-        });
-
-        self.leave();
-
-        let default = (setting?, problems);
+        let (setting, meta) = self.telling(Item::Default(m, c, f), |builder| {
+            builder.setting(value, text, (m, c), f, &context, &subject, &mut problems)
+        })?;
+        let default = (setting, meta, problems);
 
         self.defaults.insert((m, c, f), default.clone());
 
@@ -1253,38 +1448,30 @@ impl<'a> Builder<'a> {
     // ------------------------------------------------------------------
     // Objects
 
-    /// The object assignment `o` of module `m`.
-    fn named_object(&mut self, m: usize, o: usize, depth: usize) -> Result<Object, String> {
-        if let Some(object) = self.objects.get(&(m, o)) {
-            return Ok(object.clone());
-        }
-
-        let assignment = &self.modules[m].objects[o];
+    /// The object assignment `o` of module `m`, in its place.
+    fn named_object(&mut self, m: usize, o: usize) -> Result<(), String> {
+        let modules = self.modules;
+        let assignment = &modules[m].objects[o];
         let context = Context {
             module: m,
             location: assignment.location,
             owner: format!(
                 "object '{}' in module '{}'",
-                assignment.name, self.modules[m].name
+                assignment.name, modules[m].name
             ),
         };
-        let name = Name::new(&self.modules[m].name, &assignment.name);
-
-        self.enter(Item::Object(m, o), assignment.name.clone(), &context)?;
-
-        let object = self.telling(Item::Object(m, o), |builder| {
+        let name = Name::new(&modules[m].name, &assignment.name);
+        let (object, meta) = self.telling(Item::Object(m, o), |builder| {
             let class = builder.class_of(m, &assignment.class_name, &context);
 
-            builder.object(&assignment.object, class, Some(name), &context, depth + 1)
-        });
+            builder.object(&assignment.object, class, Some(name), &context)
+        })?;
+        let id = self.named_objects[&(m, o)];
 
-        self.leave();
+        self.objects[id.0] = object;
+        self.meta[id.0] = meta;
 
-        let object = object?;
-
-        self.objects.insert((m, o), object.clone());
-
-        Ok(object)
+        Ok(())
     }
 
     /// The class `name` of an object or a set, as seen from `module`, or
@@ -1322,12 +1509,11 @@ impl<'a> Builder<'a> {
     /// An object of `class`, as the syntax tree has it.
     fn object(
         &mut self,
-        value: &ast::Value,
+        value: &'a ast::Value,
         class: Result<(usize, usize), (Name, String)>,
         name: Option<Name>,
         context: &Context,
-        depth: usize,
-    ) -> Result<Object, String> {
+    ) -> Result<(Object, Meta), String> {
         let class_name = match &class {
             Ok(found) => self.class_name(*found),
             Err((name, _)) => name.clone(),
@@ -1339,26 +1525,23 @@ impl<'a> Builder<'a> {
             settings: Vec::new(),
             unresolved: Vec::new(),
         };
+        let mut meta = Meta {
+            key: None,
+            depth: 1,
+            settings: Vec::new(),
+        };
 
         let (m, c) = match class {
             Ok(found) => found,
             Err((_, reason)) => {
                 object.unresolved.push(self.unresolved(reason, context));
 
-                return Ok(object);
+                return Ok((object, meta));
             }
         };
 
-        if depth > DEPTH {
-            object.unresolved.push(self.unresolved(
-                format!("it is nested more than {DEPTH} levels deep"),
-                context,
-            ));
-
-            return Ok(object);
-        }
-
-        let class = &self.modules[m].object_classes[c];
+        let modules = self.modules;
+        let class = &modules[m].object_classes[c];
         let subject = capitalize(&context.owner);
 
         let fields = match value {
@@ -1370,7 +1553,7 @@ impl<'a> Builder<'a> {
                     .unresolved
                     .push(self.unresolved("it is nested too deep to be read".to_string(), context));
 
-                return Ok(object);
+                return Ok((object, meta));
             }
             ast::Value::UnresolvedObject(_) => {
                 let how = match class.syntax {
@@ -1388,28 +1571,29 @@ impl<'a> Builder<'a> {
                     context,
                 ));
 
-                return Ok(object);
+                return Ok((object, meta));
             }
             ast::Value::Identifier(other) => {
                 // An object that is another, `a OP ::= b`.
                 let mut problems = Vec::new();
-                let setting =
-                    self.object_by_name(other, (m, c), context, &subject, depth, &mut problems)?;
+                let (setting, _) =
+                    self.object_by_name(other, (m, c), context, &subject, &mut problems)?;
 
                 object.unresolved.extend(problems);
 
                 if let Setting::Object(other) = setting {
-                    object.settings = other.settings;
+                    object.settings = self.objects[other.0].settings.clone();
+                    meta = self.meta[other.0].clone();
                 }
 
-                return Ok(object);
+                return Ok((object, meta));
             }
             _ => {
                 object
                     .unresolved
                     .push(self.unresolved("it is not read".to_string(), context));
 
-                return Ok(object);
+                return Ok((object, meta));
             }
         };
 
@@ -1435,8 +1619,11 @@ impl<'a> Builder<'a> {
                 context,
             ));
 
-            return Ok(object);
+            return Ok((object, meta));
         }
+
+        // What each setting is as written, should it not be followed.
+        let mut written: Vec<&'a ast::Value> = Vec::new();
 
         for (f, field) in class.fields.iter().enumerate() {
             let given = fields.iter().find(|given| given.name == field.name);
@@ -1445,14 +1632,13 @@ impl<'a> Builder<'a> {
                 Some(given) => {
                     let subject = format!("Setting '{}' of {}", field.name, context.owner);
                     let mut problems = Vec::new();
-                    let setting = self.setting(
+                    let (setting, setting_meta) = self.setting(
                         &given.setting,
                         given.text.as_deref(),
                         (m, c),
                         f,
                         context,
                         &subject,
-                        depth,
                         &mut problems,
                     )?;
 
@@ -1462,9 +1648,11 @@ impl<'a> Builder<'a> {
                         setting,
                         from_default: false,
                     });
+                    meta.settings.push(setting_meta);
+                    written.push(&given.setting);
                 }
                 None if field.default.is_some() => {
-                    let (setting, problems) = self.default(m, c, f, depth)?;
+                    let (setting, setting_meta, problems) = self.default(m, c, f)?;
 
                     object
                         .unresolved
@@ -1477,6 +1665,8 @@ impl<'a> Builder<'a> {
                         setting,
                         from_default: true,
                     });
+                    meta.settings.push(setting_meta);
+                    written.push(field.default.as_ref().unwrap());
                 }
                 None if field.optional => {}
                 None => {
@@ -1497,7 +1687,81 @@ impl<'a> Builder<'a> {
             }
         }
 
-        Ok(object)
+        self.finish(&mut object, &mut meta, &written, context);
+
+        Ok((object, meta))
+    }
+
+    /// Tells how deep the objects in an object are, leaves out those
+    /// deeper than `DEPTH`, and gives it its key.
+    fn finish(
+        &mut self,
+        object: &mut Object,
+        meta: &mut Meta,
+        written: &[&ast::Value],
+        context: &Context,
+    ) {
+        let depth_of = |builder: &Self, setting: &Setting| match setting {
+            Setting::Object(id) => builder.meta[id.0].depth,
+            Setting::ObjectSet(id) => builder.set_meta[id.0].depth,
+            _ => 0,
+        };
+        let depth = 1 + object
+            .settings
+            .iter()
+            .map(|setting| depth_of(self, &setting.setting))
+            .max()
+            .unwrap_or(0);
+
+        meta.depth = depth;
+
+        if depth > DEPTH {
+            let mut cut = Vec::new();
+
+            for (index, setting) in object.settings.iter_mut().enumerate() {
+                if matches!(setting.setting, Setting::Object(_) | Setting::ObjectSet(_)) {
+                    setting.setting = Setting::Unresolved(written[index].clone());
+                    meta.settings[index].key = None;
+                    cut.push(format!("setting '{}': ", setting.field));
+                }
+            }
+
+            // What told of the objects and sets left out.
+            object.unresolved.retain(|problem| {
+                !cut.iter().any(|prefix| {
+                    problem
+                        .reason
+                        .strip_prefix(prefix.as_str())
+                        .is_some_and(|rest| rest.ends_with(" is not resolved"))
+                })
+            });
+
+            object.unresolved.push(self.unresolved(
+                format!(
+                    "it has objects in it more than {DEPTH} levels deep, which are not followed"
+                ),
+                context,
+            ));
+            meta.depth = 1;
+        }
+
+        meta.key = None;
+
+        if !object.is_resolved() {
+            return;
+        }
+
+        let mut key = format!("{}.{}", object.class.module, object.class.name);
+
+        for (setting, setting_meta) in object.settings.iter().zip(&meta.settings) {
+            let Some(setting_key) = setting_meta.key else {
+                return;
+            };
+
+            key.push_str(&format!("|{}={setting_key}", setting.field));
+        }
+
+        meta.key = Some(self.intern(key));
     }
 
     /// The setting of field `f` of `class`, as the syntax tree has it,
@@ -1506,21 +1770,25 @@ impl<'a> Builder<'a> {
     #[allow(clippy::too_many_arguments)]
     fn setting(
         &mut self,
-        value: &ast::Value,
+        value: &'a ast::Value,
         text: Option<&str>,
         (m, c): (usize, usize),
         f: usize,
         context: &Context,
         subject: &str,
-        depth: usize,
         problems: &mut Vec<Unresolved>,
-    ) -> Result<Setting, String> {
+    ) -> Result<(Setting, SettingMeta), String> {
         let field = &self.modules[m].object_classes[c].fields[f];
         let field_name = field.name.clone();
+        let mut meta = SettingMeta {
+            module: context.module,
+            key: None,
+            atomic: false,
+        };
         let unresolved = |builder: &Self, problems: &mut Vec<Unresolved>, reason: String| {
             problems.push(builder.unresolved(format!("setting '{field_name}': {reason}"), context));
 
-            Ok(Setting::Unresolved(value.clone()))
+            Ok((Setting::Unresolved(value.clone()), meta))
         };
         let wrong_kind = |builder: &mut Self, problems: &mut Vec<Unresolved>, what: &str| {
             let expected = match field.kind() {
@@ -1538,16 +1806,17 @@ impl<'a> Builder<'a> {
 
             unresolved(builder, problems, format!("it is {what}, not {expected}"))
         };
+        // Tells what is not resolved in an object or a set in a setting.
+        let mut inner = Vec::new();
 
-        match field.kind() {
+        let result = match field.kind() {
             FieldKind::Type => match value {
                 ast::Value::Type(type_) => {
-                    let mut inner = Vec::new();
                     let setting = self.type_setting(type_, context, subject, &mut inner);
 
-                    self.nested_problems(&field_name, &inner, problems);
+                    meta.key = self.type_setting_key(&setting, context.module);
 
-                    Ok(setting)
+                    Ok((setting, meta))
                 }
                 ast::Value::Number(_)
                 | ast::Value::Bool(_)
@@ -1579,7 +1848,14 @@ impl<'a> Builder<'a> {
                 };
 
                 match self.value(raw, m, c, f, context.module, 0) {
-                    Ok(value) => Ok(Setting::Value(value)),
+                    Ok(value) => {
+                        let (key, atomic) = self.value_key(&value, m, c, f, context.module);
+
+                        meta.key = key.map(|key| self.intern(key));
+                        meta.atomic = atomic;
+
+                        Ok((Setting::Value(value), meta))
+                    }
                     Err(Problem::NotOfType(value, why)) => {
                         self.warn(
                             VALUE_NOT_OF_TYPE,
@@ -1599,24 +1875,34 @@ impl<'a> Builder<'a> {
 
                 match value {
                     ast::Value::Identifier(name) => {
-                        let mut inner = Vec::new();
-                        let setting =
-                            self.object_by_name(name, class, context, subject, depth, &mut inner)?;
+                        let (setting, key) =
+                            self.object_by_name(name, class, context, subject, &mut inner)?;
 
-                        self.nested_problems(&field_name, &inner, problems);
+                        meta.key = key;
 
-                        Ok(setting)
+                        Ok((setting, meta))
                     }
                     ast::Value::Object(_) | ast::Value::UnresolvedObject(_) => {
-                        let inner = Context {
+                        let context = Context {
                             owner: format!("the object of {}", lower(subject)),
                             ..context.clone()
                         };
-                        let object = self.object(value, Ok(class), None, &inner, depth + 1)?;
+                        let (object, object_meta) =
+                            self.object(value, Ok(class), None, &context)?;
+                        let resolved = object.is_resolved();
 
-                        self.nested_problems(&field_name, &object.unresolved, problems);
+                        meta.key = object_meta.key;
 
-                        Ok(Setting::Object(Box::new(object)))
+                        let id = self.push_object(object, object_meta);
+
+                        if !resolved {
+                            inner.push(self.unresolved(
+                                "the object in it is not resolved".to_string(),
+                                &context,
+                            ));
+                        }
+
+                        Ok((Setting::Object(id), meta))
                     }
                     ast::Value::Type(_) => wrong_kind(self, problems, "a type"),
                     ast::Value::Number(_) | ast::Value::Bool(_) | ast::Value::Str(_) => {
@@ -1632,15 +1918,25 @@ impl<'a> Builder<'a> {
 
                 match value {
                     ast::Value::ObjectSet(members) => {
-                        let inner = Context {
+                        let context = Context {
                             owner: lower(subject),
                             ..context.clone()
                         };
-                        let set = self.set(members, Ok(class), None, &inner, depth + 1)?;
+                        let (set, set_meta) = self.set(members, Ok(class), None, &context)?;
+                        let resolved = set.is_resolved();
 
-                        self.nested_problems(&field_name, &set.unresolved, problems);
+                        meta.key = set_meta.key;
 
-                        Ok(Setting::ObjectSet(set))
+                        let id = self.push_set(set, set_meta);
+
+                        if !resolved {
+                            inner.push(self.unresolved(
+                                "the object set in it is not resolved".to_string(),
+                                &context,
+                            ));
+                        }
+
+                        Ok((Setting::ObjectSet(id), meta))
                     }
                     ast::Value::Type(_) | ast::Value::Identifier(_) => {
                         wrong_kind(self, problems, "a name")
@@ -1651,15 +1947,14 @@ impl<'a> Builder<'a> {
                     _ => unresolved(self, problems, "it is not read".to_string()),
                 }
             }
-        }
-    }
+        };
 
-    /// Tells in `problems` what is not resolved in a setting.
-    fn nested_problems(&self, field: &str, nested: &[Unresolved], problems: &mut Vec<Unresolved>) {
-        problems.extend(nested.iter().map(|problem| Unresolved {
-            reason: format!("setting '{field}': {}", problem.reason),
-            place: problem.place.clone(),
+        problems.extend(inner.into_iter().map(|problem| Unresolved {
+            reason: format!("setting '{field_name}': {}", problem.reason),
+            place: problem.place,
         }));
+
+        result
     }
 
     /// Whether the text of an object that was left unread is an object
@@ -1684,36 +1979,39 @@ impl<'a> Builder<'a> {
         self.find_class(m, name)
     }
 
-    /// The object `name` set to a field of class `class`.
+    /// The object `name` set to a field of class `class`, and its key.
     fn object_by_name(
         &mut self,
         name: &str,
         class: (usize, usize),
         context: &Context,
         subject: &str,
-        depth: usize,
         problems: &mut Vec<Unresolved>,
-    ) -> Result<Setting, String> {
+    ) -> Result<(Setting, Option<u32>), String> {
         let unresolved = |builder: &Self, problems: &mut Vec<Unresolved>, reason: String| {
             problems.push(builder.unresolved(reason, context));
 
-            Ok(Setting::Unresolved(ast::Value::Identifier(
-                name.to_string(),
-            )))
+            Ok((
+                Setting::Unresolved(ast::Value::Identifier(name.to_string())),
+                None,
+            ))
         };
 
         match self.find(context.module, name, Section::Object) {
             Found::At(m, o) => {
-                let object = self.named_object(m, o, depth)?;
+                let id = self.named_objects[&(m, o)];
+                let object = &self.objects[id.0];
                 let expected = self.class_name(class);
 
                 if object.class != expected && self.find_class_of_object(m, o).is_some() {
+                    let other = object.class.name.clone();
+
                     self.warn(
                         SETTING_OF_WRONG_KIND,
                         format!(
-                            "{subject} is object '{name}', which is of class '{}', not of \
+                            "{subject} is object '{name}', which is of class '{other}', not of \
                              class '{}'",
-                            object.class.name, expected.name
+                            expected.name
                         ),
                         context,
                     );
@@ -1722,18 +2020,18 @@ impl<'a> Builder<'a> {
                         self,
                         problems,
                         format!(
-                            "object '{name}' is of class '{}', not '{}'",
-                            object.class.name, expected.name
+                            "object '{name}' is of class '{other}', not '{}'",
+                            expected.name
                         ),
                     );
                 }
 
-                problems.extend(object.unresolved.iter().map(|problem| Unresolved {
-                    reason: format!("object '{name}': {}", problem.reason),
-                    place: problem.place.clone(),
-                }));
+                if !object.is_resolved() {
+                    problems
+                        .push(self.unresolved(format!("object '{name}' is not resolved"), context));
+                }
 
-                Ok(Setting::Object(Box::new(object)))
+                Ok((Setting::Object(id), self.meta[id.0].key))
             }
             Found::Elsewhere(from) => unresolved(
                 self,
@@ -1816,7 +2114,7 @@ impl<'a> Builder<'a> {
         };
 
         let found = match &type_.common.module_name {
-            Some(module) => match self.module_index(module) {
+            Some(module) => match self.lookup.module(module) {
                 Some(index) => self.find(index, name, Section::Type),
                 None => Found::Elsewhere(module.clone()),
             },
@@ -1865,12 +2163,297 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// The key of a type setting written in `module`: what tells it from
+    /// one that is not the same.
+    fn type_setting_key(&mut self, setting: &Setting, module: usize) -> Option<u32> {
+        let key = match setting {
+            Setting::Type(TypeSetting::Reference(name)) => {
+                format!("reference {} {}", name.module, name.name)
+            }
+            Setting::Type(TypeSetting::ReferenceWith { type_, .. } | TypeSetting::Other(type_)) => {
+                format!("type {}", self.type_key(type_, module)?)
+            }
+            _ => return None,
+        };
+
+        Some(self.intern(key))
+    }
+
+    /// What tells a type written in `module` from one that is not the
+    /// same: its tree with the names in it told with their modules, and
+    /// the tagging of the module, or `None` if a name in it is not found
+    /// or is of a value.
+    fn type_key(&self, type_: &Type, module: usize) -> Option<String> {
+        let mut tree = with_form(Form::SyntaxTree, || type_.to_tree());
+
+        self.qualify(&mut tree, module)?;
+        without_places(&mut tree);
+
+        let environment = &self.modules[module];
+
+        Some(format!(
+            "{:?} {} {tree}",
+            environment.tags, environment.extensibility_implied
+        ))
+    }
+
+    /// Tells the names of types in a tree with the modules that define
+    /// them, or `None` if one is not found, or the tree names a value.
+    fn qualify(&self, tree: &mut Json, module: usize) -> Option<()> {
+        match tree {
+            Json::Object(map) => {
+                match map.get("kind").and_then(Json::as_str) {
+                    Some("ReferencedType") => {
+                        if map.get("actual_parameters").is_some_and(|p| !p.is_null()) {
+                            return None;
+                        }
+
+                        let name = map.get("name")?.as_str()?.to_string();
+                        let from = match map.remove("module_name") {
+                            Some(Json::String(name)) => self.lookup.module(&name)?,
+                            _ => module,
+                        };
+                        let qualified = if let Some((class, field)) = name.split_once('.') {
+                            let (m, c) = self.find_class(from, class)?;
+
+                            format!(
+                                "{}.{}.{field}",
+                                self.modules[m].name, self.modules[m].object_classes[c].name
+                            )
+                        } else if crate::compile::is_x680_type_name(&name) {
+                            name
+                        } else {
+                            let (m, t) = self.lookup.at(from, Section::Type, &name)?;
+
+                            format!("{}.{}", self.modules[m].name, self.modules[m].types[t].name)
+                        };
+
+                        map.insert("name".to_string(), Json::String(qualified));
+                    }
+                    Some("ComponentsOf") => {
+                        let name = map.get("type_name")?.as_str()?;
+                        let (m, t) = self.lookup.at(module, Section::Type, name)?;
+                        let qualified =
+                            format!("{}.{}", self.modules[m].name, self.modules[m].types[t].name);
+
+                        map.insert("type_name".to_string(), Json::String(qualified));
+                    }
+                    Some(
+                        "Identifier"
+                        | "TableConstraint"
+                        | "Object"
+                        | "ObjectSet"
+                        | "UnresolvedObject"
+                        | "UnsupportedValue"
+                        | "UnsupportedConstraint"
+                        | "UserDefinedConstraint",
+                    ) => return None,
+                    _ => {}
+                }
+
+                if map.get("parameters").is_some_and(|p| !p.is_null()) {
+                    return None;
+                }
+
+                for value in map.values_mut() {
+                    self.qualify(value, module)?;
+                }
+
+                Some(())
+            }
+            Json::Array(items) => items
+                .iter_mut()
+                .try_for_each(|item| self.qualify(item, module)),
+            _ => Some(()),
+        }
+    }
+
+    /// The type a type setting is, and the module it is written in.
+    fn type_of_setting<'s>(
+        &'s self,
+        setting: &'s TypeSetting,
+        module: usize,
+    ) -> Option<(&'s Type, usize)> {
+        match setting {
+            TypeSetting::Reference(name) => {
+                let m = self.lookup.module(&name.module)?;
+                let t = self.lookup.defined(m, Section::Type, &name.name)?;
+
+                Some((&self.modules[m].types[t].type_, m))
+            }
+            TypeSetting::ReferenceWith { type_, .. } | TypeSetting::Other(type_) => {
+                Some((type_, module))
+            }
+        }
+    }
+
+    /// A type past the references with no more than a name that it is,
+    /// its module, and the type assignment it is, if it is one.
+    fn unfold<'s>(
+        &'s self,
+        type_: &'s Type,
+        module: usize,
+    ) -> (&'s Type, usize, Option<(usize, usize)>) {
+        let (mut type_, mut module, mut assignment) = (type_, module, None);
+
+        for _ in 0..REFERENCES {
+            let Body::Referenced(name) = &type_.body else {
+                break;
+            };
+
+            if !is_plain(type_)
+                || name.contains('.')
+                || name.contains('&')
+                || crate::compile::is_x680_type_name(name)
+            {
+                break;
+            }
+
+            let from = match &type_.common.module_name {
+                Some(name) => match self.lookup.module(name) {
+                    Some(from) => from,
+                    None => break,
+                },
+                None => module,
+            };
+            let Some((m, t)) = self.lookup.at(from, Section::Type, name) else {
+                break;
+            };
+
+            (type_, module, assignment) = (&self.modules[m].types[t].type_, m, Some((m, t)));
+        }
+
+        (type_, module, assignment)
+    }
+
+    /// Whether two types are surely different: of different kinds, or
+    /// with members of different names, or of types that are. What it
+    /// can not tell is not different.
+    fn types_differ(
+        &self,
+        (a, ma): (&Type, usize),
+        (b, mb): (&Type, usize),
+        steps: &mut usize,
+        depth: usize,
+    ) -> bool {
+        if *steps == 0 || depth > DEPTH {
+            return false;
+        }
+
+        *steps -= 1;
+
+        let (a, ma, ra) = self.unfold(a, ma);
+        let (b, mb, rb) = self.unfold(b, mb);
+
+        if ra.is_some() && ra == rb {
+            return false;
+        }
+
+        // A tag, a constraint or parameters may or may not make two types
+        // the same.
+        if !is_plain(a) || !is_plain(b) {
+            return false;
+        }
+
+        match (kind_of(a), kind_of(b)) {
+            (Some(x), Some(y)) if x != y => return true,
+            (Some(_), Some(_)) => {}
+            _ => return false,
+        }
+
+        match (&a.body, &b.body) {
+            (Body::Sequence(x), Body::Sequence(y))
+            | (Body::Set(x), Body::Set(y))
+            | (Body::Choice(x), Body::Choice(y)) => {
+                self.members_differ((x, ma), (y, mb), steps, depth)
+            }
+            (Body::SequenceOf(x, _), Body::SequenceOf(y, _))
+            | (Body::SetOf(x, _), Body::SetOf(y, _)) => {
+                self.types_differ((x, ma), (y, mb), steps, depth + 1)
+            }
+            (Body::Enumerated(x), Body::Enumerated(y)) => {
+                let names = |items: &[ast::EnumItem]| -> Vec<Option<String>> {
+                    items
+                        .iter()
+                        .map(|item| match item {
+                            ast::EnumItem::Number(number) => Some(number.name.clone()),
+                            ast::EnumItem::ExtensionMarker => None,
+                        })
+                        .collect()
+                };
+
+                names(x) != names(y)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the members of two SEQUENCE, SET or CHOICE types are surely
+    /// different.
+    fn members_differ(
+        &self,
+        (x, mx): (&[MemberItem], usize),
+        (y, my): (&[MemberItem], usize),
+        steps: &mut usize,
+        depth: usize,
+    ) -> bool {
+        // What can be compared: members and extension markers.
+        let plain = |items: &[MemberItem]| {
+            items
+                .iter()
+                .all(|item| matches!(item, MemberItem::Member(_) | MemberItem::ExtensionMarker))
+        };
+
+        if !plain(x) || !plain(y) {
+            return false;
+        }
+
+        if x.len() != y.len() {
+            return true;
+        }
+
+        let mut pairs = Vec::new();
+
+        for (a, b) in x.iter().zip(y) {
+            match (a, b) {
+                (MemberItem::ExtensionMarker, MemberItem::ExtensionMarker) => {}
+                (MemberItem::Member(a), MemberItem::Member(b)) => {
+                    if a.name != b.name
+                        || a.optional != b.optional
+                        || a.default.is_some() != b.default.is_some()
+                    {
+                        return true;
+                    }
+
+                    pairs.push((&a.type_, &b.type_));
+                }
+                _ => return true,
+            }
+        }
+
+        pairs
+            .into_iter()
+            .any(|(a, b)| self.types_differ((a, mx), (b, my), steps, depth + 1))
+    }
+
     // ------------------------------------------------------------------
     // Values
 
     /// What the value field `f` of class `c` of module `m` takes, as the
     /// compiler resolved its type.
-    fn simple(&self, m: usize, c: usize, f: usize) -> Simple {
+    fn simple(&mut self, m: usize, c: usize, f: usize) -> Rc<Simple> {
+        if let Some(simple) = self.simple.get(&(m, c, f)) {
+            return simple.clone();
+        }
+
+        let simple = Rc::new(self.find_simple(m, c, f));
+
+        self.simple.insert((m, c, f), simple.clone());
+
+        simple
+    }
+
+    fn find_simple(&self, m: usize, c: usize, f: usize) -> Simple {
         let class = &self.modules[m].object_classes[c];
         let field = &class.fields[f];
         let compiler = self.compiler;
@@ -1901,7 +2484,7 @@ impl<'a> Builder<'a> {
             let builtin = |name: &str| match name {
                 "BOOLEAN" => Simple::Boolean,
                 "NULL" => Simple::Null,
-                name if is_string_type(name) => Simple::Text(name.to_string()),
+                name if is_restricted_string_type(name) => Simple::Text(name.to_string()),
                 name => Simple::Other(Some(name.to_string())),
             };
 
@@ -1952,9 +2535,9 @@ impl<'a> Builder<'a> {
 
     /// A value as it is written: its text read again, or what the
     /// syntax tree has.
-    fn raw(&self, value: &ast::Value, text: Option<&str>, m: usize, c: usize, f: usize) -> Raw {
+    fn raw(&mut self, value: &ast::Value, text: Option<&str>, m: usize, c: usize, f: usize) -> Raw {
         let simple = self.simple(m, c, f);
-        let builtin = match &simple {
+        let builtin = match &*simple {
             Simple::Other(Some(name)) => Some(name.as_str()),
             _ => None,
         };
@@ -1974,7 +2557,7 @@ impl<'a> Builder<'a> {
     /// A value of the value field `f` of class `c` of module `m`, written
     /// in module `module`, converted by the type of the field.
     fn value(
-        &self,
+        &mut self,
         raw: Raw,
         m: usize,
         c: usize,
@@ -1992,7 +2575,7 @@ impl<'a> Builder<'a> {
         let not_read = || Err(Problem::Unresolved("its value is not read".to_string()));
 
         if let Raw::Word(name) = &raw {
-            match &simple {
+            match &*simple {
                 Simple::Enumerated(items) if items.contains(name) => {
                     return Ok(SettingValue::Enumerated(name.clone()));
                 }
@@ -2025,7 +2608,7 @@ impl<'a> Builder<'a> {
                 Found::Elsewhere(from) => Err(Problem::Unresolved(format!(
                     "value '{name}' is imported from module '{from}', which is not given"
                 ))),
-                Found::Nowhere => match simple {
+                Found::Nowhere => match &*simple {
                     Simple::Enumerated(_) => Err(Problem::NotOfType(
                         format!("'{name}'"),
                         "is not an item of its type, ENUMERATED, and names no value".to_string(),
@@ -2041,7 +2624,7 @@ impl<'a> Builder<'a> {
             };
         }
 
-        match (&simple, raw) {
+        match (&*simple, raw) {
             (_, Raw::Other(ast::Value::UnsupportedValue)) => not_read(),
             (Simple::Boolean, Raw::Bool(value)) => Ok(SettingValue::Boolean(value)),
             (Simple::Integer { constraints, .. }, Raw::Int(Some(number))) => {
@@ -2077,58 +2660,164 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// What tells a value of field `f` of class `c` of module `m`,
+    /// written in `module`, from another: a key, if the value is told
+    /// in full, and whether two values with different keys are surely
+    /// different.
+    fn value_key(
+        &mut self,
+        value: &SettingValue,
+        m: usize,
+        c: usize,
+        f: usize,
+        module: usize,
+    ) -> (Option<String>, bool) {
+        let key = match value {
+            SettingValue::Boolean(value) => format!("boolean {value}"),
+            SettingValue::Integer(number) => format!("integer {number}"),
+            SettingValue::Enumerated(name) => format!("enumerated {name}"),
+            SettingValue::String(text) => format!("string {}", Json::from(text.as_str())),
+            SettingValue::Null => "null".to_string(),
+            SettingValue::Other(value) => {
+                if self.simple(m, c, f).is_object_identifier() {
+                    return match self.arcs(value, module, 0) {
+                        Some(arcs) => (Some(format!("arcs {arcs:?}")), true),
+                        None => (None, false),
+                    };
+                }
+
+                let mut tree = value.to_tree();
+
+                if has_names(&tree) {
+                    return (None, false);
+                }
+
+                without_places(&mut tree);
+
+                // The same value written twice is the same; two values
+                // written differently may be too.
+                return (Some(format!("value {tree}")), false);
+            }
+        };
+
+        (Some(key), true)
+    }
+
+    /// The arcs of an OBJECT IDENTIFIER or a RELATIVE-OID value written
+    /// in `module`, with the values it names followed, or `None` if a
+    /// name in it is not found.
+    fn arcs(&self, value: &ast::Value, module: usize, references: usize) -> Option<Vec<u128>> {
+        if references > REFERENCES {
+            return None;
+        }
+
+        let arc = |value: &ast::Value| match value {
+            ast::Value::Number(number) => number.as_u64().map(u128::from),
+            _ => None,
+        };
+
+        match value {
+            ast::Value::Identifier(name) => {
+                let (m, v) = self.lookup.at(module, Section::Value, name)?;
+
+                self.arcs(&self.modules[m].values[v].value, m, references + 1)
+            }
+            ast::Value::List(components) => {
+                let mut arcs = Vec::new();
+
+                for (index, component) in components.iter().enumerate() {
+                    match component {
+                        ast::Value::NamedValue(_, number) => arcs.push(arc(number)?),
+                        ast::Value::Identifier(name) => {
+                            // A value by reference begins it (X.680 32.3);
+                            // a name of X.660 is a number.
+                            match self.lookup.at(module, Section::Value, name) {
+                                Some((m, v)) if index == 0 => arcs.extend(self.arcs(
+                                    &self.modules[m].values[v].value,
+                                    m,
+                                    references + 1,
+                                )?),
+                                _ => arcs.push(named_arc(&arcs, name)?),
+                            }
+                        }
+                        other => arcs.push(arc(other)?),
+                    }
+                }
+
+                Some(arcs)
+            }
+            _ => None,
+        }
+    }
+
+    /// How a value of field `f` of class `c` of module `m`, written in
+    /// `module`, is told in a message.
+    fn describe_value(
+        &mut self,
+        value: &SettingValue,
+        m: usize,
+        c: usize,
+        f: usize,
+        module: usize,
+    ) -> String {
+        match value {
+            SettingValue::Boolean(true) => "TRUE".to_string(),
+            SettingValue::Boolean(false) => "FALSE".to_string(),
+            SettingValue::Integer(number) => number.to_string(),
+            SettingValue::Enumerated(name) => name.clone(),
+            SettingValue::String(text) => format!("\"{text}\""),
+            SettingValue::Null => "NULL".to_string(),
+            SettingValue::Other(value) => {
+                if self.simple(m, c, f).is_object_identifier()
+                    && let Some(arcs) = self.arcs(value, module, 0)
+                {
+                    let arcs: Vec<String> = arcs.iter().map(u128::to_string).collect();
+
+                    return format!("{{ {} }}", arcs.join(" "));
+                }
+
+                notation(value)
+            }
+        }
+    }
+
     // ------------------------------------------------------------------
     // Object sets
 
-    /// The object-set assignment `s` of module `m`, or `None` if it is a
-    /// value set, of a type.
-    fn named_set(&mut self, m: usize, s: usize, depth: usize) -> Result<Option<ObjectSet>, String> {
-        if let Some(set) = self.sets.get(&(m, s)) {
-            return Ok(Some(set.clone()));
-        }
-
-        let assignment = &self.modules[m].object_sets[s];
-
-        if self.is_value_set(m, s) {
-            return Ok(None);
-        }
-
+    /// The object-set assignment `s` of module `m`, in its place.
+    fn named_set(&mut self, m: usize, s: usize) -> Result<(), String> {
+        let modules = self.modules;
+        let assignment = &modules[m].object_sets[s];
         let context = Context {
             module: m,
             location: assignment.location,
             owner: format!(
                 "object set '{}' in module '{}'",
-                assignment.name, self.modules[m].name
+                assignment.name, modules[m].name
             ),
         };
-        let name = Name::new(&self.modules[m].name, &assignment.name);
-
-        self.enter(Item::ObjectSet(m, s), assignment.name.clone(), &context)?;
-
-        let set = self.telling(Item::ObjectSet(m, s), |builder| {
+        let name = Name::new(&modules[m].name, &assignment.name);
+        let (set, meta) = self.telling(Item::ObjectSet(m, s), |builder| {
             let class = builder.class_of(m, &assignment.class_name, &context);
 
-            builder.set(&assignment.members, class, Some(name), &context, depth + 1)
-        });
+            builder.set(&assignment.members, class, Some(name), &context)
+        })?;
+        let id = self.named_sets[&(m, s)];
 
-        self.leave();
+        self.sets[id.0] = set;
+        self.set_meta[id.0] = meta;
 
-        let set = set?;
-
-        self.sets.insert((m, s), set.clone());
-
-        Ok(Some(set))
+        Ok(())
     }
 
     /// A set of the members `members`, flattened, of `class`.
     fn set(
         &mut self,
-        members: &[ast::Value],
+        members: &'a [ast::Value],
         class: Result<(usize, usize), (Name, String)>,
         name: Option<Name>,
         context: &Context,
-        depth: usize,
-    ) -> Result<ObjectSet, String> {
+    ) -> Result<(ObjectSet, SetMeta), String> {
         let class_name = match &class {
             Ok(found) => self.class_name(*found),
             Err((name, _)) => name.clone(),
@@ -2141,46 +2830,41 @@ impl<'a> Builder<'a> {
             extensible: false,
             unresolved: Vec::new(),
         };
+        let mut meta = SetMeta::default();
 
         let class = match class {
             Ok(found) => found,
             Err((_, reason)) => {
                 set.unresolved.push(self.unresolved(reason, context));
 
-                return Ok(set);
+                return Ok((set, meta));
             }
         };
 
-        if depth > DEPTH {
-            set.unresolved.push(self.unresolved(
-                format!("it is nested more than {DEPTH} levels deep"),
-                context,
-            ));
-
-            return Ok(set);
-        }
-
-        let keys = &mut HashSet::new();
+        let mut members_of = Members::default();
 
         for member in members {
             match member {
                 ast::Value::ExtensionMarker => set.extensible = true,
                 ast::Value::Str(name) => {
-                    self.member_by_name(name, class, &mut set, keys, context, depth)?;
+                    self.member_by_name(name, class, &mut set, &mut members_of, context)?;
                 }
                 ast::Value::Object(_) | ast::Value::UnresolvedObject(_) => {
                     let inner = Context {
                         owner: format!("an object in {}", context.owner),
                         ..context.clone()
                     };
-                    let object = self.object(member, Ok(class), None, &inner, depth + 1)?;
+                    let (object, object_meta) = self.object(member, Ok(class), None, &inner)?;
+                    let resolved = object.is_resolved();
+                    let id = self.push_object(object, object_meta);
 
-                    set.unresolved
-                        .extend(object.unresolved.iter().map(|problem| Unresolved {
-                            reason: format!("an object in it: {}", problem.reason),
-                            place: problem.place.clone(),
-                        }));
-                    push(&mut set.objects, keys, object);
+                    if !resolved {
+                        set.unresolved.push(
+                            self.unresolved("an object in it is not resolved".to_string(), context),
+                        );
+                    }
+
+                    self.add(&mut set, &mut members_of, id, context);
                 }
                 ast::Value::UnsupportedValue => set.unresolved.push(
                     self.unresolved(
@@ -2195,9 +2879,68 @@ impl<'a> Builder<'a> {
             }
         }
 
-        self.check_unique(&set, class, context)?;
+        if !members_of.over {
+            self.check_unique(&mut set, class, context)?;
+        }
 
-        Ok(set)
+        meta.depth = set
+            .objects
+            .iter()
+            .map(|id| self.meta[id.0].depth)
+            .max()
+            .unwrap_or(0);
+
+        if set.is_resolved() {
+            let mut keys = Vec::new();
+
+            for id in &set.objects {
+                match self.meta[id.0].key {
+                    Some(key) => keys.push(key),
+                    None => return Ok((set, meta)),
+                }
+            }
+
+            keys.sort_unstable();
+            keys.dedup();
+            meta.key = Some(self.intern(format!("set {} {keys:?}", set.extensible)));
+        }
+
+        Ok((set, meta))
+    }
+
+    /// Adds object `id` to `set` if it is not in it already: the same
+    /// object, or one that is surely the same.
+    fn add(&mut self, set: &mut ObjectSet, members: &mut Members, id: ObjectId, context: &Context) {
+        if members.over {
+            return;
+        }
+
+        if self.flattened == 0 {
+            members.over = true;
+            set.unresolved.push(self.unresolved(
+                format!(
+                    "the object sets of the specification have more than {FLATTENED} objects in \
+                     all, which are not followed"
+                ),
+                context,
+            ));
+
+            return;
+        }
+
+        self.flattened -= 1;
+
+        if !members.ids.insert(id) {
+            return;
+        }
+
+        if let Some(key) = self.meta[id.0].key
+            && !members.keys.insert(key)
+        {
+            return;
+        }
+
+        set.objects.push(id);
     }
 
     /// A member of a set that is a name, of an object or of a set.
@@ -2206,21 +2949,15 @@ impl<'a> Builder<'a> {
         name: &str,
         class: (usize, usize),
         set: &mut ObjectSet,
-        keys: &mut HashSet<String>,
+        members: &mut Members,
         context: &Context,
-        depth: usize,
     ) -> Result<(), String> {
         let subject = capitalize(&context.owner);
-        let sections = match name.starts_with(|c: char| c.is_ascii_uppercase()) {
-            true => [Section::ObjectSet, Section::Object],
-            false => [Section::Object, Section::ObjectSet],
-        };
         let expected = self.class_name(class);
         let mut elsewhere = None;
 
-        for section in sections {
-            let found = self.find(context.module, name, section);
-            let (m, index) = match found {
+        for section in Self::member_sections(name) {
+            let (m, index) = match self.find(context.module, name, section) {
                 Found::At(m, index) => (m, index),
                 Found::Elsewhere(from) => {
                     elsewhere = Some(from);
@@ -2229,30 +2966,20 @@ impl<'a> Builder<'a> {
                 Found::Nowhere => continue,
             };
 
-            let (other_class, objects, extensible, unresolved) = match section {
-                Section::Object => {
-                    let object = self.named_object(m, index, depth)?;
-                    let class = self.find_class_of_object(m, index);
-
-                    (class, vec![object.clone()], false, object.unresolved)
-                }
+            let (other_class, what) = match section {
+                Section::Object => (self.find_class_of_object(m, index), "an object"),
                 _ => {
-                    let Some(other) = self.named_set(m, index, depth)? else {
+                    if !self.named_sets.contains_key(&(m, index)) {
                         continue;
-                    };
-                    let class = self.find_class_of_set(m, index);
+                    }
 
-                    (class, other.objects, other.extensible, other.unresolved)
+                    (self.find_class_of_set(m, index), "an object set")
                 }
             };
 
-            if other_class.is_some_and(|other| self.class_name(other) != expected) {
-                let other = self.class_name(other_class.unwrap());
-                let what = match section {
-                    Section::Object => "an object",
-                    _ => "an object set",
-                };
-
+            if let Some(other) = other_class.map(|other| self.class_name(other))
+                && other != expected
+            {
                 self.warn(
                     SETTING_OF_WRONG_KIND,
                     format!(
@@ -2272,15 +2999,33 @@ impl<'a> Builder<'a> {
                 return Ok(());
             }
 
-            set.extensible |= extensible;
-            set.unresolved
-                .extend(unresolved.into_iter().map(|problem| Unresolved {
-                    reason: format!("'{name}': {}", problem.reason),
-                    place: problem.place,
-                }));
+            match section {
+                Section::Object => {
+                    let id = self.named_objects[&(m, index)];
 
-            for object in objects {
-                push(&mut set.objects, keys, object);
+                    if !self.objects[id.0].is_resolved() {
+                        set.unresolved
+                            .push(self.unresolved(format!("'{name}' is not resolved"), context));
+                    }
+
+                    self.add(set, members, id, context);
+                }
+                _ => {
+                    let other = self.named_sets[&(m, index)];
+
+                    set.extensible |= self.sets[other.0].extensible;
+
+                    if !self.sets[other.0].is_resolved() {
+                        set.unresolved
+                            .push(self.unresolved(format!("'{name}' is not resolved"), context));
+                    }
+
+                    for at in 0..self.sets[other.0].objects.len() {
+                        let id = self.sets[other.0].objects[at];
+
+                        self.add(set, members, id, context);
+                    }
+                }
             }
 
             return Ok(());
@@ -2332,85 +3077,212 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// Fails if two objects of a set have the same value of a field that
-    /// is UNIQUE (X.681 9.19), when both values are resolved.
+    /// Fails if two objects of a set that are surely different have
+    /// surely the same value of a field that is UNIQUE (X.681 9.19).
     fn check_unique(
-        &self,
-        set: &ObjectSet,
+        &mut self,
+        set: &mut ObjectSet,
         (m, c): (usize, usize),
         context: &Context,
     ) -> Result<(), String> {
-        for field in self.modules[m].object_classes[c]
+        let unique: Vec<(usize, &str)> = self.modules[m].object_classes[c]
             .fields
             .iter()
-            .filter(|field| field.unique)
-        {
-            let mut seen: HashMap<String, &Object> = HashMap::new();
+            .enumerate()
+            .filter(|(_, field)| field.unique)
+            .map(|(f, field)| (f, field.name.as_str()))
+            .collect();
 
-            for object in &set.objects {
-                let Some(Setting::Value(value)) = object.setting(&field.name) else {
+        for (f, field) in unique {
+            let mut seen: HashMap<u32, Vec<ObjectId>> = HashMap::new();
+
+            for at in 0..set.objects.len() {
+                let id = set.objects[at];
+                let Some(index) = self.objects[id.0]
+                    .settings
+                    .iter()
+                    .position(|setting| setting.field == field)
+                else {
                     continue;
                 };
-                let key = value_key(value).to_string();
+                let Setting::Value(_) = &self.objects[id.0].settings[index].setting else {
+                    continue;
+                };
+                let Some(key) = self.meta[id.0].settings[index].key else {
+                    continue;
+                };
+                let before = seen.entry(key).or_default().clone();
 
-                if let Some(first) = seen.get(&key) {
+                for first in before {
+                    if self.compared == 0 {
+                        set.unresolved.push(self.unresolved(
+                            format!(
+                                "the values of its UNIQUE fields are not checked, as objects \
+                                 with the same value were compared for more than {COMPARED} \
+                                 steps in all"
+                            ),
+                            context,
+                        ));
+
+                        return Ok(());
+                    }
+
+                    if self.compare(first, id, 0) != Answer::Different {
+                        continue;
+                    }
+
                     let label = |object: &Object| match &object.name {
                         Some(name) => format!("'{}'", name.name),
                         None => "an object written in it".to_string(),
                     };
-                    let (a, b) = (label(first), label(object));
+                    let (a, b) = (label(&self.objects[first.0]), label(&self.objects[id.0]));
                     let objects = match a == b {
                         true => "two objects written in it".to_string(),
                         false => format!("objects {a} and {b}"),
                     };
+                    let Setting::Value(value) = self.objects[id.0].settings[index].setting.clone()
+                    else {
+                        unreachable!()
+                    };
+                    let module = self.meta[id.0].settings[index].module;
 
                     return Err(format!(
-                        "{} has {objects} with the same value {} of field '{}', which is \
+                        "{} has {objects} with the same value {} of field '{field}', which is \
                          UNIQUE{}.",
                         capitalize(&context.owner),
-                        describe_value(value),
-                        field.name,
+                        self.describe_value(&value, m, c, f, module),
                         self.place_text(context.location)
                     ));
                 }
 
-                seen.insert(key, object);
+                seen.entry(key).or_default().push(id);
             }
         }
 
         Ok(())
     }
-}
 
-/// `subject` to be told after something else.
-fn lower(subject: &str) -> String {
-    let mut chars = subject.chars();
+    /// Whether two objects are surely the same, surely different, or
+    /// neither as far as the compiler can tell.
+    fn compare(&mut self, a: ObjectId, b: ObjectId, depth: usize) -> Answer {
+        if a == b {
+            return Answer::Same;
+        }
 
-    match chars.next() {
-        Some(first) => first.to_lowercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
+        if let (Some(x), Some(y)) = (self.meta[a.0].key, self.meta[b.0].key)
+            && x == y
+        {
+            return Answer::Same;
+        }
+
+        if depth > DEPTH || self.compared == 0 {
+            return Answer::Unknown;
+        }
+
+        self.compared -= 1;
+
+        let (x, y) = (&self.objects[a.0], &self.objects[b.0]);
+
+        if x.class != y.class {
+            return Answer::Unknown;
+        }
+
+        let resolved = x.is_resolved() && y.is_resolved();
+        let mut fields: Vec<&str> = x.settings.iter().map(|s| s.field.as_str()).collect();
+
+        fields.extend(
+            y.settings
+                .iter()
+                .map(|s| s.field.as_str())
+                .filter(|field| x.setting(field).is_none()),
+        );
+
+        let fields: Vec<String> = fields.into_iter().map(str::to_string).collect();
+        let mut answer = Answer::Same;
+
+        for field in fields {
+            let position = |object: &Object| object.settings.iter().position(|s| s.field == field);
+            let (i, j) = (position(&self.objects[a.0]), position(&self.objects[b.0]));
+            let found = match (i, j) {
+                (Some(i), Some(j)) => self.compare_settings((a, i), (b, j), depth),
+                // A field set in one and not in the other, as an OPTIONAL
+                // one.
+                _ if resolved => Answer::Different,
+                _ => Answer::Unknown,
+            };
+
+            match found {
+                Answer::Different => return Answer::Different,
+                Answer::Unknown => answer = Answer::Unknown,
+                Answer::Same => {}
+            }
+        }
+
+        answer
+    }
+
+    fn compare_settings(
+        &mut self,
+        (a, i): (ObjectId, usize),
+        (b, j): (ObjectId, usize),
+        depth: usize,
+    ) -> Answer {
+        let (x, mx) = (
+            &self.objects[a.0].settings[i].setting,
+            self.meta[a.0].settings[i],
+        );
+        let (y, my) = (
+            &self.objects[b.0].settings[j].setting,
+            self.meta[b.0].settings[j],
+        );
+
+        if let (Some(kx), Some(ky)) = (mx.key, my.key)
+            && kx == ky
+        {
+            return Answer::Same;
+        }
+
+        match (x, y) {
+            (Setting::Value(_), Setting::Value(_)) => {
+                match mx.key.is_some() && my.key.is_some() && mx.atomic && my.atomic {
+                    true => Answer::Different,
+                    false => Answer::Unknown,
+                }
+            }
+            (Setting::Type(x), Setting::Type(y)) => {
+                let (Some(x), Some(y)) = (
+                    self.type_of_setting(x, mx.module),
+                    self.type_of_setting(y, my.module),
+                ) else {
+                    return Answer::Unknown;
+                };
+                let mut steps = self.compared.min(4096);
+                let before = steps;
+                let differ = self.types_differ(x, y, &mut steps, 0);
+
+                self.compared -= before - steps;
+
+                match differ {
+                    true => Answer::Different,
+                    false => Answer::Unknown,
+                }
+            }
+            (Setting::Object(x), Setting::Object(y)) => {
+                let (x, y) = (*x, *y);
+
+                self.compare(x, y, depth + 1)
+            }
+            (Setting::ObjectSet(x), Setting::ObjectSet(y)) if x == y => Answer::Same,
+            _ => Answer::Unknown,
+        }
     }
 }
 
-/// Adds `object` to `objects` if it is not one of them already: the
-/// same assignment, or an object that is the same, as `keys` tells of
-/// those before it.
-fn push(objects: &mut Vec<Object>, keys: &mut HashSet<String>, object: Object) {
-    let name = object
-        .name
-        .as_ref()
-        .map(|name| serde_json::json!(["name", name.module, name.name]).to_string());
-    let content = (!object.is_stub()).then(|| content_key(&object).to_string());
-
-    if [&name, &content]
-        .into_iter()
-        .flatten()
-        .any(|key| keys.contains(key))
-    {
-        return;
-    }
-
-    keys.extend(name);
-    keys.extend(content);
-    objects.push(object);
+/// What a set being flattened has.
+#[derive(Default)]
+struct Members {
+    ids: HashSet<ObjectId>,
+    keys: HashSet<u32>,
+    /// Whether it has met the limit of `FLATTENED`.
+    over: bool,
 }

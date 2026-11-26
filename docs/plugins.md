@@ -77,10 +77,12 @@ A plugin in Rust can have them resolved by the crate
 in `sources` of the `.asnst` file, and gives each object with a
 setting for each of its fields, defaults applied, types and objects
 found through imports, values converted by the types of their fields,
-and each object set with its objects, sets in it opened. What it could
-not resolve is told, with a reason, in `unresolved` of each object and
-set. It is not yet stable: it may change in a minor release, until the
-packages for RPC that use it are stable.
+and each object set with its objects, sets in it opened. Each object
+and each set is held once, and named by an `ObjectId` or an
+`ObjectSetId` where it is used: `objects[id]` is the object. What it
+could not resolve is told, with a reason, in `unresolved` of each
+object and set. It is not yet stable: it may change in a minor
+release, until the packages for RPC that use it are stable.
 
 ```rust
 use asnkit_compiler::information::{Setting, SettingValue};
@@ -88,7 +90,9 @@ use asnkit_compiler::{Input, information_objects};
 
 let objects = information_objects(&Input::String(text))?;
 
-for operation in &objects.object_set("Greeter", "Operations").unwrap().objects {
+let operations = objects.object_set("Greeter", "Operations").unwrap();
+
+for operation in objects.objects_of(operations) {
     if let Some(Setting::Value(SettingValue::Integer(code))) = operation.setting("&code") {
         // ...
     }

@@ -154,9 +154,8 @@ fn reference(setting: Option<&Setting>) -> &Name {
 }
 
 /// The names of the objects of a set, `-` for one written in place.
-fn names(set: &ObjectSet) -> Vec<String> {
-    set.objects
-        .iter()
+fn names(view: &InformationObjects, set: &ObjectSet) -> Vec<String> {
+    view.objects_of(set)
         .map(|object| match &object.name {
             Some(name) => name.name.clone(),
             None => "-".to_string(),
@@ -243,13 +242,13 @@ fn what_could_not_be_read_is_told() {
     // The set has the objects that are, and tells of what is not.
     let set = set(&view, "Set");
 
-    assert_eq!(names(set), ["op1", "op3"]);
+    assert_eq!(names(&view, set), ["op1", "op3"]);
     assert!(set.extensible);
-    assert!(!set.objects[0].is_resolved() && set.objects[1].is_resolved());
+    assert!(!view[set.objects[0]].is_resolved() && view[set.objects[1]].is_resolved());
     assert_eq!(
         reasons(&set.unresolved),
         [
-            "'op1': it does not follow the syntax of its class 'OP'",
+            "'op1' is not resolved",
             "'nothere' names no object or object set"
         ]
     );
@@ -296,7 +295,7 @@ fn two_objects_of_a_set_with_the_same_value_of_a_unique_field_are_an_error() {
     )))
     .unwrap();
 
-    assert_eq!(names(set(&view, "S")), ["a"]);
+    assert_eq!(names(&view, set(&view, "S")), ["a"]);
 
     // A value that is not resolved is not compared.
     assert!(
@@ -345,12 +344,13 @@ fn objects_in_objects_and_sets_in_sets_are_resolved() {
         panic!()
     };
 
-    assert_eq!(**error, *e1);
+    assert_eq!(view[*error], *e1);
 
     let op2 = object(&view, "op2");
     let Some(Setting::Object(error)) = op2.setting("&error") else {
         panic!()
     };
+    let error = &view[*error];
 
     assert!(op2.is_resolved());
     assert_eq!(error.name, None);
@@ -400,16 +400,13 @@ fn objects_in_objects_and_sets_in_sets_are_resolved() {
     // extension marker.
     let ops = set(&view, "Ops");
 
-    assert_eq!(names(ops), ["op8", "op9"]);
+    assert_eq!(names(&view, ops), ["op8", "op9"]);
     assert!(ops.extensible);
-    assert_eq!(
-        reasons(&ops.unresolved),
-        ["'op9': it does not follow the syntax of its class 'OP'"]
-    );
+    assert_eq!(reasons(&ops.unresolved), ["'op9' is not resolved"]);
 
     let ops2 = set(&view, "Ops2");
 
-    assert_eq!(names(ops2), ["op8", "op9", "op3"]);
+    assert_eq!(names(&view, ops2), ["op8", "op9", "op3"]);
     assert!(ops2.extensible);
     assert!(!ops2.is_resolved());
 
@@ -485,7 +482,7 @@ fn a_type_setting_tells_a_plain_reference_from_anything_else() {
 
     assert!(svc2.is_resolved());
     assert!(!svc2.extensible);
-    assert_eq!(names(svc2), ["op1", "op2", "op3", "op4", "op7"]);
+    assert_eq!(names(&view, svc2), ["op1", "op2", "op3", "op4", "op7"]);
 }
 
 #[test]
@@ -527,7 +524,7 @@ fn sets_and_objects_that_are_in_themselves_are_errors() {
     )))
     .unwrap();
 
-    assert_eq!(names(set(&view, "B")), ["o", "p"]);
+    assert_eq!(names(&view, set(&view, "B")), ["o", "p"]);
 }
 
 #[test]
@@ -567,12 +564,12 @@ fn sets_in_sets_are_followed_however_many_there_are() {
     let s0 = set(&view, "S0");
 
     assert!(s0.is_resolved() && s0.extensible);
-    assert_eq!(names(s0), ["o"]);
+    assert_eq!(names(&view, s0), ["o"]);
 
     let d199 = set(&view, "D199");
 
     assert!(d199.is_resolved() && !d199.extensible);
-    assert_eq!(names(d199), ["-", "o"]);
+    assert_eq!(names(&view, d199), ["-", "o"]);
 
     // And a cycle as long is an error.
     let cycle: String = (0..300)
@@ -603,16 +600,25 @@ fn objects_in_objects_are_followed_to_a_depth() {
 
     assert!(warnings.is_empty(), "{warnings:?}");
 
-    // What is beyond is not resolved, as the object is not.
-    let o = object(&view, "o");
-    let deepest = o.unresolved.last().unwrap();
+    // What is beyond is not resolved, as the object is not: each object
+    // tells that the one in it is not, down to the deepest.
+    let mut object = object(&view, "o");
 
-    assert_eq!(o.unresolved.len(), 1);
+    while let Some(Setting::Object(inner)) = object.setting("&next") {
+        assert_eq!(
+            reasons(&object.unresolved),
+            ["setting '&next': the object in it is not resolved"]
+        );
+        object = &view[*inner];
+    }
+
+    let deepest = object.unresolved.last().unwrap();
+
+    assert_eq!(object.unresolved.len(), 1, "{:?}", object.unresolved);
     assert!(
         deepest.reason.ends_with("it is nested too deep to be read")
-            || deepest
-                .reason
-                .ends_with("it is nested more than 64 levels deep"),
+            || deepest.reason
+                == "it has objects in it more than 64 levels deep, which are not followed",
         "{deepest:?}"
     );
 }
@@ -938,7 +944,7 @@ fn what_the_compiler_does_not_support_is_not_resolved_and_not_told() {
     }
 
     assert!(set(&view, "T").extensible);
-    assert_eq!(names(set(&view, "U")), ["a"]);
+    assert_eq!(names(&view, set(&view, "U")), ["a"]);
 }
 
 #[test]
@@ -966,4 +972,276 @@ fn an_object_set_field_of_a_class_that_is_not_found_is_an_error_as_an_object_fie
         assert_eq!(error.kind, "CompileError");
         assert_eq!(error.message, message, "{body}");
     }
+}
+
+/// Runs `f` on a thread with a stack as large as that of the main thread
+/// of a program, as the tests run on smaller ones.
+fn on_large_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(f)
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+#[test]
+fn an_object_named_twice_is_held_once() {
+    // Objects that each name the one before them twice, and classes whose
+    // defaults each name those of the next twice: were each copied where
+    // it is named, there would be two to the power of the depth of them,
+    // a few thousand, which takes seconds to make, and more to compare.
+    let depth = 12;
+    let diamond: String = (1..=depth)
+        .map(|n| format!("o{n} C ::= {{ &id {n}, &a o{}, &b o{} }}\n", n - 1, n - 1))
+        .collect();
+    let defaults: String = (0..depth)
+        .map(|n| {
+            format!(
+                "D{n} ::= CLASS {{ &id INTEGER DEFAULT {n}, &a D{} DEFAULT {{ }}, &b D{} DEFAULT {{ }} }}\n",
+                n + 1,
+                n + 1
+            )
+        })
+        .collect();
+    let input = module(&format!(
+        "C ::= CLASS {{ &id INTEGER, &a C OPTIONAL, &b C OPTIONAL }}\no0 C ::= {{ &id 0 }}\n\
+         {diamond}{defaults}D{depth} ::= CLASS {{ &id INTEGER DEFAULT 0 }}\nd D0 ::= {{ }}"
+    ));
+    let started = std::time::Instant::now();
+    let view = information_objects(&input).unwrap();
+
+    assert!(warnings_of(&input).is_empty());
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+
+    // One object for each written, and one for the default of each field
+    // of an object field.
+    assert_eq!(view.objects.len(), 1 + depth + 1 + 2 * depth);
+
+    let top = object(&view, &format!("o{depth}"));
+    let (Some(Setting::Object(a)), Some(Setting::Object(b))) =
+        (top.setting("&a"), top.setting("&b"))
+    else {
+        panic!("{top:?}")
+    };
+
+    assert_eq!(a, b);
+    assert_eq!(view[*a].name, Some(name("M", &format!("o{}", depth - 1))));
+    assert!(top.is_resolved());
+
+    let d = object(&view, "d");
+
+    assert!(d.is_resolved(), "{:?}", d.unresolved);
+
+    let (Some(Setting::Object(a)), Some(Setting::Object(b))) = (d.setting("&a"), d.setting("&b"))
+    else {
+        panic!("{d:?}")
+    };
+
+    assert_ne!(a, b);
+    assert_eq!(view[*a].setting("&a"), view[*b].setting("&a"));
+}
+
+#[test]
+fn objects_named_in_objects_are_followed_to_a_depth() {
+    // A chain of objects by name, each in the next, as deep as objects
+    // written in place may be.
+    let chain: String = (1..300)
+        .map(|n| format!("o{n} C ::= {{ &id {n}, &next o{} }}\n", n - 1))
+        .collect();
+    let input = module(&format!(
+        "C ::= CLASS {{ &id INTEGER, &next C OPTIONAL }}\no0 C ::= {{ &id 0 }}\n{chain}"
+    ));
+    let view = on_large_stack(move || information_objects(&input).unwrap());
+
+    assert!(object(&view, "o63").is_resolved());
+
+    // o64 is 65 deep: what it names is left out, and those after it name
+    // an object that is not resolved.
+    let o64 = object(&view, "o64");
+
+    assert_eq!(
+        reasons(&o64.unresolved),
+        ["it has objects in it more than 64 levels deep, which are not followed"]
+    );
+    assert!(matches!(o64.setting("&next"), Some(Setting::Unresolved(_))));
+    assert_eq!(
+        reasons(&object(&view, "o65").unresolved),
+        ["setting '&next': object 'o64' is not resolved"]
+    );
+    assert!(!object(&view, "o299").is_resolved());
+}
+
+#[test]
+fn the_objects_of_all_sets_are_followed_to_a_limit() {
+    // A set of 20 000 objects, and sets that each have it and one more:
+    // more than 2 to the power of 20 objects in all.
+    let objects: Vec<String> = (0..20_000).map(|n| format!("{{ &id {n} }}")).collect();
+    let sets: String = (1..=60)
+        .map(|n| format!("S{n} C ::= {{ S0 | {{ &id {} }} }}\n", 100_000 + n))
+        .collect();
+    let input = module(&format!(
+        "C ::= CLASS {{ &id INTEGER UNIQUE }}\nS0 C ::= {{ {} }}\n{sets}Dup C ::= {{ S60 | {{ &id 1 }} }}",
+        objects.join(" | ")
+    ));
+    let (warnings, view) =
+        on_large_stack(move || (warnings_of(&input), information_objects(&input).unwrap()));
+
+    assert!(warnings.is_empty());
+    assert!(set(&view, "S1").is_resolved());
+    assert_eq!(set(&view, "S1").objects.len(), 20_001);
+
+    // The sets past the limit have what they had, and are not resolved;
+    // that the last has an object with the same &id as one of S0 is not
+    // told.
+    let last = set(&view, "S60");
+
+    assert!(!last.is_resolved());
+    assert_eq!(
+        reasons(&last.unresolved).last().unwrap(),
+        &"the object sets of the specification have more than 1048576 objects in all, which \
+          are not followed"
+    );
+    assert!(!set(&view, "Dup").is_resolved());
+}
+
+#[test]
+fn values_of_a_unique_field_are_the_same_only_if_surely_so() {
+    // The same names of values in two modules, which are different
+    // values.
+    let oids = |b: &str| {
+        string(&format!(
+            "A DEFINITIONS ::= BEGIN\nIMPORTS b FROM B;\n\
+             C ::= CLASS {{ &id OBJECT IDENTIFIER UNIQUE, &Type }} WITH SYNTAX {{ ID &id TYPE &Type }}\n\
+             id-base OBJECT IDENTIFIER ::= {{ 1 2 }}\n\
+             a C ::= {{ ID {{ id-base 1 }} TYPE INTEGER }}\nSet C ::= {{ a | b }}\nEND\n\
+             B DEFINITIONS ::= BEGIN\nIMPORTS C FROM A;\nid-base OBJECT IDENTIFIER ::= {b}\n\
+             b C ::= {{ ID {{ id-base 1 }} TYPE BOOLEAN }}\nEND\n"
+        ))
+    };
+    let view = information_objects(&oids("{ 1 3 }")).unwrap();
+
+    assert_eq!(names(&view, set(&view, "Set")), ["a", "b"]);
+
+    // The same values, told as they are written.
+    assert_eq!(
+        error_of(&oids("{ iso 2 }")).message,
+        "Object set 'Set' in module 'A' has objects 'a' and 'b' with the same value { 1 2 1 } \
+         of field '&id', which is UNIQUE, at line 6, column 1."
+    );
+
+    // A value that is not resolved is no ground for an error.
+    assert!(compile(&oids("{ nowhere 2 }")).is_ok());
+}
+
+#[test]
+fn objects_are_the_same_only_if_surely_so() {
+    // The same text of a type, in two modules where its names are other
+    // types: two objects, which have the same value of a UNIQUE field.
+    let input = string(
+        "A DEFINITIONS ::= BEGIN\nIMPORTS b FROM B;\n\
+         C ::= CLASS { &id INTEGER UNIQUE, &Type } WITH SYNTAX { ID &id TYPE &Type }\n\
+         T ::= INTEGER\na C ::= { ID 1 TYPE SEQUENCE { x T } }\nSet C ::= { a | b }\nEND\n\
+         B DEFINITIONS ::= BEGIN\nIMPORTS C FROM A;\nT ::= BOOLEAN\n\
+         b C ::= { ID 1 TYPE SEQUENCE { x T } }\nEND\n",
+    );
+
+    assert_eq!(
+        error_of(&input).message,
+        "Object set 'Set' in module 'A' has objects 'a' and 'b' with the same value 1 of field \
+         '&id', which is UNIQUE, at line 6, column 1."
+    );
+
+    let class = "C ::= CLASS { &id INTEGER UNIQUE, &Type } WITH SYNTAX { ID &id TYPE &Type }\n\
+                 T1 ::= INTEGER\nT2 ::= INTEGER\n";
+    let view = information_objects(&module(&format!(
+        "{class}a C ::= {{ ID 1 TYPE INTEGER }}\nb C ::= {{ ID 1 TYPE INTEGER }}\n\
+         c C ::= {{ ID 2 TYPE SEQUENCE {{ x T1 }} }}\nd C ::= {{ ID 2 TYPE T1 }}\n\
+         e C ::= {{ ID 2 TYPE T2 }}\n\
+         Same C ::= {{ a | b | {{ ID 1 TYPE INTEGER }} }}\nWritten C ::= {{ c | {{ ID 2 TYPE SEQUENCE {{ x T1 }} }} }}\n\
+         Unknown C ::= {{ d | e }}"
+    )))
+    .unwrap();
+
+    // Objects that are surely the same are one; T1 and T2 may be the same
+    // type or not, and the objects that have them are two, and not an
+    // error.
+    assert_eq!(names(&view, set(&view, "Same")), ["a"]);
+    assert_eq!(names(&view, set(&view, "Written")), ["c"]);
+    assert_eq!(names(&view, set(&view, "Unknown")), ["d", "e"]);
+
+    // Surely different: types of other kinds, members of other names.
+    for (a, b) in [
+        ("INTEGER", "BOOLEAN"),
+        ("SEQUENCE { x INTEGER }", "SEQUENCE { y INTEGER }"),
+        (
+            "SEQUENCE { x INTEGER }",
+            "SEQUENCE { x INTEGER, y INTEGER }",
+        ),
+        ("SEQUENCE OF T1", "SEQUENCE OF BOOLEAN"),
+        ("ENUMERATED { a, b }", "ENUMERATED { a, c }"),
+    ] {
+        let error = error_of(&module(&format!(
+            "{class}a C ::= {{ ID 1 TYPE {a} }}\nb C ::= {{ ID 1 TYPE {b} }}\nS C ::= {{ a | b }}"
+        )));
+
+        assert!(error.message.contains("has objects 'a' and 'b'"), "{a} {b}");
+    }
+}
+
+#[test]
+fn names_are_looked_up_in_time_that_does_not_grow_with_their_number() {
+    // 20 000 objects in a set, and a chain of 20 000 sets.
+    let count = 20_000;
+    let objects: String = (0..count)
+        .map(|n| format!("o{n} C ::= {{ &id {n} }}\n"))
+        .collect();
+    let all: Vec<String> = (0..count).map(|n| format!("o{n}")).collect();
+    let chain: String = (1..count)
+        .map(|n| format!("S{n} C ::= {{ S{} }}\n", n - 1))
+        .collect();
+    let input = module(&format!(
+        "C ::= CLASS {{ &id INTEGER UNIQUE }}\n{objects}All C ::= {{ {} }}\nS0 C ::= {{ o0 }}\n{chain}",
+        all.join(" | ")
+    ));
+    let started = std::time::Instant::now();
+    let view = on_large_stack(move || information_objects(&input).unwrap());
+
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert_eq!(set(&view, "All").objects.len(), count);
+    assert_eq!(names(&view, set(&view, &format!("S{}", count - 1))), ["o0"]);
+}
+
+#[test]
+fn names_are_found_through_a_chain_of_imports() {
+    // A imports from B what B imports from C: a class, an object, a set,
+    // a type and a value, which the compiler (for U), the reading of
+    // objects (for the syntax of K) and the view find.
+    let input = string(
+        "A DEFINITIONS ::= BEGIN\nIMPORTS K, k, Ks, T, v FROM B;\n\
+         U ::= SEQUENCE { t T }\na K ::= { ID v TYPE T NEXT k }\nAs K ::= { Ks | a }\nEND\n\
+         B DEFINITIONS ::= BEGIN\nIMPORTS K, k, Ks, T, v FROM C;\nEND\n\
+         C DEFINITIONS ::= BEGIN\n\
+         K ::= CLASS { &id INTEGER UNIQUE, &Type OPTIONAL, &next K OPTIONAL } \
+         WITH SYNTAX { ID &id [TYPE &Type] [NEXT &next] }\n\
+         T ::= BOOLEAN\nv INTEGER ::= 7\nk K ::= { ID 1 }\nKs K ::= { k }\nEND\n",
+    );
+
+    assert!(warnings_of(&input).is_empty(), "{:?}", warnings_of(&input));
+    assert!(compile(&input).is_ok());
+
+    let view = information_objects(&input).unwrap();
+    let a = view.object("A", "a").unwrap();
+
+    assert!(a.is_resolved(), "{:?}", a.unresolved);
+    assert_eq!(a.class, name("C", "K"));
+    assert_eq!(a.setting("&id"), Some(&integer(7)));
+    assert_eq!(reference(a.setting("&Type")), &name("C", "T"));
+    assert!(
+        matches!(a.setting("&next"), Some(Setting::Object(k)) if view[*k].name == Some(name("C", "k")))
+    );
+    assert_eq!(
+        names(&view, view.object_set("A", "As").unwrap()),
+        ["k", "a"]
+    );
 }

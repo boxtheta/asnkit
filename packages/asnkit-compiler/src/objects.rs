@@ -9,11 +9,12 @@
 //! are told from the assignments of objects.
 
 use crate::ast::*;
-use crate::data::{Data, Where, convert_value_text, value_from_data};
+use crate::data::{Data, Where, convert_value_text, is_identifier, value_from_data};
 use crate::grammar::{
     Classes, Input, Reader, conversion_error_at, read_at, read_object, read_object_set,
     read_setting, read_text, value_set_field,
 };
+use crate::lookup::{Lookup, Section};
 use winnow::ModalResult;
 
 /// Types that are not those of an object class, although they have no
@@ -63,49 +64,22 @@ fn is_object_class_name(name: &str) -> bool {
         && !["SEQUENCE OF", "SET OF", "ANY DEFINED BY"].contains(&name)
 }
 
-/// The modules of a specification by name, as a dictionary has them.
+/// The modules of a specification, and where their names are.
 pub struct Specification {
     pub modules: Vec<Module>,
+    lookup: Lookup,
 }
 
 impl Specification {
-    fn find_module(&self, name: &str) -> Option<usize> {
-        self.modules.iter().position(|module| module.name == name)
-    }
-
     /// Where an assignment of given kind is found, as seen from a module,
     /// following the imports.
-    fn find(&self, mut module: Option<usize>, name: &str, kind: Kind) -> Option<(usize, usize)> {
-        let mut visited: Vec<usize> = Vec::new();
+    fn find(&self, module: Option<usize>, name: &str, kind: Kind) -> Option<(usize, usize)> {
+        let section = match kind {
+            Kind::Type => Section::Type,
+            Kind::ObjectClass => Section::Class,
+        };
 
-        while let Some(index) = module {
-            if visited.contains(&index) {
-                break;
-            }
-
-            visited.push(index);
-            let found = &self.modules[index];
-
-            let position = match kind {
-                Kind::Type => found.types.iter().position(|t| t.name == name),
-                Kind::ObjectClass => found.object_classes.iter().position(|c| c.name == name),
-            };
-
-            if let Some(position) = position {
-                return Some((index, position));
-            }
-
-            module = None;
-
-            for import in &found.imports {
-                if import.symbols.iter().any(|symbol| symbol == name) {
-                    module = self.find_module(&import.module);
-                    break;
-                }
-            }
-        }
-
-        None
+        self.lookup.at(module?, section, name)
     }
 
     fn find_class(&self, module: usize, name: &str) -> Option<&ObjectClassAssignment> {
@@ -426,7 +400,8 @@ fn read_defaults(i: &mut Input, specification: &mut Specification) {
 }
 
 pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
-    let mut specification = Specification { modules };
+    let lookup = Lookup::new(&modules);
+    let mut specification = Specification { modules, lookup };
     let count = specification.modules.len();
 
     tell_fields(i, &mut specification)?;
@@ -520,7 +495,7 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
                 RawData::Data(value) => {
                     let identifier_like = match value {
                         Data::None => true,
-                        Data::Word(word) => is_value_identifier(word),
+                        Data::Word(word) => is_identifier(word),
                         _ => false,
                     };
 
@@ -576,31 +551,4 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
     }
 
     Ok(specification.modules)
-}
-
-/// `[a-z][a-zA-Z0-9]*(-[a-zA-Z0-9]+)*`
-fn is_value_identifier(text: &str) -> bool {
-    let mut chars = text.chars();
-
-    if !chars.next().is_some_and(|c| c.is_ascii_lowercase()) {
-        return false;
-    }
-
-    let mut previous_hyphen = false;
-
-    for c in text.chars().skip(1) {
-        if c == '-' {
-            if previous_hyphen {
-                return false;
-            }
-
-            previous_hyphen = true;
-        } else if c.is_ascii_alphanumeric() {
-            previous_hyphen = false;
-        } else {
-            return false;
-        }
-    }
-
-    !previous_hyphen
 }

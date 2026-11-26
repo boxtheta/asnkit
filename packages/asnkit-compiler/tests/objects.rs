@@ -517,12 +517,13 @@ fn a_service_is_resolved_with_its_operations_and_their_errors() {
     let Some(Setting::ObjectSet(operations)) = greeter.setting("&Operations") else {
         panic!()
     };
+    let operations = &view[*operations];
 
     assert!(operations.is_resolved() && !operations.extensible);
     assert_eq!(operations.class, rpc("OPERATION"));
     assert_eq!(operations.objects.len(), 2);
 
-    let (say_hello, chat) = (&operations.objects[0], &operations.objects[1]);
+    let (say_hello, chat) = (&view[operations.objects[0]], &view[operations.objects[1]]);
 
     assert_eq!(say_hello.name.as_ref().unwrap().name, "sayHello");
     assert_eq!(chat.name.as_ref().unwrap().name, "chat");
@@ -560,10 +561,11 @@ fn a_service_is_resolved_with_its_operations_and_their_errors() {
     let Some(Setting::ObjectSet(errors)) = say_hello.setting("&Errors") else {
         panic!()
     };
+    let errors = &view[*errors];
 
     assert_eq!(errors.class, rpc("ERROR"));
 
-    let (unknown_name, rate_limited) = (&errors.objects[0], &errors.objects[1]);
+    let (unknown_name, rate_limited) = (&view[errors.objects[0]], &view[errors.objects[1]]);
 
     assert_eq!(errors.objects.len(), 2);
     assert_eq!(unknown_name.name.as_ref().unwrap().name, "unknownName");

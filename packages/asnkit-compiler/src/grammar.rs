@@ -32,13 +32,16 @@ pub struct State {
     types: std::collections::HashMap<usize, Parsed>,
     /// How many types, constraints and values the parse is in.
     depth: usize,
+    /// The names assigned in the module being parsed, to tell one
+    /// assigned twice without looking at all those before it.
+    assigned: std::collections::HashSet<String>,
 }
 
 /// How deep types, constraints and values may be in one another. The
 /// parser follows them on the stack, which ran out at a few hundred in
 /// a build with no optimization, and those of specifications are no more
 /// than a dozen.
-const DEPTH: usize = 64;
+pub(crate) const DEPTH: usize = 64;
 
 /// A type parsed at an offset: what it was, where it ended, and where
 /// the last failure to match was then.
@@ -2937,13 +2940,11 @@ fn parameter_list(i: &mut Input) -> R<Option<Vec<Parameter>>> {
 
 /// Rejects a name that is assigned already in the module: a reference
 /// name is assigned once in a module (X.680 13.1).
+/// Fails if `name` is assigned in `module` already, as a type, a class,
+/// an object set, a value or an object; or else counts it as assigned,
+/// as it is about to be.
 fn assign_once(i: &mut Input, module: &Module, name: &str, offset: usize) -> R<()> {
-    let assigned = module.types.iter().any(|t| t.name == name)
-        || module.object_classes.iter().any(|c| c.name == name)
-        || module.object_sets.iter().any(|o| o.name == name)
-        || module.raw_values.iter().any(|v| v.name == name);
-
-    if assigned {
+    if !i.state.assigned.insert(name.to_string()) {
         return conversion_error_at(
             i,
             format!("'{}' is assigned twice in module '{}'", name, module.name),
@@ -3933,6 +3934,7 @@ pub fn parse_modules(i: &mut Input) -> R<Vec<Module>> {
         }
 
         commit(kw(i, "DEFINITIONS"))?;
+        i.state.assigned.clear();
         let mut module = Module {
             name,
             location: offset_location(i, start),

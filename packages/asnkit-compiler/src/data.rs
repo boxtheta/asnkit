@@ -75,7 +75,9 @@ pub fn convert_number(data: Data) -> Data {
     }
 }
 
-fn is_identifier(text: &str) -> bool {
+/// `[a-z][a-zA-Z0-9]*(-[a-zA-Z0-9]+)*`, an identifier or a value
+/// reference (X.680 12.3).
+pub(crate) fn is_identifier(text: &str) -> bool {
     let mut chars = text.chars();
 
     match chars.next() {

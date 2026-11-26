@@ -46,6 +46,7 @@ pub mod container;
 mod data;
 mod grammar;
 pub mod information;
+mod lookup;
 mod objects;
 mod pragma;
 // A plugin is a program that is run, which WebAssembly has no way to.
@@ -411,8 +412,9 @@ pub fn compile_with_options(input: &Input, options: &CompileOptions) -> Result<V
 /// let ops = objects.object_set("M", "Ops").unwrap();
 ///
 /// assert!(ops.is_resolved() && ops.extensible);
+/// // A set names its objects, each held once in the view.
 /// assert_eq!(
-///     ops.objects[0].setting("&code"),
+///     objects[ops.objects[0]].setting("&code"),
 ///     Some(&Setting::Value(SettingValue::Integer(1)))
 /// );
 /// # Ok::<(), asnkit_compiler::Error>(())

@@ -49,9 +49,16 @@ reading them done: the settings of each object, with the defaults of
 its class, types and objects found through imports, values by
 reference followed and converted by the types of their fields, and
 each set flattened, the sets in it opened and each object once.
-What could not be resolved, as an object of a parameterized class, is
-told in `unresolved` of each object and set, with a reason and a
-place.
+Each object and each set is held once, in `objects` and `object_sets`,
+and named by an `ObjectId` or an `ObjectSetId` wherever it is used, in
+a setting, a set or a default: `objects[id]` is the object. What could
+not be resolved, as an object of a parameterized class, is told in
+`unresolved` of each object and set, with a reason and a place.
+
+Objects in objects are followed 64 levels deep, and the sets of a
+specification have 1 048 576 objects in all at most, with those of the
+sets in them. What is beyond is not resolved, and the compiler tells
+nothing of it; no specification of the tests comes near.
 
 ```rust
 use asnkit_compiler::information::{Setting, TypeSetting};
@@ -59,7 +66,9 @@ use asnkit_compiler::{Input, information_objects};
 
 let objects = information_objects(&input)?;
 
-for operation in &objects.object_set("Greeter", "Operations").unwrap().objects {
+let operations = objects.object_set("Greeter", "Operations").unwrap();
+
+for operation in objects.objects_of(operations) {
     if let Some(Setting::Type(TypeSetting::Reference(argument))) = operation.setting("&Argument") {
         println!("{}.{}", argument.module, argument.name);
     }

@@ -45,7 +45,8 @@ impl Section {
     }
 }
 
-fn capitalize(text: &str) -> String {
+/// `text` with its first letter in upper case.
+pub(crate) fn capitalize(text: &str) -> String {
     let mut chars = text.chars();
 
     match chars.next() {
@@ -99,6 +100,38 @@ pub(crate) fn is_builtin_type_name(name: &str) -> bool {
     ];
 
     NAMES.contains(&name)
+}
+
+/// The restricted character string types (X.680 41).
+pub(crate) fn is_restricted_string_type(name: &str) -> bool {
+    matches!(
+        name,
+        "BMPString"
+            | "GeneralString"
+            | "GraphicString"
+            | "IA5String"
+            | "ISO646String"
+            | "NumericString"
+            | "PrintableString"
+            | "T61String"
+            | "TeletexString"
+            | "UTF8String"
+            | "UniversalString"
+            | "VideotexString"
+            | "VisibleString"
+    )
+}
+
+/// The names of the built-in types of X.680 and of its useful types,
+/// whether the compiler supports them or not: those of
+/// `is_builtin_type_name()`, and `RELATIVE-OID`, `TIME`, `OID-IRI` and
+/// `RELATIVE-OID-IRI`, which it does not.
+pub(crate) fn is_x680_type_name(name: &str) -> bool {
+    is_builtin_type_name(name)
+        || matches!(
+            name,
+            "RELATIVE-OID" | "TIME" | "OID-IRI" | "RELATIVE-OID-IRI"
+        )
 }
 
 fn is_object_class_type_name(name: &str) -> bool {

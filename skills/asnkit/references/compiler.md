@@ -101,13 +101,17 @@ tagged reference, `Other` for anything else; value settings converted
 by the field's type (`SettingValue::Integer`, `Boolean`, `Enumerated`,
 `String`, `Null`, else `Other`), value references followed; object
 sets flattened, nested sets opened, each object once, with
-`extensible`. Check `is_resolved()` on each object and set: what the
+`extensible`. Objects and sets are held once in `objects` and
+`object_sets` and named by `ObjectId` / `ObjectSetId` in settings and
+sets (`objects[id]`, `objects.objects_of(set)`). Check `is_resolved()`
+on each object and set: what the
 compiler does not support (parameterized classes, `TYPE-IDENTIFIER`,
 `EXCEPT`) is listed in `unresolved` with a reason. Not yet stable; it
 may change in a minor release.
 
 The compiler refuses objects or sets that are in themselves and two
-objects of a set with the same `UNIQUE` value, and warns
+objects of a set, surely different, with surely the same `UNIQUE`
+value, and warns
 (`compile_to_asni_with_warnings`, or on stderr from `asnkitcc`) with
 the kinds `UnknownObjectClass`, `ObjectNotOfSyntax`, `UnknownType`,
 `SettingOfWrongKind`, `ValueNotOfType`, `MissingSetting` and

@@ -25,10 +25,17 @@ security fixes.
   the defaults of its class, types and objects found through imports,
   values by reference followed and converted by the types of their
   fields, and each set flattened, the sets in it opened and each
-  object once. What could not be resolved is told for each object and
-  set, with a reason and a place. They are not yet stable, and may
-  change in a minor release until the packages for RPC that use them
-  are stable.
+  object once. Each object and each set is held once, in `objects` and
+  `object_sets`, and named by an `ObjectId` or an `ObjectSetId` where it
+  is used, in a setting, a set or a default. What could not be
+  resolved is told for each object and set, with a reason and a place;
+  an object or a set with one in it that is not resolved tells so in a
+  line that names it. Objects in objects are followed 64 levels deep,
+  by name as when written in place, and the sets of a specification
+  have 1 048 576 objects in all at most: what is beyond is not
+  resolved, and not told of. They are not yet stable, and may change
+  in a minor release until the packages for RPC that use them are
+  stable.
 - Warnings of information objects that are wrong, which compiled in
   silence: `UnknownObjectClass`, an object or a set of a class that is
   not defined or imported; `ObjectNotOfSyntax`, an object that does not
@@ -52,9 +59,12 @@ security fixes.
   where they were syntax errors.
 - An object or an object set that is in itself, directly or through
   others, is a `CompileError`, and so are two objects of one object set
-  with the same value of a `UNIQUE` field (X.681 9.19), when both
-  values are known. Every specification of the tests and the examples
-  that compiled still does.
+  with the same value of a `UNIQUE` field (X.681 9.19), when the values
+  are surely the same, with the names in them looked up in the modules
+  they are written in, and the objects surely different. Two objects
+  that are surely the same are one object of the set; what the
+  compiler can not tell is not an error. Every specification of the
+  tests and the examples that compiled still does.
 - `EXCEPT`, `ALL EXCEPT`, `^` and `INTERSECTION` in an object set are
   read, where `EXCEPT` was a syntax error and `^` and `INTERSECTION`
   were read as a union. The syntax tree has such a member as an
@@ -63,6 +73,13 @@ security fixes.
 - `asnkit-compiler`: `ast::ObjectField` has a field private to the
   crate, the text of a value setting, and is made with
   `ObjectField::new()`.
+
+### Fixed
+
+- A module with many assignments took time that grew with the square of
+  their number to parse, as each name was compared with those before
+  it to tell one assigned twice. A module of 100 000 objects is parsed
+  and compiled in less than a second, where it took 15.
 
 ## [2.0.0-rc9] - 2026-11-25
 

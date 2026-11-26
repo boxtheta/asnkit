@@ -441,7 +441,10 @@ And information objects that are surely wrong:
 - An object or an object set that is in itself, directly or through
   others, as `Ops OP ::= { op1 | Ops }`.
 - Two objects of one object set with the same value of a `UNIQUE`
-  field (X.681 9.19), when both values are known.
+  field (X.681 9.19), when the values are surely the same and the
+  objects surely different. Two objects that are surely the same, as
+  one written twice, are one object of the set. What the compiler can
+  not tell, as two types of different names, is not an error.
 - An object field or an object-set field whose class does not exist.
 
 `.asni` uses format 2.0, with a 10-byte header that ends with the

@@ -511,9 +511,7 @@ enum Kind {
 fn kind_of_name(name: &str) -> Kind {
     match name {
         "INTEGER" => Kind::Integer,
-        "UTF8String" | "NumericString" | "PrintableString" | "TeletexString" | "T61String"
-        | "VideotexString" | "IA5String" | "GraphicString" | "VisibleString" | "ISO646String"
-        | "GeneralString" | "UniversalString" | "BMPString" => Kind::String,
+        name if super::is_restricted_string_type(name) => Kind::String,
         "BIT STRING" | "OCTET STRING" => Kind::Sized,
         "SEQUENCE OF" | "SET OF" => Kind::List,
         "SEQUENCE" | "SET" | "CHOICE" => Kind::Constructed,

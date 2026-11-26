@@ -490,3 +490,66 @@ fn sets_in_sets_are_opened_once() {
     // a and the objects of &id 0 to 6, of which that of 1 is a.
     assert_eq!(last.objects.len(), 7);
 }
+
+#[test]
+fn objects_and_sets_named_twice_are_followed_once() {
+    // Objects, defaults and sets that each name the one before them twice,
+    // which took memory and time that doubled with each, and chains of
+    // them, which took time that grew with the square of their length and
+    // ran out of stack. They are as the seeds of the fuzzing have them,
+    // and small enough that, were they copied again, the test would only
+    // take long.
+    let depth = 12;
+    let diamond: String = (1..depth)
+        .map(|n| format!("o{n} C ::= {{ &id {n}, &a o{}, &b o{} }}\n", n - 1, n - 1))
+        .collect();
+    let defaults: String = (0..depth)
+        .map(|n| {
+            format!(
+                "C{n} ::= CLASS {{ &id INTEGER DEFAULT {n}, &a C{} DEFAULT {{ }}, &b C{} DEFAULT {{ }} }}\n",
+                n + 1,
+                n + 1
+            )
+        })
+        .collect();
+    let fields: String = (1..depth)
+        .map(|n| {
+            format!(
+                "S{n} C ::= {{ {{ &id {n}, &A {{ S{} }}, &B {{ S{} }} }} }}\n",
+                n - 1,
+                n - 1
+            )
+        })
+        .collect();
+    let sets: String = (1..200)
+        .map(|n| format!("S{n} C ::= {{ S{} | S{} | {{ &id {n} }} }}\n", n - 1, n - 1))
+        .collect();
+    let chain: String = (1..300)
+        .map(|n| format!("o{n} C ::= {{ &id {n}, &next o{} }}\n", n - 1))
+        .collect();
+
+    for types in [
+        format!(
+            "C ::= CLASS {{ &id INTEGER, &a C OPTIONAL, &b C OPTIONAL }}\no0 C ::= {{ &id 0 }}\n{diamond}"
+        ),
+        format!("{defaults}C{depth} ::= CLASS {{ &id INTEGER DEFAULT 0 }}\no C0 ::= {{ }}"),
+        format!(
+            "C ::= CLASS {{ &id INTEGER, &A C OPTIONAL, &B C OPTIONAL }}\nS0 C ::= {{ {{ &id 0 }} }}\n{fields}"
+        ),
+        format!(
+            "C ::= CLASS {{ &id INTEGER UNIQUE }}\no C ::= {{ &id 0 }}\nS0 C ::= {{ o }}\n{sets}"
+        ),
+        format!("C ::= CLASS {{ &id INTEGER, &next C OPTIONAL }}\no0 C ::= {{ &id 0 }}\n{chain}"),
+    ] {
+        let input = module(&types);
+        let started = std::time::Instant::now();
+
+        on_main_stack(move || compile(&input).unwrap());
+
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{}",
+            &types[..80]
+        );
+    }
+}
