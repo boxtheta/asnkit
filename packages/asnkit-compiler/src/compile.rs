@@ -475,13 +475,21 @@ fn members_ref(type_: &Type) -> Option<&Vec<MemberItem>> {
 // ----------------------------------------------------------------------
 // COMPONENTS OF
 
-/// How many members `COMPONENTS OF` takes in, in all the types of a
-/// specification, at most: as `COMPONENTS OF` in a type in a type takes
-/// in what it takes in, a few types may take in more members than there
-/// is memory for, as each of twenty types `A2 ::= SEQUENCE { x SEQUENCE {
-/// COMPONENTS OF A1 }, y SEQUENCE { COMPONENTS OF A1 } }` taking in two of
-/// the one before it take in a million.
-pub(crate) const TAKEN_IN: usize = 1 << 16;
+/// How many members `COMPONENTS OF` in the types of members takes in, in
+/// all the types of a specification, at most. As `COMPONENTS OF` in a type
+/// in a type takes in what it takes in, a few types may take in more
+/// members than there is memory for, as each of types `A2 ::= SEQUENCE {
+/// x SEQUENCE { COMPONENTS OF A1 }, y SEQUENCE { COMPONENTS OF A1 } }`
+/// taking in two of the one before it takes in twice as many, and twenty
+/// of them a million, each written in a compiled specification where it
+/// is taken in. They are counted in all the types and not in each, as
+/// two such ways of types, each within a limit of its own, may need more
+/// memory than there is. The members `COMPONENTS OF` at the top of a
+/// type takes in are of other names, each once, no more than are written,
+/// and are not counted, but those in their types are. What `COMPONENTS
+/// OF` takes in of a type is worked out once, and is counted where it is
+/// taken in.
+pub(crate) const TAKEN_IN_MEMBERS: usize = 1 << 17;
 
 /// The root members of a type, with what `COMPONENTS OF` in them takes
 /// in, and how many members they are, with those in their types.
@@ -497,11 +505,14 @@ pub(crate) struct Taking {
     /// Those being taken in, of which one met again takes `COMPONENTS OF`
     /// itself.
     taking: HashSet<(usize, usize)>,
-    /// How many members have been taken in, in all, with those in their
-    /// types.
-    count: usize,
     /// How many types given actual parameters are taken in one another.
     depth: usize,
+    /// How deep in the types of members what is taken in is, of the type
+    /// being worked out.
+    in_member: usize,
+    /// How many members `COMPONENTS OF` in the types of members has taken
+    /// in, in all the types of the specification.
+    in_members: usize,
 }
 
 impl Compiler {
@@ -524,7 +535,11 @@ impl Compiler {
                 MemberItem::Member(member) => {
                     let mut member = member.clone();
 
-                    self.take_in_type(&mut member.type_, module, taking)?;
+                    taking.in_member += 1;
+                    let taken = self.take_in_type(&mut member.type_, module, taking);
+                    taking.in_member -= 1;
+
+                    taken?;
                     expanded.push(MemberItem::Member(member));
                 }
                 MemberItem::Group(group) => expanded.push(MemberItem::Group(
@@ -534,13 +549,19 @@ impl Compiler {
                 MemberItem::ComponentsOf(type_) => {
                     let (root, m, size) = self.root_of(type_, module, taking)?;
 
-                    taking.count += size;
+                    // What is in the types of members, as written in each
+                    // type it is taken in.
+                    taking.in_members += match taking.in_member {
+                        0 => size - members_at_top(&root),
+                        _ => size,
+                    };
 
-                    if taking.count > TAKEN_IN {
+                    if taking.in_members > TAKEN_IN_MEMBERS {
                         return Err(format!(
-                            "The types of the specification take in more than {TAKEN_IN} members \
-                             by COMPONENTS OF, in one another, which is a limit of the compiler, \
-                             at COMPONENTS OF '{}' in module '{}'",
+                            "The types of the specification take in more than \
+                             {TAKEN_IN_MEMBERS} members by COMPONENTS OF in the types of their \
+                             members, which is a limit of the compiler, at COMPONENTS OF '{}' in \
+                             module '{}'",
                             type_.type_name(),
                             self.modules[module].name
                         ));
@@ -649,9 +670,12 @@ impl Compiler {
             };
             let items = root(members_ref(&given).map(Vec::as_slice).unwrap_or_default());
 
+            let in_member = std::mem::take(&mut taking.in_member);
+
             taking.depth += 1;
             let taken = self.take_in_items(&items, m, taking);
             taking.depth -= 1;
+            taking.in_member = in_member;
 
             let taken = taken?;
             let size = members_in(&taken);
@@ -674,7 +698,13 @@ impl Compiler {
 
         let found = &self.modules[m].types[t].type_;
         let items = root(members_ref(found).map(Vec::as_slice).unwrap_or_default());
-        let taken = Rc::new(self.take_in_items(&items, m, taking)?);
+        // What it takes in is counted as that type's.
+        let in_member = std::mem::take(&mut taking.in_member);
+        let taken = self.take_in_items(&items, m, taking);
+
+        taking.in_member = in_member;
+
+        let taken = Rc::new(taken?);
         let size = members_in(&taken);
 
         taking.taking.remove(&(m, t));
@@ -686,11 +716,15 @@ impl Compiler {
     /// Takes in what each `COMPONENTS OF` of the types of a module takes
     /// in, and of the types of the fields of its classes, at any depth,
     /// as `COMPONENTS OF` is never in what is compiled.
-    fn pre_process_components_of(&mut self, module: usize, count: &mut usize) -> CompileResult<()> {
+    fn pre_process_components_of(
+        &mut self,
+        module: usize,
+        in_members: &mut usize,
+    ) -> CompileResult<()> {
         // What is taken in of a type is as it is now, which may be before
         // or after its own module is worked on.
         let mut taking = Taking {
-            count: *count,
+            in_members: *in_members,
             ..Taking::default()
         };
 
@@ -719,7 +753,7 @@ impl Compiler {
             }
         }
 
-        *count = taking.count;
+        *in_members = taking.in_members;
 
         Ok(())
     }
@@ -741,6 +775,19 @@ fn members_in(items: &[MemberItem]) -> usize {
         .map(|item| match item {
             MemberItem::Member(member) => 1 + in_type(&member.type_),
             MemberItem::Group(group) => members_in(group),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// How many members there are in `items`, with those of groups, but not
+/// those in their types.
+fn members_at_top(items: &[MemberItem]) -> usize {
+    items
+        .iter()
+        .map(|item| match item {
+            MemberItem::Member(_) => 1,
+            MemberItem::Group(group) => members_at_top(group),
             _ => 0,
         })
         .sum()
@@ -2107,10 +2154,10 @@ impl Compiler {
                 .iter()
                 .any(|assignment| has_actual_parameters(&assignment.type_))
         });
-        let mut taken_in = 0;
+        let mut in_members = 0;
 
         for module in 0..self.modules.len() {
-            self.pre_process_components_of(module, &mut taken_in)?;
+            self.pre_process_components_of(module, &mut in_members)?;
             self.pre_process_extensibility_implied(module);
             self.pre_process_tags(module)?;
             self.pre_process_defaults(module);

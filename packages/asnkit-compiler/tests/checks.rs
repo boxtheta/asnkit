@@ -500,20 +500,60 @@ fn components_of_in_one_another_is_taken_in_once_and_has_a_limit() {
             );
         }
 
-        module(&types)
+        types
     };
 
-    assert!(compile(&fan(12)).is_ok());
+    assert!(compile(&module(&fan(12))).is_ok());
 
     for count in [16, 40, 400] {
-        let error = compile(&fan(count)).unwrap_err();
+        let error = compile(&module(&fan(count))).unwrap_err();
 
         assert!(
             error.message.starts_with(
-                "The types of the specification take in more than 65536 members by COMPONENTS \
-                 OF, in one another, which is a limit of the compiler"
+                "The types of the specification take in more than 131072 members by COMPONENTS \
+                 OF in the types of their members, which is a limit of the compiler"
             ),
             "{count}: {error}"
         );
     }
+
+    // What is in the types of members is counted where a type that has it
+    // is taken in at the top of another, as it is written there too.
+    let mut copies = String::new();
+
+    for i in 0..64 {
+        copies += &format!("B{i} ::= SEQUENCE {{ COMPONENTS OF A11 }}\n");
+    }
+
+    assert!(compile(&module(&(fan(12) + &copies))).is_err());
+}
+
+/// `COMPONENTS OF` at the top of types takes in no more than the members
+/// written, each once, however many types take them in: 70 types that
+/// take in the 1000 members of one, and 363 that each take in the one
+/// before, were refused over 65 536 members in all, which base compiled
+/// (X.680 25.5).
+#[test]
+fn components_of_at_the_top_of_types_has_no_limit_of_members() {
+    let members: Vec<String> = (0..1000)
+        .map(|i| format!("m{i} INTEGER OPTIONAL"))
+        .collect();
+    let mut types = format!("W ::= SEQUENCE {{ {} }}\n", members.join(", "));
+
+    for i in 0..70 {
+        types += &format!("T{i} ::= SEQUENCE {{ COMPONENTS OF W }}\n");
+    }
+
+    assert!(compile(&module(&types)).is_ok());
+
+    let mut types = String::from("A0 ::= SEQUENCE { m0 INTEGER }\n");
+
+    for i in 1..363 {
+        types += &format!(
+            "A{i} ::= SEQUENCE {{ COMPONENTS OF A{}, m{i} INTEGER }}\n",
+            i - 1
+        );
+    }
+
+    assert!(compile(&module(&types)).is_ok());
 }

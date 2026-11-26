@@ -89,12 +89,22 @@ crash:
   compared with the bounds of a constraint exactly, worked out to 2^20
   bits at most where it is too near a bound to tell otherwise, beyond
   which it is not checked, which is told as a `LimitReached`.
-- `COMPONENTS OF` takes in 65 536 members at most, in all the types of
-  a specification, with those in the types of the members it takes in.
-  More is an error, `The types of the specification take in more than
-  65536 members by COMPONENTS OF`, with the place of the type. Types
-  that take in two of the one before them in their members take in a
-  number that doubles with each type, more than there is memory for.
+- `COMPONENTS OF` in the types of members takes in 131 072 members at
+  most, in all the types of a specification, with those in the types
+  of the members it takes in, and so does `COMPONENTS OF` at the top of
+  a type of those in the types of the members it takes in: what is
+  taken in is written in each type that takes it in, and types that take
+  in two of the one before them in their members take in a number that
+  doubles with each type, more than there is memory for. More is an
+  error, `The types of the specification take in more than 131072
+  members by COMPONENTS OF in the types of their members`, with the
+  place of the type. The members `COMPONENTS OF` takes in at the top of
+  a type are of names of its own, no more than are written, and have no
+  limit: what it takes in of a type is worked out once.
+- `COMPONENTS OF` a type given actual parameters, in the members of one
+  given actual parameters, and so on, is taken in 64 levels deep at
+  most. Deeper is an error, `Type 'T' in module 'M' is taken in by
+  COMPONENTS OF with actual parameters more than 64 levels deep`.
 - Objects in objects are followed 64 levels deep, and two types are
   compared 64 levels deep.
 - The object sets of a specification have 1 048 576 objects in all at

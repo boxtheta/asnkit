@@ -163,11 +163,17 @@ security fixes.
   number that is exactly its double however many digits it has are not
   told. `1e22`, `1e-7`, `5e-324` and `0e0`, syntax errors before, are
   read.
-- The types of a specification take in at most 65 536 members by
-  `COMPONENTS OF`, with those in the types of the members: more is an
-  error that names the limit, as each of twenty types that take in two
-  of the one before them in their members take in a million, more than
-  there is memory for.
+- `COMPONENTS OF` in the types of members takes in at most 131 072
+  members in all the types of a specification, with those in the types
+  of the members, and so does `COMPONENTS OF` at the top of a type of
+  those in the types of what it takes in: more is an error that names
+  the limit, as each of twenty types that take in two of the one before
+  them in their members take in a million, more than there is memory
+  for. What `COMPONENTS OF` takes in at the top of types is not
+  counted, as it is no more than is written: 70 types that each take in
+  1000 members, which an earlier limit of 65 536 members in all refused,
+  compile. `COMPONENTS OF` of a type given actual parameters is taken
+  in 64 levels deep at most, and deeper is an error that names it.
 - `asnkit-compiler` works on a thread of its own, with 64 MiB of stack,
   so that a caller needs no more than a thread of 2 MiB has, but in
   WebAssembly. Ways of values or types that each name the next are
