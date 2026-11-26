@@ -3664,8 +3664,13 @@ impl<'a> Values<'a> {
             location: at.location,
         };
 
-        self.check_numbers(type_, at, dummies, &place)
-            .map_err(|message| format!("{message}{place}{}.", at.note))?;
+        // Told at the named number, the named bit or the item at fault.
+        self.check_numbers(type_, at, dummies, &place, files)
+            .map_err(|(message, location)| {
+                let place = Self::place(files, location.or(at.location));
+
+                format!("{message}{place}{}.", at.note)
+            })?;
         self.check_actual_values(type_, at, dummies, &place)
             .map_err(|message| format!("{message}{place}{}.", at.note))?;
 
@@ -3763,7 +3768,8 @@ impl<'a> Values<'a> {
         at: &At,
         dummies: Dummies,
         place: &str,
-    ) -> Result<(), String> {
+        files: Option<&[String]>,
+    ) -> Result<(), (String, Option<ast::Location>)> {
         let (what, numbers): (&str, Vec<&NamedNumber>) = match &type_.body {
             Body::Integer(Some(numbers)) => ("named number", numbers.iter().collect()),
             Body::BitString(Some(bits)) => ("named bit", bits.iter().collect()),
@@ -3783,8 +3789,16 @@ impl<'a> Values<'a> {
         let subject = format!("'{}' in module '{}'", at.path, self.modules[at.module].name);
         // Each number told, which is that of each item before it, but
         // those not known.
-        let mut told: HashMap<BigInt, &str> = HashMap::new();
-        let mut names: HashSet<&str> = HashSet::new();
+        let mut told: HashMap<BigInt, &NamedNumber> = HashMap::new();
+        let mut names: HashMap<&str, &NamedNumber> = HashMap::new();
+        // Where the first of two is, as a message tells it after the
+        // place of the second.
+        let first = |number: &NamedNumber| {
+            Self::place(files, number.location.0)
+                .strip_prefix(", ")
+                .map(|place| format!(", the first {place}"))
+                .unwrap_or_default()
+        };
         // The greatest number after the extension marker so far, and of
         // which item.
         let mut greatest: Option<(BigInt, &str)> = None;
@@ -3800,10 +3814,15 @@ impl<'a> Values<'a> {
         for (index, number) in numbers.iter().enumerate() {
             self.count_step();
 
-            if !names.insert(&number.name) {
-                return Err(format!(
-                    "Type {subject} has two {what}s '{}', where each has a name of its own",
-                    number.name
+            let here = number.location.0;
+            let at_fault = |message: String| Err((message, here));
+
+            if let Some(other) = names.insert(&number.name, number) {
+                return at_fault(format!(
+                    "Type {subject} has two {what}s '{}', where each has a name of its own{}, and \
+                     the second",
+                    number.name,
+                    first(other)
                 ));
             }
 
@@ -3815,7 +3834,7 @@ impl<'a> Values<'a> {
                 Value::Identifier(name) => match self.referred(name, at.scope, dummies) {
                     Ok(Typed::Integer(value)) => value,
                     Ok(other) => {
-                        return Err(format!(
+                        return at_fault(format!(
                             "The number of {what} '{}' of {subject} is '{name}' ({}), which is \
                              not a value of INTEGER",
                             number.name,
@@ -3823,7 +3842,7 @@ impl<'a> Values<'a> {
                         ));
                     }
                     Err(Problem::NotOfType(value, why)) => {
-                        return Err(format!(
+                        return at_fault(format!(
                             "The number of {what} '{}' of {subject} is {value}, which {why}",
                             number.name
                         ));
@@ -3843,7 +3862,7 @@ impl<'a> Values<'a> {
             };
 
             if is_bit && value < BigInt::ZERO {
-                return Err(format!(
+                return at_fault(format!(
                     "The number of {what} '{}' of {subject} is {value}, which is negative, and \
                      the number of a bit is not",
                     number.name
@@ -3865,7 +3884,7 @@ impl<'a> Values<'a> {
             };
 
             if let Err(range) = held {
-                return Err(format!(
+                return at_fault(format!(
                     "The number of {what} '{}' of {subject} is {value}, beyond what asnkit holds \
                      the numbers of {what}s in, from {range}",
                     number.name
@@ -3873,10 +3892,12 @@ impl<'a> Values<'a> {
             }
 
             if let Some(other) = told.get(&value) {
-                return Err(format!(
-                    "Type {subject} has the number {value} for two {what}s, '{other}' and '{}', \
-                     where each has a number of its own",
-                    number.name
+                return at_fault(format!(
+                    "Type {subject} has the number {value} for two {what}s, '{}' and '{}', \
+                     where each has a number of its own{}, and the second",
+                    other.name,
+                    number.name,
+                    first(other)
                 ));
             }
 
@@ -3886,7 +3907,7 @@ impl<'a> Values<'a> {
                 if let Some((before, other)) = &greatest
                     && value < *before
                 {
-                    return Err(format!(
+                    return at_fault(format!(
                         "Type {subject} has the number {value} for {what} '{}' after the \
                          extension marker, which is not greater than {before} of '{other}' \
                          before it there",
@@ -3897,7 +3918,7 @@ impl<'a> Values<'a> {
                 greatest = Some((value.clone(), &number.name));
             }
 
-            told.insert(value, &number.name);
+            told.insert(value, number);
         }
 
         Ok(())

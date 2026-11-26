@@ -1384,7 +1384,7 @@ fn actual_parameter(i: &mut Input) -> R<Value> {
 }
 
 fn named_number(i: &mut Input) -> R<NamedNumber> {
-    let (name, _) = identifier(i)?;
+    let (name, at) = identifier(i)?;
     lit(i, "(")?;
     let checkpoint = i.checkpoint();
     let offset = here(i);
@@ -1411,7 +1411,11 @@ fn named_number(i: &mut Input) -> R<NamedNumber> {
     };
     lit(i, ")")?;
 
-    Ok(NamedNumber { name, number })
+    Ok(NamedNumber {
+        name,
+        number,
+        location: Placed(offset_location(i, at)),
+    })
 }
 
 /// Fails at a number of a named number or of an item that is zero
@@ -1455,11 +1459,15 @@ fn bit_string_type(i: &mut Input) -> R<Type> {
         let mut items = Vec::new();
 
         loop {
-            let (name, _) = identifier(i)?;
+            let (name, at) = identifier(i)?;
             lit(i, "(")?;
             let bit = class_number(i)?;
             lit(i, ")")?;
-            items.push(NamedNumber { name, number: bit });
+            items.push(NamedNumber {
+                name,
+                number: bit,
+                location: Placed(offset_location(i, at)),
+            });
 
             if lit(i, ",").is_err() {
                 break;
@@ -1514,6 +1522,8 @@ fn enumerated_type(i: &mut Input) -> R<Type> {
     // The items before the extension marker, and those after it.
     let mut root: Vec<(String, Option<Data>)> = Vec::new();
     let mut additional: Vec<(String, Option<Data>)> = Vec::new();
+    // Where the name of each is, the root first.
+    let mut places: (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
     let mut has_extension = false;
 
     loop {
@@ -1527,7 +1537,7 @@ fn enumerated_type(i: &mut Input) -> R<Type> {
             continue;
         }
 
-        let (name, _) = commit(identifier(i))?;
+        let (name, at) = commit(identifier(i))?;
         let checkpoint = i.checkpoint();
         let mut explicit = None;
 
@@ -1540,8 +1550,10 @@ fn enumerated_type(i: &mut Input) -> R<Type> {
 
         if has_extension {
             additional.push((name, explicit));
+            places.1.push(at);
         } else {
             root.push((name, explicit));
+            places.0.push(at);
         }
 
         if lit(i, ",").is_err() {
@@ -1611,6 +1623,8 @@ fn enumerated_type(i: &mut Input) -> R<Type> {
         .zip(&root_written)
         .chain(additional.iter().zip(&additional_written));
 
+    let places: Vec<usize> = places.0.into_iter().chain(places.1).collect();
+
     for (index, ((name, _), item)) in items.enumerate() {
         if index == root.len() && has_extension {
             values.push(EnumItem::ExtensionMarker);
@@ -1623,6 +1637,7 @@ fn enumerated_type(i: &mut Input) -> R<Type> {
                 (_, Some(number)) => Value::Number(number.to_string().parse().unwrap()),
                 (_, None) => unreachable!(),
             },
+            location: Placed(offset_location(i, places[index])),
         }));
     }
 

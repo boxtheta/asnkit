@@ -208,7 +208,9 @@ security fixes.
     `INTEGER { a(1), b(1) }` or `BIT STRING { a(1), b(1) }`, two items of
     an enumeration with the same number given by reference, and two
     named numbers, named bits or items with the same name (X.680 19.5,
-    19.6, 20.2, 22.4, 22.5).
+    19.6, 20.2, 22.4, 22.5). The error tells the place of the first and
+    of the second, and an error of the number of one tells its place,
+    where the place of the type was told.
   - The number of a named number or of an item of an enumeration that
     is zero written with a minus, as `-0`, which a number is not
     (X.680 19.2) and which was taken for 0. It is a `ParseError`. `-00`
@@ -336,8 +338,8 @@ security fixes.
 - Two members of a `SEQUENCE` or a `SET` with one name, with those of
   `COMPONENTS OF`, of groups and after the extension marker, and two
   alternatives of a `CHOICE` with one name, in a type assignment, a type
-  in it or the type of a field of a class, are an error that names the
-  second (X.680 25.14, 27.4, 29.10), as `SEQUENCE { a INTEGER, a BOOLEAN
+  in it or the type of a field of a class, are an error that tells the
+  place of the first and of the second (X.680 25.14, 27.4, 29.10), as `SEQUENCE { a INTEGER, a BOOLEAN
   }`, which compiled. No specification of the tests and the examples
   has them.
 - `asnkit-compiler`: the types of `information` are `#[non_exhaustive]`,
@@ -368,6 +370,9 @@ security fixes.
     and `RawValue` have `parameters`, their dummy parameters, and the
     last three `actual_parameters`, those their class is given.
   - `ObjectField::new()` makes an `ObjectField`, which is as it was.
+  - `NamedNumber` has where its name is written, which is not part of
+    the tree, and `NamedNumber::new()` makes one, of no place, which a
+    struct expression outside the crate no longer can.
   - `MemberItem::ComponentsOf` has the type `COMPONENTS OF` names, with
     the actual parameters it is given, where it had its name only. The
     syntax tree has its name, as it had.

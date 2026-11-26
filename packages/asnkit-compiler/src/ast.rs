@@ -270,9 +270,33 @@ impl Tag {
 pub struct NamedNumber {
     pub name: String,
     pub number: Value,
+    /// Where its name is written, to tell it in a message.
+    pub(crate) location: Placed,
+}
+
+/// Where something is written, which is not part of the tree: two nodes
+/// that differ only in it are equal.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Placed(pub(crate) Option<Location>);
+
+impl PartialEq for Placed {
+    /// Always: where a node was written does not tell it from another.
+    fn eq(&self, _: &Placed) -> bool {
+        true
+    }
 }
 
 impl NamedNumber {
+    /// A named number, a named bit or an item of an enumeration, of no
+    /// place.
+    pub fn new(name: String, number: Value) -> NamedNumber {
+        NamedNumber {
+            name,
+            number,
+            location: Placed::default(),
+        }
+    }
+
     pub fn to_tree(&self) -> Json {
         node(
             "NamedNumber",

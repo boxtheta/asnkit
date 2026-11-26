@@ -935,7 +935,7 @@ fn a_real_number_is_never_an_integer() {
         (
             "x INTEGER ::= 1.5\nT ::= ENUMERATED { a(x) }",
             "The number of item 'a' of 'T' in module 'Foo' is 'x' (1.5), which is not a value of \
-             INTEGER, at line 4, column 1.",
+             INTEGER, at line 4, column 20.",
         ),
     ] {
         assert_eq!(

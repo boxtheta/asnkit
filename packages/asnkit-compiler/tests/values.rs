@@ -291,34 +291,37 @@ fn two_named_numbers_with_the_same_name_or_number_are_an_error() {
         (
             "T ::= BIT STRING { a(1), b(1) }",
             "Type 'T' in module 'M' has the number 1 for two named bits, 'a' and 'b', where each \
-             has a number of its own",
+             has a number of its own, the first at line 2, column 20, and the second",
         ),
         (
             "T ::= INTEGER { a(1), b(1) }",
             "Type 'T' in module 'M' has the number 1 for two named numbers, 'a' and 'b', where \
-             each has a number of its own",
+             each has a number of its own, the first at line 2, column 17, and the second",
         ),
         (
             "T ::= INTEGER { a(1), a(2) }",
-            "Type 'T' in module 'M' has two named numbers 'a', where each has a name of its own",
+            "Type 'T' in module 'M' has two named numbers 'a', where each has a name of its own, \
+             the first at line 2, column 17, and the second",
         ),
         (
             "T ::= BIT STRING { a(1), a(2) }",
-            "Type 'T' in module 'M' has two named bits 'a', where each has a name of its own",
+            "Type 'T' in module 'M' has two named bits 'a', where each has a name of its own, the \
+             first at line 2, column 20, and the second",
         ),
         (
             "T ::= ENUMERATED { a, b, a }",
-            "Type 'T' in module 'M' has two items 'a', where each has a name of its own",
+            "Type 'T' in module 'M' has two items 'a', where each has a name of its own, the first \
+             at line 2, column 20, and the second",
         ),
         (
             "one INTEGER ::= 1\nuno INTEGER ::= 1\nT ::= ENUMERATED { a(one), b(uno) }",
             "Type 'T' in module 'M' has the number 1 for two items, 'a' and 'b', where each has \
-             a number of its own",
+             a number of its own, the first at line 4, column 20, and the second",
         ),
         (
             "S ::= SEQUENCE { f BIT STRING { a(0), b(0) } }",
             "Type 'S.f' in module 'M' has the number 0 for two named bits, 'a' and 'b', where \
-             each has a number of its own",
+             each has a number of its own, the first at line 2, column 33, and the second",
         ),
     ] {
         assert_eq!(error_of(body), expected, "{body}");
@@ -773,12 +776,12 @@ fn items_of_an_enumeration_with_the_same_number_or_out_of_order_are_an_error() {
         (
             "T ::= ENUMERATED { a(zero), b(0) }",
             "Type 'T' in module 'M' has the number 0 for two items, 'a' and 'b', where each has \
-             a number of its own",
+             a number of its own, the first at line 5, column 20, and the second",
         ),
         (
             "T ::= ENUMERATED { a, b, ..., c, d(zero) }",
             "Type 'T' in module 'M' has the number 0 for two items, 'a' and 'd', where each has \
-             a number of its own",
+             a number of its own, the first at line 5, column 20, and the second",
         ),
         (
             "T ::= ENUMERATED { a, ..., c(five), d(three) }",

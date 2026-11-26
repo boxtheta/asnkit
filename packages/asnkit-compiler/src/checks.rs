@@ -706,18 +706,24 @@ impl Compiler {
         // With what COMPONENTS OF takes in, at any depth, which is taken
         // in already, each type once.
         let members = members_with_place(items);
-        let mut seen = std::collections::HashSet::new();
+        let mut seen: std::collections::HashMap<&str, &Member> = std::collections::HashMap::new();
 
         for (member, _) in &members {
-            if !seen.insert(member.name.as_str()) {
+            if let Some(other) = seen.insert(member.name.as_str(), member) {
                 let named = match what {
                     "CHOICE" => "alternatives",
                     _ => "members",
                 };
+                // Where the first is, and then the second.
+                let first = self
+                    .place(other.location)
+                    .strip_prefix(", ")
+                    .map(|place| format!(", the first {place}, and the second"))
+                    .unwrap_or_default();
 
                 return Err(format!(
                     "Type '{path}' in module '{}' has two {named} named '{}', which a {what} may \
-                     not have ({clause}){}.",
+                     not have ({clause}){first}{}.",
                     self.modules[module].name,
                     member.name,
                     self.place(member.location)
