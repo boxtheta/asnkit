@@ -96,8 +96,11 @@ security fixes.
   assignment, a `DEFAULT` or a setting, or after the names of
   alternatives of a CHOICE, is an error that says so, as a type or a
   constraint nested so deep was: one of 600 levels compiled, and one of
-  20 000 overflowed the stack. Values in values, in braces and by
-  reference, are checked 256 levels deep, and what is deeper is told as
+  20 000 overflowed the stack. A value after the name of an alternative
+  is a level deeper than the name, as `a : b : 1` is three, until it
+  ends: values of a CHOICE one after another, as the settings of an
+  object of a defined syntax, are not in one another. Values in
+  values, in braces and by reference, are checked 256 levels deep, and what is deeper is told as
   a `LimitReached`. The README of `asnkit-compiler` tells every limit
   of the compiler.
 - The types of a specification take in at most 65 536 members by

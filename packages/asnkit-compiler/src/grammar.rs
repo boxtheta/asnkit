@@ -696,38 +696,80 @@ fn balanced_braces(i: &mut Input) -> R<()> {
 
 /// Where the text of a value in braces is nested deeper than `limit`, as
 /// it is read in one another (`data::convert_value_text()`): in a brace,
-/// and after each `name :` of a CHOICE before a value, of which those at
-/// each level of braces count until a comma. Quoted text is not looked
-/// into.
+/// and after each `name :` of a CHOICE before its value, which is one
+/// level deeper than the name, as `a : b : 1` is three, until that value
+/// ends. A value ends where a word or a quoted text is not followed by
+/// `:`, and at a comma, so that `{ a : 1, b : 2 }` and `{ F1 a : 1 F2 a :
+/// 2 }`, of an object of a defined syntax, are two levels however many
+/// they have. Quoted text is not looked into.
 pub(crate) fn too_deep(text: &str, limit: usize) -> Option<usize> {
     let mut levels: Vec<usize> = Vec::new();
     let mut nesting = 0usize;
-    let mut quote: Option<char> = None;
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let base = |levels: &[usize]| levels.last().map_or(0, |base| base + 1);
+    // Whether what comes after `at`, but white space, is `:` of a CHOICE,
+    // and not `::=`.
+    let colon_after = |at: usize| {
+        let mut next = chars[at..]
+            .iter()
+            .map(|(_, c)| *c)
+            .skip_while(|c| c.is_whitespace());
 
-    for (at, c) in text.char_indices() {
-        if let Some(open) = quote {
-            if c == open {
-                quote = None;
-            }
+        next.next() == Some(':') && next.next() != Some(':')
+    };
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '-' | '.' | '+' | '_');
+    let mut at = 0;
 
-            continue;
-        }
+    while at < chars.len() {
+        let (offset, c) = chars[at];
 
         match c {
-            '"' | '\'' => quote = Some(c),
+            '"' | '\'' => {
+                let end = chars[at + 1..]
+                    .iter()
+                    .position(|(_, other)| *other == c)
+                    .map_or(chars.len(), |end| at + 1 + end);
+
+                // A text, or a binary or hexadecimal string with its
+                // letter after it, is a value that ends there.
+                at = end + 1;
+
+                while at < chars.len() && word(chars[at].1) {
+                    at += 1;
+                }
+
+                if !colon_after(at) {
+                    nesting = base(&levels).min(nesting);
+                }
+
+                continue;
+            }
             '{' => {
                 levels.push(nesting);
                 nesting += 1;
             }
             ':' => nesting += 1,
-            ',' => nesting = levels.last().map_or(0, |base| base + 1),
+            ',' => nesting = base(&levels),
             '}' => nesting = levels.pop().unwrap_or(0),
+            c if word(c) => {
+                while at + 1 < chars.len() && word(chars[at + 1].1) {
+                    at += 1;
+                }
+
+                // A word not followed by `:` is a value that ends, or is
+                // not a value of a CHOICE.
+                if !colon_after(at + 1) {
+                    nesting = base(&levels).min(nesting);
+                }
+            }
             _ => {}
         }
 
         if nesting > limit {
-            return Some(at);
+            return Some(offset);
         }
+
+        at += 1;
     }
 
     None

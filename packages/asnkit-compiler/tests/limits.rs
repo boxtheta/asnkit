@@ -460,6 +460,129 @@ fn a_value_nested_too_deep_is_an_error_that_names_the_limit() {
     assert!(on_small_stack(format!("{types}x T ::= {sequence}")).is_ok());
 }
 
+/// What is wide is not deep: many fields, settings, members, values of
+/// members, alternatives, elements, values of a CHOICE after their `:`,
+/// `|`, `^`, named numbers, items, constraints one after the other and
+/// parameters are each one level, however many there are, and compile
+/// with no warning. Sixty-five values of a CHOICE in an object of a
+/// defined syntax, which has no commas, were nested more than 64 levels
+/// deep, as each `:` was counted a level until a comma. Each, a level
+/// deeper than the limit in the one way that nests, is refused.
+#[test]
+fn what_is_wide_is_not_nested_however_wide() {
+    let n = 200;
+    let all = |f: &dyn Fn(usize) -> String, separator: &str| {
+        (0..n).map(f).collect::<Vec<_>>().join(separator)
+    };
+    // A name of letters only, of a word of a defined syntax.
+    let word = |at: usize| -> String {
+        at.to_string()
+            .chars()
+            .map(|digit| char::from(b'A' + digit as u8 - b'0'))
+            .collect()
+    };
+    let choice = "C ::= CHOICE { a INTEGER, b BOOLEAN }\n";
+    let wide = [
+        format!(
+            "{choice}K ::= CLASS {{ {} }} WITH SYNTAX {{ {} }}\no K ::= {{ {} }}",
+            all(&|at| format!("&f{at} C"), ", "),
+            all(&|at| format!("F{} &f{at}", word(at)), " "),
+            all(&|at| format!("F{} a : {at}", word(at)), " ")
+        ),
+        format!(
+            "{choice}K ::= CLASS {{ {} }}\no K ::= {{ {} }}",
+            all(&|at| format!("&f{at} C"), ", "),
+            all(&|at| format!("&f{at} a : {at}"), ", ")
+        ),
+        format!(
+            "{choice}S ::= SEQUENCE {{ {} }}\nv S ::= {{ {} }}",
+            all(&|at| format!("m{at} C"), ", "),
+            all(&|at| format!("m{at} a : {at}"), ", ")
+        ),
+        format!(
+            "{choice}S ::= SEQUENCE {{ s SEQUENCE {{ {} }} DEFAULT {{ {} }} }}",
+            all(&|at| format!("m{at} C"), ", "),
+            all(&|at| format!("m{at} b : TRUE"), ", ")
+        ),
+        format!(
+            "{choice}S ::= SEQUENCE {{ {} }}\nK ::= CLASS {{ &v S }}\no K ::= {{ &v {{ {} }} }}",
+            all(&|at| format!("m{at} C"), ", "),
+            all(&|at| format!("m{at} a : {at}"), ", ")
+        ),
+        format!(
+            "{choice}S ::= SEQUENCE {{ s SEQUENCE OF C DEFAULT {{ {} }} }}",
+            all(&|at| format!("a : {at}"), ", ")
+        ),
+        format!(
+            "{choice}S ::= SEQUENCE {{ {} }}",
+            all(&|at| format!("m{at} C DEFAULT a : {at}"), ", ")
+        ),
+        format!(
+            "C ::= CHOICE {{ {} }}\nv C ::= a{} : 5",
+            all(&|at| format!("a{at} INTEGER"), ", "),
+            n - 1
+        ),
+        format!("T ::= INTEGER ({})", all(&|at| at.to_string(), " | ")),
+        format!(
+            "T ::= INTEGER ({})",
+            all(&|at| format!("(0..{})", 1000 - at), " ^ ")
+        ),
+        format!(
+            "T ::= INTEGER {}",
+            all(&|at| format!("(0..{})", 1000 - at), "")
+        ),
+        format!(
+            "K ::= CLASS {{ &id INTEGER UNIQUE }}\nS K ::= {{ {} }}",
+            all(&|at| format!("{{ &id {at} }}"), " | ")
+        ),
+        format!(
+            "T ::= INTEGER {{ {} }}",
+            all(&|at| format!("n{at}({at})"), ", ")
+        ),
+        format!(
+            "T ::= ENUMERATED {{ {} }}",
+            all(&|at| format!("n{at}"), ", ")
+        ),
+        format!(
+            "P {{{}}} ::= SEQUENCE {{ {} }}\nX ::= P {{{}}}",
+            all(&|at| format!("T{at}"), ", "),
+            all(&|at| format!("m{at} T{at}"), ", "),
+            all(&|_| "INTEGER".to_string(), ", ")
+        ),
+        format!(
+            "o OBJECT IDENTIFIER ::= {{ 1 2 {} }}",
+            all(&|at| at.to_string(), " ")
+        ),
+    ];
+
+    for body in &wide {
+        let warnings = on_small_stack(body.clone()).unwrap_or_else(|error| panic!("{error}"));
+
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    // Values of a CHOICE in one another, `a : a : ... b : 1`, are nested,
+    // and refused deeper than the limit, in a value assignment, a default,
+    // a setting of a defined syntax and a member of a value.
+    let types = "C ::= CHOICE { a C, b INTEGER }\nK ::= CLASS { &c C } WITH SYNTAX { C &c }\n\
+                 S ::= SEQUENCE { c C }\n";
+    let deep = "a : ".repeat(70) + "b : 1";
+
+    for value in [
+        format!("v C ::= {deep}"),
+        format!("D ::= SEQUENCE {{ c C DEFAULT {deep} }}"),
+        format!("o K ::= {{ C {deep} }}"),
+        format!("v S ::= {{ c {deep} }}"),
+    ] {
+        let error = on_small_stack(format!("{types}{value}")).unwrap_err();
+
+        assert!(
+            error.starts_with("Types, constraints and values are nested more than 64 levels deep"),
+            "{value}: {error}"
+        );
+    }
+}
+
 /// A value in values by reference, each in braces in the one before,
 /// deeper than the check follows, is not checked, and that is told.
 #[test]
