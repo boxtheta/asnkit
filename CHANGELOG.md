@@ -488,6 +488,17 @@ security fixes.
 
 ### Fixed
 
+- A `CHARACTER STRING` of which the `identification` is fixed, constrained
+  again with an extension marker, as `T ::= Fixed (WITH COMPONENTS { ...,
+  string-value (SIZE (0..3)) }, ...)`, was written by PER, UPER and OER
+  with its `identification`, as if no constraint fixed it, and a value of
+  another `identification` passed the constraints checker. The values of
+  such a type are of the root of its parent (X.680 50.11, 52.5, I.4.2.3),
+  and an extensible inner type constraint is not visible to PER and OER
+  (X.691 10.3.20, 10.3.15; X.696 8.2.2 g): the compiler keeps the inner
+  type constraint of the parent, and only the `string-value` is written
+  (X.691 31.2, X.696 28.2).
+
 - `COMPONENTS OF T`, where `T` is a dummy parameter, as in `P {T} ::=
   SEQUENCE { m SEQUENCE { COMPONENTS OF T, z BOOLEAN } }`, was a false
   error, `Type 'T' not found`, as at base. It takes in the members of the

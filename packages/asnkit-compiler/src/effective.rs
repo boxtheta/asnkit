@@ -739,6 +739,19 @@ impl Compiler {
                     next.alphabet = effective.alphabet.root_only();
                 }
 
+                // So is an extensible inner type constraint of a CHARACTER
+                // STRING (X.691 10.3.15, X.696 8.2.2 g), applied to one
+                // that is not: the values of the type are of the root of
+                // its parent (X.680 50.11, I.4.2.3), and so of what that
+                // constraint permits, which PER and OER see.
+                if subject.kind == Kind::CharacterString
+                    && next.inner.extensible
+                    && effective.inner.root.is_some()
+                    && !effective.inner.extensible
+                {
+                    next.inner = effective.inner.root_only();
+                }
+
                 effective = effective.serial(&next);
             }
         }

@@ -222,6 +222,112 @@
    "gser": "notfixed NotFixed ::= { identification fixed : NULL, string-value '61'H }"
   },
   {
+   "type": "FixedAgain",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "why": "Fixed constrained again with an extension marker: by X.680 50.11 and 52.5 the values of the type are of the root of its parent, and its extensible inner type constraint is not visible (X.691 10.3.20, 10.3.15; X.696 8.2.2 g), so that the constraint of Fixed is the one PER and OER see: the predefined case, 03 61 62 63 (X.691 31.1 a, 31.2; X.696 28.1 a, 28.2). BER as CS (X.690 8.24.1).",
+   "ber": "3d09a00285008203616263",
+   "der": "3d09a00285008203616263",
+   "oer": "03616263",
+   "per": "03616263",
+   "uper": "03616263",
+   "jer": "{\"identification\":{\"fixed\":null},\"string-value\":\"616263\"}",
+   "xer": "<FixedAgain><identification><fixed /></identification><string-value>616263</string-value></FixedAgain>",
+   "gser": "fixedagain FixedAgain ::= { identification fixed : NULL, string-value '616263'H }"
+  },
+  {
+   "type": "Either",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "why": "A union of inner type constraints, one of which does not fix the identification, is not visible (X.691 10.3.21, 10.3.15; X.696 8.2.2): the general case, as of CS: OER 85, 03 61 62 63; PER A0, 03 61 62 63.",
+   "ber": "3d09a00285008203616263",
+   "der": "3d09a00285008203616263",
+   "oer": "8503616263",
+   "per": "a003616263",
+   "uper": "a06c2c4c60",
+   "jer": "{\"identification\":{\"fixed\":null},\"string-value\":\"616263\"}",
+   "xer": "<Either><identification><fixed /></identification><string-value>616263</string-value></Either>",
+   "gser": "either Either ::= { identification fixed : NULL, string-value '616263'H }"
+  },
+  {
+   "type": "Both",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "why": "An intersection of an inner type constraint that fixes the identification and one that is not visible is visible as the first (X.691 10.3.21): the predefined case, 03 61 62 63 (X.691 31.2, X.696 28.2).",
+   "ber": "3d09a00285008203616263",
+   "der": "3d09a00285008203616263",
+   "oer": "03616263",
+   "per": "03616263",
+   "uper": "03616263",
+   "jer": "{\"identification\":{\"fixed\":null},\"string-value\":\"616263\"}",
+   "xer": "<Both><identification><fixed /></identification><string-value>616263</string-value></Both>",
+   "gser": "both Both ::= { identification fixed : NULL, string-value '616263'H }"
+  },
+  {
+   "type": "CS",
+   "value": {
+    "string-value": {
+     "$bytes": "616263"
+    },
+    "identification": {
+     "$choice": [
+      "syntaxes",
+      {
+       "abstract": "1.2",
+       "transfer": "1.3"
+      }
+     ]
+    }
+   },
+   "why": "The value of the first case, its members given in the other order: the encodings are those of the type, in which identification is first (X.690 8.3.2 of a SEQUENCE).",
+   "ber": "3d0fa008a00680012a81012b8203616263",
+   "der": "3d0fa008a00680012a81012b8203616263",
+   "oer": "80012a012b03616263",
+   "per": "00012a012b03616263",
+   "uper": "00254025606c2c4c60",
+   "decoded": {
+    "identification": {
+     "$choice": [
+      "syntaxes",
+      {
+       "abstract": "1.2",
+       "transfer": "1.3"
+      }
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   }
+  },
+  {
    "type": "Sized",
    "value": {
     "identification": {
@@ -802,6 +908,86 @@
   }
  ],
  "constraints": [
+  {
+   "type": "FixedAgain",
+   "value": {
+    "identification": {
+     "$choice": [
+      "syntax",
+      "1.2.3"
+     ]
+    },
+    "string-value": {
+     "$bytes": ""
+    }
+   },
+   "ok": false,
+   "why": "Its values are of the root of Fixed (X.680 50.11, I.4.2.3), which are fixed."
+  },
+  {
+   "type": "FixedAgain",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "ok": true,
+   "why": "fixed."
+  },
+  {
+   "type": "Either",
+   "value": {
+    "identification": {
+     "$choice": [
+      "syntax",
+      "1.2.3"
+     ]
+    },
+    "string-value": {
+     "$bytes": ""
+    }
+   },
+   "ok": true,
+   "why": "syntax, of the second of the union."
+  },
+  {
+   "type": "Either",
+   "value": {
+    "identification": {
+     "$choice": [
+      "presentation-context-id",
+      5
+     ]
+    },
+    "string-value": {
+     "$bytes": "616263"
+    }
+   },
+   "ok": false,
+   "why": "presentation-context-id, of neither."
+  },
+  {
+   "type": "Both",
+   "value": {
+    "identification": {
+     "$choice": [
+      "fixed",
+      null
+     ]
+    },
+    "string-value": {
+     "$bytes": "61626364"
+    }
+   },
+   "ok": false,
+   "why": "Four octets, of which the second of the intersection permits three at most."
+  },
   {
    "type": "Fixed",
    "value": {

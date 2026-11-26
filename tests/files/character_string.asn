@@ -25,6 +25,24 @@ AlsoFixed ::= CHARACTER STRING (WITH COMPONENTS { ...,
 NotFixed ::= CHARACTER STRING (WITH COMPONENTS {
     identification (WITH COMPONENTS { fixed PRESENT }) }, ...)
 
+-- Fixed, then constrained again with an extension marker: the parent's
+-- constraint stays (X.680 50.11, 52.5), and an extensible inner type
+-- constraint is not visible (X.691 10.3.20, X.696 8.2.2 g), so that PER
+-- and OER still write only the string-value.
+FixedAgain ::= Fixed (WITH COMPONENTS { ..., string-value (SIZE (0..3)) }, ...)
+
+-- A union of inner type constraints, one of which does not fix the
+-- identification, is not visible (X.691 10.3.21): the general case.
+Either ::= CHARACTER STRING (WITH COMPONENTS {
+        identification (WITH COMPONENTS { fixed PRESENT }) }
+    | WITH COMPONENTS { identification (WITH COMPONENTS { syntax PRESENT }) })
+
+-- An intersection with one that fixes it is visible as that one (X.691
+-- 10.3.21): the predefined case.
+Both ::= CHARACTER STRING (WITH COMPONENTS { ...,
+        identification (WITH COMPONENTS { fixed PRESENT }) }
+    ^ WITH COMPONENTS { ..., string-value (SIZE (1..3)) })
+
 -- A SIZE counts characters of its character abstract syntax (X.680
 -- 51.5.4), which no codec sees.
 Sized ::= CHARACTER STRING (SIZE (1..4))

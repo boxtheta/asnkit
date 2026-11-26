@@ -324,6 +324,22 @@ fn a_character_string_is_constrained_as_its_associated_type() {
     assert_eq!(size_of(spec, "C"), Value::Null);
     assert_eq!(with_components_of(spec, "C"), Value::Null);
     assert_eq!(with_components_of(spec, "D"), Value::Null);
+
+    // An extensible inner type constraint applied to one that fixes the
+    // identification leaves it as it is (X.680 50.11, X.691 10.3.20): of
+    // a reference, as that of the type it refers to, which it takes; in
+    // one type, as it.
+    let spec = format!(
+        "{spec}\nE ::= A (WITH COMPONENTS {{ ..., string-value (SIZE (0..3)) }}, ...)\n\
+         F ::= CHARACTER STRING (WITH COMPONENTS {{ identification (WITH COMPONENTS {{ fixed \
+         PRESENT }}) }}) (WITH COMPONENTS {{ ..., string-value (SIZE (1)) }}, ...)"
+    );
+
+    assert_eq!(with_components_of(&spec, "E"), Value::Null);
+    assert_eq!(
+        with_components_of(&spec, "F"),
+        with_components_of(&spec, "A")
+    );
 }
 
 #[test]
