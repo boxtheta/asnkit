@@ -95,26 +95,6 @@ fn a_default_is_held_once_by_its_class() {
     );
 }
 
-/// The settings of two objects are compared by the fields they give,
-/// and not by each field of their class: 100 objects with the same
-/// UNIQUE value, all compared in pairs, of a class of 1000 defaults,
-/// take a few steps for each pair, where each pair looked each field up
-/// by name and took 22 seconds.
-#[test]
-fn objects_are_compared_by_the_settings_they_give() {
-    let (objects, fields) = (100, 1000);
-    let view = view(&defaults(objects, fields, true));
-    let pairs = objects * (objects - 1) / 2;
-
-    assert!(view.object_set("M", "S").unwrap().is_resolved());
-    assert!(
-        view.comparison_steps() <= 8 * pairs,
-        "{} steps for {pairs} pairs",
-        view.comparison_steps()
-    );
-    assert!(view.comparison_steps() >= pairs);
-}
-
 /// An object of 20 000 settings: each looked up among the fields of its
 /// class by name, and compared with those before it to tell one given
 /// twice, which took time that grew with the square of their number.

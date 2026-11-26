@@ -32,8 +32,7 @@ security fixes.
   it is used, in a setting, a set or a default. What could not be
   resolved is told for each object and set, with a reason and a place;
   an object or a set with one in it that is not resolved tells so in a
-  line that names it. `comparison_steps()` tells the steps the check of
-  `UNIQUE` values took. They are not yet stable, and may change in a
+  line that names it. They are not yet stable, and may change in a
   minor release until the packages for RPC that use them are stable.
 - Warnings of information objects that are wrong, which compiled in
   silence: `UnknownObjectClass`, an object or a set of a class that is
@@ -278,6 +277,18 @@ security fixes.
   second (X.680 25.14, 27.4, 29.10), as `SEQUENCE { a INTEGER, a BOOLEAN
   }`, which compiled. No specification of the tests and the examples
   has them.
+- `asnkit-compiler`: the types of `information` are `#[non_exhaustive]`,
+  so that a field or a variant may be added in a minor release, and
+  code of another crate can not make them with a struct expression or
+  match them without a `_`: `Name::new()`, `Place::new()` and
+  `Unresolved::new()` make the three that are made outside the
+  compiler. An `Unresolved` has a `kind`, an `UnresolvedKind`: `NotRead`,
+  valid ASN.1 the compiler does not read; `LimitReached`; `Invalid`, a
+  fault of the specification, told as a warning of its own; and
+  `Inside`, an object, a set or a default in it that is not resolved.
+  `comparison_steps()` is no longer public: the steps of the check of
+  `UNIQUE` values are counted by the tests, and a set that meets their
+  limit has an `Unresolved` of the kind `LimitReached`.
 - `asnkit-compiler`: the syntax tree of the crate (`ast`) changes in
   ways that break code that makes its nodes:
   - `ObjectClassField` has `class_name`, `optional`, `unique` and

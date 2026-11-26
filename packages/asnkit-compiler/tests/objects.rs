@@ -482,16 +482,9 @@ fn a_service_is_resolved_with_its_operations_and_their_errors() {
     );
 
     let view = information_objects(&input).unwrap();
-    let rpc = |name: &str| Name {
-        module: "AsnkitRpc".to_string(),
-        name: name.to_string(),
-    };
-    let greeter_type = |name: &str| {
-        Setting::Type(TypeSetting::Reference(Name {
-            module: "Greeter".to_string(),
-            name: name.to_string(),
-        }))
-    };
+    let rpc = |name: &str| Name::new("AsnkitRpc", name);
+    let greeter_type =
+        |name: &str| Setting::Type(TypeSetting::Reference(Name::new("Greeter", name)));
     let value = |object: &Object, field: &str| match view.setting(object, field) {
         Some(Setting::Value(value)) => value.clone(),
         other => panic!("{field}: {other:?}"),

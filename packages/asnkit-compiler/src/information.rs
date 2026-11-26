@@ -140,6 +140,7 @@ impl ObjectSetId {
 /// The classes, objects and object sets of a specification.
 ///
 /// **Not yet stable**: see the [module](self).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct InformationObjects {
     /// The classes, in the order of the modules and, in a module, of
@@ -252,8 +253,9 @@ impl InformationObjects {
     /// with the same value of a `UNIQUE` field, of the 16 777 216 it may
     /// take (see the [module](self)): one for each pair of objects, each
     /// setting and each type compared, and each reference to a type
-    /// followed.
-    pub fn comparison_steps(&self) -> usize {
+    /// followed. The tests count them.
+    #[cfg(test)]
+    pub(crate) fn comparison_steps(&self) -> usize {
         self.steps
     }
 
@@ -295,6 +297,7 @@ impl std::ops::Index<ObjectSetId> for InformationObjects {
 
 /// The name of an assignment, with the module it is in: the module that
 /// defines it, past the imports.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Name {
     pub module: String,
@@ -302,7 +305,8 @@ pub struct Name {
 }
 
 impl Name {
-    fn new(module: &str, name: &str) -> Name {
+    /// The name `name` of an assignment of `module`.
+    pub fn new(module: &str, name: &str) -> Name {
         Name {
             module: module.to_string(),
             name: name.to_string(),
@@ -312,6 +316,7 @@ impl Name {
 
 /// Where something is: the file, if the input is files, the line and the
 /// column, counted from 1.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     pub file: Option<String>,
@@ -319,14 +324,55 @@ pub struct Place {
     pub column: usize,
 }
 
-/// Something that could not be resolved, why, and where.
+impl Place {
+    /// The place at `line` and `column` of `file`.
+    pub fn new(file: Option<String>, line: usize, column: usize) -> Place {
+        Place { file, line, column }
+    }
+}
+
+/// Something that could not be resolved, what kind of thing it is, why,
+/// and where.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unresolved {
+    pub kind: UnresolvedKind,
     pub reason: String,
     pub place: Option<Place>,
 }
 
+impl Unresolved {
+    /// What is not resolved, of `kind`, for `reason`, at `place`.
+    pub fn new(kind: UnresolvedKind, reason: String, place: Option<Place>) -> Unresolved {
+        Unresolved {
+            kind,
+            reason,
+            place,
+        }
+    }
+}
+
+/// Why something could not be resolved.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnresolvedKind {
+    /// It is valid ASN.1 that the compiler does not read, which is told as
+    /// a `NotRead`, as a parameterized object or what is imported from a
+    /// module that is not given.
+    NotRead,
+    /// It meets a limit of the compiler, which is told as a
+    /// `LimitReached`.
+    LimitReached,
+    /// The specification is wrong there, which is told as a warning of its
+    /// own kind, as an `UnknownObject` or an `ObjectNotOfSyntax`.
+    Invalid,
+    /// An object, an object set or a default in it is not resolved, which
+    /// its own `unresolved` tells.
+    Inside,
+}
+
 /// An information object class (X.681 9).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObjectClass {
     pub name: Name,
@@ -357,6 +403,7 @@ impl ObjectClass {
 }
 
 /// A field of a class.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Field {
     /// Its name, with its `&`.
@@ -375,6 +422,7 @@ pub struct Field {
 }
 
 /// An information object.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Object {
     /// The name of an object assignment, and `None` for an object written
@@ -419,6 +467,7 @@ impl Object {
 }
 
 /// The setting an object gives of a field.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldSetting {
     /// The name of the field, with its `&`.
@@ -430,6 +479,7 @@ pub struct FieldSetting {
 
 /// A setting of a field of an object, given or taken from the default of
 /// its class.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SettingOf<'s> {
     pub field: &'s Field,
@@ -439,6 +489,7 @@ pub struct SettingOf<'s> {
 }
 
 /// What a field is set to.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Setting {
     Type(TypeSetting),
@@ -453,6 +504,7 @@ pub enum Setting {
 }
 
 /// The setting of a type field.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeSetting {
     /// A reference to a type assignment and nothing more, as `T` or
@@ -495,6 +547,7 @@ impl TypeSetting {
 
 /// The setting of a value field: its value, with value references
 /// followed, and converted by the type of the field.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingValue {
     Boolean(bool),
@@ -517,6 +570,7 @@ pub enum SettingValue {
 
 /// An object set, flattened: its objects and those of the sets in it,
 /// each once.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObjectSet {
     /// The name of an object-set assignment, and `None` for the setting
@@ -1269,8 +1323,9 @@ impl<'a> Builder<'a> {
         format!(", {file}at line {line}, column {column}")
     }
 
-    fn unresolved(&self, reason: String, context: &Context) -> Unresolved {
+    fn unresolved(&self, kind: UnresolvedKind, reason: String, context: &Context) -> Unresolved {
         Unresolved {
+            kind,
             reason,
             place: self.place(context.location),
         }
@@ -1312,7 +1367,7 @@ impl<'a> Builder<'a> {
 
         self.not_read.insert(message, once);
 
-        self.unresolved(reason, context)
+        self.unresolved(UnresolvedKind::NotRead, reason, context)
     }
 
     /// Tells that what `context` is of meets `limit`, and so that
@@ -1339,7 +1394,7 @@ impl<'a> Builder<'a> {
 
         self.limits.insert(message, limit);
 
-        self.unresolved(reason, context)
+        self.unresolved(UnresolvedKind::LimitReached, reason, context)
     }
 
     /// Runs `resolve`, and keeps the warnings it gives as those of
@@ -1905,6 +1960,7 @@ impl<'a> Builder<'a> {
                     let default = self.default(m, c, f)?;
 
                     unresolved.extend(default.problems.iter().map(|problem| Unresolved {
+                        kind: problem.kind,
                         reason: format!("the default of '{}': {}", field.name, problem.reason),
                         place: problem.place.clone(),
                     }));
@@ -2111,8 +2167,10 @@ impl<'a> Builder<'a> {
         module: usize,
         name: &str,
         context: &Context,
-    ) -> Result<(usize, usize), (Name, String)> {
-        let not_found = |reason: String| Err((Name::new(&self.modules[module].name, name), reason));
+    ) -> Result<(usize, usize), (Name, UnresolvedKind, String)> {
+        let not_found = |kind: UnresolvedKind, reason: String| {
+            Err((Name::new(&self.modules[module].name, name), kind, reason))
+        };
 
         match self.find(module, name, Section::Class) {
             Found::At(m, c) => Ok((m, c)),
@@ -2130,7 +2188,7 @@ impl<'a> Builder<'a> {
                     context,
                 );
 
-                not_found(why)
+                not_found(UnresolvedKind::NotRead, why)
             }
             Found::Nowhere if is_builtin_class(name) => {
                 let why =
@@ -2145,7 +2203,7 @@ impl<'a> Builder<'a> {
                     context,
                 );
 
-                not_found(why)
+                not_found(UnresolvedKind::NotRead, why)
             }
             Found::Nowhere => {
                 let subject = capitalize(&context.owner);
@@ -2156,7 +2214,10 @@ impl<'a> Builder<'a> {
                     context,
                 );
 
-                not_found(format!("its class '{name}' is not found"))
+                not_found(
+                    UnresolvedKind::Invalid,
+                    format!("its class '{name}' is not found"),
+                )
             }
         }
     }
@@ -2165,13 +2226,13 @@ impl<'a> Builder<'a> {
     fn object(
         &mut self,
         value: &'a ast::Value,
-        class: Result<(usize, usize), (Name, String)>,
+        class: Result<(usize, usize), (Name, UnresolvedKind, String)>,
         name: Option<Name>,
         context: &Context,
     ) -> Result<(Object, Meta), String> {
         let class_name = match &class {
             Ok(found) => self.class_name(*found),
-            Err((name, _)) => name.clone(),
+            Err((name, _, _)) => name.clone(),
         };
         let mut object = Object {
             name,
@@ -2190,8 +2251,10 @@ impl<'a> Builder<'a> {
 
         let (m, c) = match class {
             Ok(found) => found,
-            Err((_, reason)) => {
-                object.unresolved.push(self.unresolved(reason, context));
+            Err((_, kind, reason)) => {
+                object
+                    .unresolved
+                    .push(self.unresolved(kind, reason, context));
 
                 return Ok((object, meta));
             }
@@ -2267,6 +2330,7 @@ impl<'a> Builder<'a> {
                     context,
                 );
                 object.unresolved.push(self.unresolved(
+                    UnresolvedKind::Invalid,
                     format!("it does not follow {how} '{}'", class.name),
                     context,
                 ));
@@ -2323,6 +2387,7 @@ impl<'a> Builder<'a> {
                     context,
                 );
                 object.unresolved.push(self.unresolved(
+                    UnresolvedKind::Invalid,
                     format!(
                         "it gives field '{}', which its class does not have",
                         field.name
@@ -2347,9 +2412,11 @@ impl<'a> Builder<'a> {
                 format!("{subject} gives field '{twice}' twice"),
                 context,
             );
-            object
-                .unresolved
-                .push(self.unresolved(format!("it gives field '{twice}' twice"), context));
+            object.unresolved.push(self.unresolved(
+                UnresolvedKind::Invalid,
+                format!("it gives field '{twice}' twice"),
+                context,
+            ));
 
             return Ok((object, meta));
         }
@@ -2401,9 +2468,11 @@ impl<'a> Builder<'a> {
                     ),
                     context,
                 );
-                object.unresolved.push(
-                    self.unresolved(format!("it has no setting of field '{field}'"), context),
-                );
+                object.unresolved.push(self.unresolved(
+                    UnresolvedKind::Invalid,
+                    format!("it has no setting of field '{field}'"),
+                    context,
+                ));
             }
             fields => {
                 let fields = listed(fields);
@@ -2416,9 +2485,11 @@ impl<'a> Builder<'a> {
                     ),
                     context,
                 );
-                object.unresolved.push(
-                    self.unresolved(format!("it has no setting of fields {fields}"), context),
-                );
+                object.unresolved.push(self.unresolved(
+                    UnresolvedKind::Invalid,
+                    format!("it has no setting of fields {fields}"),
+                    context,
+                ));
             }
         }
 
@@ -2463,6 +2534,7 @@ impl<'a> Builder<'a> {
             };
 
             object.unresolved.push(self.unresolved(
+                UnresolvedKind::Inside,
                 format!("{what} of {names} of its class, which it takes, {are} not resolved"),
                 context,
             ));
@@ -2598,8 +2670,15 @@ impl<'a> Builder<'a> {
             key: None,
             atomic: false,
         };
-        let unresolved = |builder: &Self, problems: &mut Vec<Unresolved>, reason: String| {
-            problems.push(builder.unresolved(format!("setting '{field_name}': {reason}"), context));
+        let unresolved = |builder: &Self,
+                          problems: &mut Vec<Unresolved>,
+                          kind: UnresolvedKind,
+                          reason: String| {
+            problems.push(builder.unresolved(
+                kind,
+                format!("setting '{field_name}': {reason}"),
+                context,
+            ));
 
             Ok((Setting::Unresolved(value.clone()), meta))
         };
@@ -2618,7 +2697,7 @@ impl<'a> Builder<'a> {
                 context,
             );
 
-            unresolved(builder, problems, reason)
+            unresolved(builder, problems, UnresolvedKind::NotRead, reason)
         };
         const FORM: &str = "it is in a form the compiler does not read: information from \
                             objects, INSTANCE OF, EMBEDDED PDV, a selection type or a name given \
@@ -2637,7 +2716,12 @@ impl<'a> Builder<'a> {
                 context,
             );
 
-            unresolved(builder, problems, format!("it is {what}, not {expected}"))
+            unresolved(
+                builder,
+                problems,
+                UnresolvedKind::Invalid,
+                format!("it is {what}, not {expected}"),
+            )
         };
         // Tells what is not resolved in an object or a set in a setting.
         let mut inner = Vec::new();
@@ -2667,7 +2751,12 @@ impl<'a> Builder<'a> {
                         context,
                     );
 
-                    unresolved(self, problems, format!("'{name}' is {what}, not a type"))
+                    unresolved(
+                        self,
+                        problems,
+                        UnresolvedKind::Invalid,
+                        format!("'{name}' is {what}, not a type"),
+                    )
                 }
                 ast::Value::Number(_)
                 | ast::Value::Bool(_)
@@ -2751,7 +2840,12 @@ impl<'a> Builder<'a> {
             }
             FieldKind::Object => {
                 let Some(class) = self.field_class(m, c, f) else {
-                    return unresolved(self, problems, "its class is not found".to_string());
+                    return unresolved(
+                        self,
+                        problems,
+                        UnresolvedKind::Inside,
+                        "its class is not found".to_string(),
+                    );
                 };
 
                 match value {
@@ -2778,6 +2872,7 @@ impl<'a> Builder<'a> {
 
                         if !resolved {
                             inner.push(self.unresolved(
+                                UnresolvedKind::Inside,
                                 "the object in it is not resolved".to_string(),
                                 &context,
                             ));
@@ -2807,7 +2902,12 @@ impl<'a> Builder<'a> {
                             context,
                         );
 
-                        unresolved(self, problems, format!("'{name}' is {what}, not an object"))
+                        unresolved(
+                            self,
+                            problems,
+                            UnresolvedKind::Invalid,
+                            format!("'{name}' is {what}, not an object"),
+                        )
                     }
                     ast::Value::Type(_) => wrong_kind(self, problems, "a type"),
                     ast::Value::Number(_) | ast::Value::Bool(_) | ast::Value::Str(_) => {
@@ -2818,7 +2918,12 @@ impl<'a> Builder<'a> {
             }
             FieldKind::ObjectSet => {
                 let Some(class) = self.field_class(m, c, f) else {
-                    return unresolved(self, problems, "its class is not found".to_string());
+                    return unresolved(
+                        self,
+                        problems,
+                        UnresolvedKind::Inside,
+                        "its class is not found".to_string(),
+                    );
                 };
 
                 match value {
@@ -2836,6 +2941,7 @@ impl<'a> Builder<'a> {
 
                         if !resolved {
                             inner.push(self.unresolved(
+                                UnresolvedKind::Inside,
                                 "the object set in it is not resolved".to_string(),
                                 &context,
                             ));
@@ -2855,6 +2961,7 @@ impl<'a> Builder<'a> {
         };
 
         problems.extend(inner.into_iter().map(|problem| Unresolved {
+            kind: problem.kind,
             reason: format!("setting '{field_name}': {}", problem.reason),
             place: problem.place,
         }));
@@ -2899,8 +3006,11 @@ impl<'a> Builder<'a> {
         subject: &str,
         problems: &mut Vec<Unresolved>,
     ) -> Result<(Setting, Option<u32>), String> {
-        let unresolved = |builder: &Self, problems: &mut Vec<Unresolved>, reason: String| {
-            problems.push(builder.unresolved(reason, context));
+        let unresolved = |builder: &Self,
+                          problems: &mut Vec<Unresolved>,
+                          kind: UnresolvedKind,
+                          reason: String| {
+            problems.push(builder.unresolved(kind, reason, context));
 
             Ok((
                 Setting::Unresolved(ast::Value::Identifier(name.to_string())),
@@ -2930,6 +3040,7 @@ impl<'a> Builder<'a> {
                     return unresolved(
                         self,
                         problems,
+                        UnresolvedKind::Invalid,
                         format!(
                             "object '{name}' is of class '{other}', not '{}'",
                             expected.name
@@ -2938,8 +3049,11 @@ impl<'a> Builder<'a> {
                 }
 
                 if !object.is_resolved() {
-                    problems
-                        .push(self.unresolved(format!("object '{name}' is not resolved"), context));
+                    problems.push(self.unresolved(
+                        UnresolvedKind::Inside,
+                        format!("object '{name}' is not resolved"),
+                        context,
+                    ));
                 }
 
                 Ok((Setting::Object(id), self.meta[id.0].key))
@@ -2957,7 +3071,7 @@ impl<'a> Builder<'a> {
                     context,
                 );
 
-                unresolved(self, problems, why)
+                unresolved(self, problems, UnresolvedKind::NotRead, why)
             }
             Found::Nowhere => {
                 let others = [
@@ -2981,6 +3095,7 @@ impl<'a> Builder<'a> {
                         unresolved(
                             self,
                             problems,
+                            UnresolvedKind::Invalid,
                             format!("'{name}' is {}, not an object", section.what()),
                         )
                     }
@@ -2991,7 +3106,12 @@ impl<'a> Builder<'a> {
                             context,
                         );
 
-                        unresolved(self, problems, format!("'{name}' names no object"))
+                        unresolved(
+                            self,
+                            problems,
+                            UnresolvedKind::Invalid,
+                            format!("'{name}' names no object"),
+                        )
                     }
                 }
             }
@@ -3029,8 +3149,11 @@ impl<'a> Builder<'a> {
             return Setting::Type(TypeSetting::Other(type_.clone()));
         }
 
-        let unresolved = |builder: &Self, problems: &mut Vec<Unresolved>, reason: String| {
-            problems.push(builder.unresolved(reason, context));
+        let unresolved = |builder: &Self,
+                          problems: &mut Vec<Unresolved>,
+                          kind: UnresolvedKind,
+                          reason: String| {
+            problems.push(builder.unresolved(kind, reason, context));
 
             Setting::Unresolved(ast::Value::Type(Box::new(type_.clone())))
         };
@@ -3074,7 +3197,7 @@ impl<'a> Builder<'a> {
                     context,
                 );
 
-                unresolved(self, problems, why)
+                unresolved(self, problems, UnresolvedKind::NotRead, why)
             }
             Found::Nowhere => {
                 let module = match &type_.common.module_name {
@@ -3090,7 +3213,12 @@ impl<'a> Builder<'a> {
                     context,
                 );
 
-                unresolved(self, problems, format!("type '{name}' is not found"))
+                unresolved(
+                    self,
+                    problems,
+                    UnresolvedKind::Invalid,
+                    format!("type '{name}' is not found"),
+                )
             }
         }
     }
@@ -3754,13 +3882,13 @@ impl<'a> Builder<'a> {
     fn set(
         &mut self,
         members: &'a [ast::Value],
-        class: Result<(usize, usize), (Name, String)>,
+        class: Result<(usize, usize), (Name, UnresolvedKind, String)>,
         name: Option<Name>,
         context: &Context,
     ) -> Result<(ObjectSet, SetMeta), String> {
         let class_name = match &class {
             Ok(found) => self.class_name(*found),
-            Err((name, _)) => name.clone(),
+            Err((name, _, _)) => name.clone(),
         };
         let mut set = ObjectSet {
             name,
@@ -3774,8 +3902,8 @@ impl<'a> Builder<'a> {
 
         let class = match class {
             Ok(found) => found,
-            Err((_, reason)) => {
-                set.unresolved.push(self.unresolved(reason, context));
+            Err((_, kind, reason)) => {
+                set.unresolved.push(self.unresolved(kind, reason, context));
 
                 return Ok((set, meta));
             }
@@ -3818,9 +3946,11 @@ impl<'a> Builder<'a> {
                     let id = self.push_object(object, object_meta);
 
                     if !resolved {
-                        set.unresolved.push(
-                            self.unresolved("an object in it is not resolved".to_string(), context),
-                        );
+                        set.unresolved.push(self.unresolved(
+                            UnresolvedKind::Inside,
+                            "an object in it is not resolved".to_string(),
+                            context,
+                        ));
                     }
 
                     self.add(&mut set, &mut members_of, id, context);
@@ -3971,6 +4101,7 @@ impl<'a> Builder<'a> {
                     context,
                 );
                 set.unresolved.push(self.unresolved(
+                    UnresolvedKind::Invalid,
                     format!(
                         "'{name}' is {what} of class '{}', not '{}'",
                         other.name, expected.name
@@ -3986,8 +4117,11 @@ impl<'a> Builder<'a> {
                     let id = self.named_objects[&(m, index)];
 
                     if !self.objects[id.0].is_resolved() {
-                        set.unresolved
-                            .push(self.unresolved(format!("'{name}' is not resolved"), context));
+                        set.unresolved.push(self.unresolved(
+                            UnresolvedKind::Inside,
+                            format!("'{name}' is not resolved"),
+                            context,
+                        ));
                     }
 
                     self.add(set, members, id, context);
@@ -3998,8 +4132,11 @@ impl<'a> Builder<'a> {
                     set.extensible |= self.sets[other.0].extensible;
 
                     if !self.sets[other.0].is_resolved() {
-                        set.unresolved
-                            .push(self.unresolved(format!("'{name}' is not resolved"), context));
+                        set.unresolved.push(self.unresolved(
+                            UnresolvedKind::Inside,
+                            format!("'{name}' is not resolved"),
+                            context,
+                        ));
                     }
 
                     for at in 0..self.sets[other.0].objects.len() {
@@ -4045,6 +4182,7 @@ impl<'a> Builder<'a> {
                     context,
                 );
                 set.unresolved.push(self.unresolved(
+                    UnresolvedKind::Invalid,
                     format!(
                         "'{name}' is {}, not an object or an object set",
                         section.what()
@@ -4058,9 +4196,11 @@ impl<'a> Builder<'a> {
                     format!("{subject} has '{name}', which names no object or object set"),
                     context,
                 );
-                set.unresolved.push(
-                    self.unresolved(format!("'{name}' names no object or object set"), context),
-                );
+                set.unresolved.push(self.unresolved(
+                    UnresolvedKind::Invalid,
+                    format!("'{name}' names no object or object set"),
+                    context,
+                ));
             }
         }
 
@@ -4335,4 +4475,48 @@ struct Members {
     keys: HashSet<u32>,
     /// Whether it has met the limit of `FLATTENED`.
     over: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Input, information_objects};
+
+    /// The settings of two objects are compared by the fields they give,
+    /// and not by each field of their class: 100 objects with the same
+    /// UNIQUE value, all compared in pairs, of a class of 1000 defaults,
+    /// take a few steps for each pair, where each pair looked each field
+    /// up by name and took 22 seconds.
+    #[test]
+    fn objects_are_compared_by_the_settings_they_give() {
+        let (objects, fields) = (100, 1000);
+        let mut text =
+            String::from("M DEFINITIONS ::= BEGIN\nC ::= CLASS { &id INTEGER UNIQUE, &T");
+
+        for at in 0..fields {
+            text.push_str(&format!(", &f{at} INTEGER DEFAULT 1"));
+        }
+
+        text.push_str(" }\n");
+
+        // Of one `&id`, and of types the compiler can not tell apart, so
+        // that each pair is compared.
+        for at in 0..objects {
+            text.push_str(&format!("o{at} C ::= {{ &id 1, &T INTEGER (0..{at}) }}\n"));
+        }
+
+        let all: Vec<String> = (0..objects).map(|at| format!("o{at}")).collect();
+
+        text.push_str(&format!("S C ::= {{ {} }}\nEND\n", all.join(" | ")));
+
+        let view = information_objects(&Input::String(text)).unwrap();
+        let pairs = objects * (objects - 1) / 2;
+
+        assert!(view.object_set("M", "S").unwrap().is_resolved());
+        assert!(
+            view.comparison_steps() <= 8 * pairs,
+            "{} steps for {pairs} pairs",
+            view.comparison_steps()
+        );
+        assert!(view.comparison_steps() >= pairs);
+    }
 }

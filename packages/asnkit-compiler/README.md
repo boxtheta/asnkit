@@ -55,7 +55,9 @@ and `object_sets`,
 and named by an `ObjectId` or an `ObjectSetId` wherever it is used, in
 a setting, a set or a default: `objects[id]` is the object. What could
 not be resolved, as an object of a parameterized class, is told in
-`unresolved` of each object and set, with a reason and a place.
+`unresolved` of each object and set, with its kind, a reason and a
+place: valid ASN.1 the compiler does not read, a limit met, a fault of
+the specification, or something in it that is not resolved.
 
 The compiler has limits, which no specification of the tests comes
 near, so that one made to be slow, or deep, is neither slow nor a

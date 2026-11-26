@@ -106,7 +106,9 @@ sets flattened, nested sets opened, each object once, with
 sets (`objects[id]`, `objects.objects_of(set)`). Check `is_resolved()`
 on each object and set: what the
 compiler does not support (parameterized classes, `TYPE-IDENTIFIER`,
-`EXCEPT`) is listed in `unresolved` with a reason. Not yet stable; it
+`EXCEPT`) is listed in `unresolved` with a reason, and a `kind` that
+tells it from a fault of the specification or a limit met
+(`UnresolvedKind`). Not yet stable; it
 may change in a minor release.
 
 The compiler refuses objects or sets that are in themselves, two

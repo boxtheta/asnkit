@@ -82,8 +82,8 @@ objects, sets in it opened. A default is held once, by its class:
 it takes. Each object and each set is held once, and named by an
 `ObjectId` or an `ObjectSetId` where it is used: `objects[id]` is the
 object. What it
-could not resolve is told, with a reason, in `unresolved` of each
-object and set. It is not yet stable: it may change in a minor
+could not resolve is told, with its kind and a reason, in `unresolved`
+of each object and set. It is not yet stable: it may change in a minor
 release, until the packages for RPC that use it are stable.
 
 ```rust

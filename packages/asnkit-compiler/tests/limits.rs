@@ -8,7 +8,7 @@
 //! is therefore not checked, and what meets it is not resolved in the
 //! view. Nothing is cut short in silence.
 
-use asnkit_compiler::information::InformationObjects;
+use asnkit_compiler::information::{InformationObjects, UnresolvedKind};
 use asnkit_compiler::{
     CompileOptions, Input, Warning, compile, compile_to_asni_with_warnings, information_objects,
 };
@@ -96,9 +96,8 @@ fn the_steps_of_comparing_objects_are_told_when_spent() {
             set.unresolved[0].reason.contains("16777216 steps"),
             "{name}"
         );
+        assert_eq!(set.unresolved[0].kind, UnresolvedKind::LimitReached);
     }
-
-    assert_eq!(view.comparison_steps(), 1 << 24);
 }
 
 /// Two types compared deeper than the compiler follows: INTEGER and

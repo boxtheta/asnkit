@@ -8,7 +8,7 @@
 //! are in themselves and of values of a UNIQUE field that are not.
 
 use asnkit_compiler::information::{
-    InformationObjects, Name, Object, ObjectSet, Setting, SettingValue, TypeSetting,
+    InformationObjects, Name, Object, ObjectSet, Setting, SettingValue, TypeSetting, UnresolvedKind,
 };
 use asnkit_compiler::{
     CompileOptions, Error, Input, Warning, compile, compile_to_asni_with_warnings,
@@ -131,10 +131,7 @@ fn error_of(input: &Input) -> Error {
 }
 
 fn name(module: &str, name: &str) -> Name {
-    Name {
-        module: module.to_string(),
-        name: name.to_string(),
-    }
+    Name::new(module, name)
 }
 
 fn object<'a>(view: &'a InformationObjects, name: &str) -> &'a Object {
@@ -2116,4 +2113,31 @@ fn what_is_not_read_is_told_once_for_each_assignment_and_each_module_not_given()
             ),
         ]
     );
+}
+
+/// What is not resolved tells why, by its kind: valid ASN.1 the compiler
+/// does not read, a fault of the specification, or something in it that
+/// is not resolved, which tells why of itself.
+#[test]
+fn what_is_not_resolved_tells_its_kind() {
+    let view = information_objects(&module(
+        "C ::= CLASS { &id INTEGER }\n\
+         t TYPE-IDENTIFIER ::= { INTEGER IDENTIFIED BY { 1 2 } }\n\
+         Unknown C ::= { nothing }\nIn C ::= { Unknown }",
+    ))
+    .unwrap();
+    let kinds = |name: &str| -> Vec<UnresolvedKind> {
+        set(&view, name)
+            .unresolved
+            .iter()
+            .map(|unresolved| unresolved.kind)
+            .collect()
+    };
+
+    assert_eq!(
+        object(&view, "t").unresolved[0].kind,
+        UnresolvedKind::NotRead
+    );
+    assert_eq!(kinds("Unknown"), [UnresolvedKind::Invalid]);
+    assert_eq!(kinds("In"), [UnresolvedKind::Inside]);
 }
