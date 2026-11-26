@@ -20,6 +20,7 @@ q Q ::= { x 1, y b }
 i INTEGER ::= 7
 T ::= INTEGER { six(6) }
 vsix T ::= six
+six INTEGER ::= 99
 oid OBJECT IDENTIFIER ::= { 1 2 3 }
 oid2 OBJECT IDENTIFIER ::= { oid 4 }
 oid3 OBJECT IDENTIFIER ::= oid2

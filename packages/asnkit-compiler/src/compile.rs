@@ -330,7 +330,44 @@ impl Compiler {
     fn lookup_value(&self, name: &str, module: usize) -> CompileResult<(Value, usize)> {
         let (m, v) = self.value_end(self.lookup(Section::Values, name, module)?);
 
+        // A named number of its own type is that number (X.680 19.6).
+        if let Some(Value::Identifier(own)) = self.own_name((m, v))
+            && let Body::Integer(Some(numbers)) = &self.own_type((m, v)).body
+            && let Some(number) = numbers.iter().find(|number| number.name == own)
+        {
+            return Ok((number.number.clone(), m));
+        }
+
         Ok((self.modules[m].values[v].value.clone(), m))
+    }
+
+    /// The type of the value assignment at `at`, past references.
+    fn own_type(&self, (m, v): Found) -> Type {
+        let assignment = &self.modules[m].values[v];
+        let type_ = match assignment.source.type_.as_deref() {
+            Some(type_) => type_.clone(),
+            None => Type::new(Body::Referenced(assignment.type_.clone())),
+        };
+
+        self.resolve_type_and_module(&type_, m).0
+    }
+
+    /// The value of the value assignment at `at` if it is a name of its
+    /// own type, a named number or an item of an enumeration (X.680 19.6,
+    /// 20.4), and not a reference to another value.
+    fn own_name(&self, at: Found) -> Option<Value> {
+        let Value::Identifier(name) = &self.modules[at.0].values[at.1].value else {
+            return None;
+        };
+        let is_own = match &self.own_type(at).body {
+            Body::Integer(Some(numbers)) => numbers.iter().any(|number| &number.name == name),
+            Body::Enumerated(items) => items
+                .iter()
+                .any(|item| matches!(item, EnumItem::Number(n) if &n.name == name)),
+            _ => false,
+        };
+
+        is_own.then(|| Value::Identifier(name.clone()))
     }
 
     /// The value assignment that the one at `at` comes to, following those
@@ -338,13 +375,12 @@ impl Compiler {
     /// itself comes to where its way meets itself, and stays a name, which
     /// is told as such once the values are checked.
     fn value_end(&self, at: Found) -> Found {
-        let mut ends = self.ends.borrow_mut();
         let mut way = Vec::new();
         let mut seen = HashSet::new();
         let mut at = at;
 
         let end = loop {
-            if let Some(&end) = ends.get(&at) {
+            if let Some(&end) = self.ends.borrow().get(&at) {
                 break end;
             }
 
@@ -358,11 +394,18 @@ impl Compiler {
                 break at;
             };
 
+            // A name of its own type, as `v T ::= six`, names no value.
+            if self.own_name(at).is_some() {
+                break at;
+            }
+
             match self.lookup(Section::Values, next, at.0) {
                 Ok(found) => at = found,
                 Err(_) => break at,
             }
         };
+
+        let mut ends = self.ends.borrow_mut();
 
         for on in way {
             ends.insert(on, end);

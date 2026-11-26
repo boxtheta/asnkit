@@ -397,3 +397,13 @@ fn syntaxes_constrained_to_values_is_refused() {
         assert_eq!(compiled.warnings[0].kind, "NotRead", "{constraint}");
     }
 }
+
+/// A value that is a named number of its own type, as `v T ::= six`, is
+/// that number (X.680 19.6), and not the value of another assignment of
+/// the same name, which it was taken for.
+#[test]
+fn a_named_number_by_reference_is_the_number() {
+    let spec = "T ::= INTEGER { six(6) }\nv T ::= six\nsix INTEGER ::= 99\nA ::= INTEGER (v)";
+
+    assert_eq!(range_of(spec, "A"), json!([0, 6]));
+}

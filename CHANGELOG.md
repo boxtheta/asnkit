@@ -499,6 +499,13 @@ security fixes.
 
 ### Fixed
 
+- A value assignment of a named number of its own type, as `v T ::=
+  six` with `T ::= INTEGER { six(6) }`, was taken for a reference to the
+  value `six` where a module has one, as `six INTEGER ::= 99`, in a
+  constraint, `INTEGER (v)` permitting 99, and in a default, `DEFAULT v`
+  being 99, in silence. It is the number it names (X.680 19.6), and an
+  item of an enumeration is the item (20.4).
+
 - A default that names a value, or has names in it, was written in the
   `.asni` file as it was written, and no runtime could use it, in
   silence: `DEFAULT v`, `DEFAULT { x v }`, `syntax : o` in a `CHARACTER
