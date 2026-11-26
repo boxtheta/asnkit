@@ -1433,7 +1433,7 @@ impl<'a> Builder<'a> {
         let subject = format!("The default of field '{}' of {}", field.name, context.owner);
         static UNSUPPORTED: ast::Value = ast::Value::UnsupportedValue;
         let value = field.default.as_ref().unwrap_or(&UNSUPPORTED);
-        let text = field.source.default_text.as_deref();
+        let text = field.source.text.as_deref();
         let mut problems = Vec::new();
         let (setting, meta) = self.telling(Item::Default(m, c, f), |builder| {
             builder.setting(value, text, (m, c), f, &context, &subject, &mut problems)
@@ -1634,7 +1634,7 @@ impl<'a> Builder<'a> {
                     let mut problems = Vec::new();
                     let (setting, setting_meta) = self.setting(
                         &given.setting,
-                        given.text.as_deref(),
+                        given.source.text.as_deref(),
                         (m, c),
                         f,
                         context,

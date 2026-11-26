@@ -193,13 +193,39 @@ impl Value {
     }
 }
 
+/// Where the parser found something, which it reads again once all
+/// modules are parsed, and what it found of it that the syntax tree does
+/// not have. It is not part of the tree: `to_tree()` leaves it out, and
+/// two nodes that differ only in it are equal. What is made other than
+/// by the parser has `Source::default()`.
+#[derive(Debug, Clone, Default)]
+pub struct Source {
+    /// Where it is: the name of a field of a class, the brace that opens
+    /// the members of an object set, a value in braces.
+    pub(crate) offset: Option<usize>,
+    /// Where the value after `DEFAULT` of a field of a class is.
+    pub(crate) default_offset: Option<usize>,
+    /// The name after a field of a class, if it is a name alone, which
+    /// may be that of a class or that of a type.
+    pub(crate) reference: Option<String>,
+    /// The text of a value setting, or of the value after `DEFAULT` of a
+    /// value field, as it is written.
+    pub(crate) text: Option<String>,
+}
+
+impl PartialEq for Source {
+    /// Always: where a node was written does not tell it from another.
+    fn eq(&self, _: &Source) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObjectField {
     pub name: String,
     pub setting: Value,
-    /// The text of a value setting as it is written, which is not part
-    /// of the tree, to read it again with the type of its field.
-    pub(crate) text: Option<String>,
+    /// Where it was found, which is not part of the tree.
+    pub source: Source,
 }
 
 impl ObjectField {
@@ -208,7 +234,7 @@ impl ObjectField {
         ObjectField {
             name,
             setting,
-            text: None,
+            source: Source::default(),
         }
     }
 
@@ -801,6 +827,8 @@ pub struct ObjectAssignment {
     pub object: Value,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
+    /// Where it was found, which is not part of the tree.
+    pub source: Source,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -821,24 +849,8 @@ pub struct ObjectClassField {
     /// for a value field, and an object or an object set for the
     /// others.
     pub default: Option<Value>,
-    /// Where the field was found, which is not part of the tree.
-    pub(crate) source: FieldSource,
-}
-
-/// Where a field of a class was found, to read what is told once all
-/// modules are parsed: whether the name after it is a class or a type,
-/// and its default if it is an object or an object set.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub(crate) struct FieldSource {
-    /// Where the name of the field is.
-    pub offset: usize,
-    /// Where the value after `DEFAULT` is.
-    pub default_offset: Option<usize>,
-    /// The name after the field, if it is a name alone, which may be
-    /// that of a class or that of a type.
-    pub reference: Option<String>,
-    /// The text of the default of a value field, as it is written.
-    pub default_text: Option<String>,
+    /// Where it was found, which is not part of the tree.
+    pub source: Source,
 }
 
 /// What a field of a class is (X.681 9).
@@ -882,6 +894,8 @@ pub struct ObjectClassAssignment {
     pub syntax: Option<Vec<SyntaxToken>>,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
+    /// Where it was found, which is not part of the tree.
+    pub source: Source,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -891,9 +905,9 @@ pub struct ObjectSetAssignment {
     pub members: Vec<Value>,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
-    /// Where the brace that opens its members is, which is not part of
-    /// the tree.
-    pub(crate) offset: Option<usize>,
+    /// Where it was found, with the brace that opens its members, which
+    /// is not part of the tree.
+    pub source: Source,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -911,9 +925,9 @@ pub struct RawValue {
     pub value: RawData,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
-    /// Where the value is, if it is in braces, to read it again as an
-    /// object once its class is known.
-    pub offset: Option<usize>,
+    /// Where it was found, with the value if it is in braces, to read it
+    /// again as an object once its class is known.
+    pub source: Source,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1091,5 +1105,48 @@ impl SyntaxTree {
             "SyntaxTree",
             vec![("modules", list(&self.modules, Module::to_tree))],
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Input, parse_tree};
+
+    #[test]
+    fn nodes_read_in_other_places_are_equal_but_for_their_locations() {
+        // The same class, object and set, further down in a text: the
+        // offsets and the text the parser keeps are not compared.
+        let text = "M DEFINITIONS ::= BEGIN\nC ::= CLASS { &id INTEGER DEFAULT 1, &o C OPTIONAL }\n\
+                    o C ::= { &id 2 }\np C ::= { &o o }\nS C ::= { o | p }\nEND\n";
+        let modules = |text: String| parse_tree(&Input::String(text)).unwrap().0.modules;
+        let (first, mut moved) = (modules(text.to_string()), modules(format!("\n\n  {text}")));
+
+        assert_ne!(first, moved);
+
+        for module in moved.iter_mut() {
+            module.location = first[0].location;
+
+            for class in module.object_classes.iter_mut() {
+                class.location = first[0].object_classes[0].location;
+
+                for (field, before) in class
+                    .fields
+                    .iter_mut()
+                    .zip(&first[0].object_classes[0].fields)
+                {
+                    field.location = before.location;
+                }
+            }
+
+            for (object, before) in module.objects.iter_mut().zip(&first[0].objects) {
+                object.location = before.location;
+            }
+
+            for (set, before) in module.object_sets.iter_mut().zip(&first[0].object_sets) {
+                set.location = before.location;
+            }
+        }
+
+        assert_eq!(first, moved);
     }
 }

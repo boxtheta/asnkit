@@ -70,9 +70,21 @@ security fixes.
   were read as a union. The syntax tree has such a member as an
   `UnsupportedValue`, and `information_objects()` tells that the set is
   not resolved.
-- `asnkit-compiler`: `ast::ObjectField` has a field private to the
-  crate, the text of a value setting, and is made with
-  `ObjectField::new()`.
+- `asnkit-compiler`: the syntax tree of the crate (`ast`) changes in
+  ways that break code that makes its nodes:
+  - `ObjectClassField` has `class_name`, `optional`, `unique` and
+    `default`, and `kind()` tells what it is, a `FieldKind`.
+  - `ObjectClassField`, `ObjectClassAssignment`, `ObjectAssignment`,
+    `ObjectSetAssignment`, `RawValue` and `ObjectField` have `source`, a
+    `Source`: where the parser found the node, which it reads again
+    once all modules are parsed. It is not part of the tree, and two
+    nodes that differ only in it are equal. A node made other than by
+    the parser has `Source::default()`; `ObjectField::new()` makes an
+    `ObjectField` with it.
+- `.asnst`: a type written in an object given in the syntax of its
+  class, as `{ ARGUMENT SEQUENCE { name UTF8String } }`, has its members
+  with their `location`, as in a type assignment: the object is read
+  where it is written, where it was read from a copy of its text.
 
 ### Fixed
 

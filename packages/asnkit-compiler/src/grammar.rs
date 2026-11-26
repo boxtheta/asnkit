@@ -3030,9 +3030,9 @@ fn class_field(i: &mut Input, class: &str) -> R<ObjectClassField> {
         optional: false,
         unique: false,
         default: None,
-        source: FieldSource {
-            offset,
-            ..FieldSource::default()
+        source: Source {
+            offset: Some(offset),
+            ..Source::default()
         },
     };
 
@@ -3104,7 +3104,7 @@ fn class_field(i: &mut Input, class: &str) -> R<ObjectClassField> {
             // A value, or an object of a class not known yet, which is
             // read again with it.
             let tokens = commit(value_tokens(i))?;
-            field.source.default_text = Some(tokens.text.trim().to_string());
+            field.source.text = Some(tokens.text.trim().to_string());
 
             setting_value(&tokens)
         });
@@ -3122,7 +3122,7 @@ pub(crate) fn value_set_field<T>(i: &mut Input, field: &ObjectClassField, class:
             "Field '{}' of class '{class}' is a value-set field, which is not supported",
             field.name
         ),
-        field.source.offset,
+        field.source.offset.unwrap_or_default(),
     )
 }
 
@@ -3239,6 +3239,7 @@ fn class_definition(i: &mut Input, name: String, offset: usize) -> R<ObjectClass
         syntax,
         location: offset_location(i, offset),
         pragmas: Vec::new(),
+        source: Source::default(),
     })
 }
 
@@ -3398,7 +3399,10 @@ fn default_syntax(i: &mut Input) -> R<Vec<ObjectField>> {
         fields.push(ObjectField {
             name,
             setting,
-            text,
+            source: Source {
+                text,
+                ..Source::default()
+            },
         });
 
         if lit(i, ",").is_err() {
@@ -3582,7 +3586,10 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
                         members,
                         location: offset_location(i, offset),
                         pragmas: Vec::new(),
-                        offset: Some(members_offset),
+                        source: Source {
+                            offset: Some(members_offset),
+                            ..Source::default()
+                        },
                     };
 
                     assign_once(i, module, &name, offset)?;
@@ -3650,7 +3657,10 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
                     value: object,
                     location: offset_location(i, offset),
                     pragmas: Vec::new(),
-                    offset: Some(object_offset),
+                    source: Source {
+                        offset: Some(object_offset),
+                        ..Source::default()
+                    },
                 };
 
                 assign_once(i, module, &name, offset)?;
@@ -3675,7 +3685,10 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
         value: RawData::Data(data),
         location: offset_location(i, offset),
         pragmas: Vec::new(),
-        offset: braced.then_some(value_offset),
+        source: Source {
+            offset: braced.then_some(value_offset),
+            ..Source::default()
+        },
     };
 
     assign_once(i, module, &name, offset)?;
@@ -4110,7 +4123,10 @@ pub(crate) fn read_object<'a>(
             fields.push(ObjectField {
                 name,
                 setting,
-                text,
+                source: Source {
+                    text,
+                    ..Source::default()
+                },
             });
 
             if lit(i, ",").is_err() {
@@ -4303,7 +4319,10 @@ fn syntax_match<'a>(
                 fields.push(ObjectField {
                     name: word.clone(),
                     setting,
-                    text,
+                    source: Source {
+                        text,
+                        ..Source::default()
+                    },
                 });
             }
         }

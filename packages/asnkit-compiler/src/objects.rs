@@ -348,7 +348,11 @@ fn tell_fields(i: &mut Input, specification: &mut Specification) -> ModalResult<
                         field.name, class.name
                     );
 
-                    return conversion_error_at(i, message, field.source.offset);
+                    return conversion_error_at(
+                        i,
+                        message,
+                        field.source.offset.unwrap_or_default(),
+                    );
                 }
 
                 specification.modules[index].object_classes[c].fields[f].class_name = Some(name);
@@ -413,7 +417,7 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
         let mut converted_sets = Vec::new();
 
         for mut set in sets {
-            let read = set.offset.and_then(|offset| {
+            let read = set.source.offset.and_then(|offset| {
                 specification.class(index, &set.class_name)?;
                 let mut reader = Reader::new(&specification);
 
@@ -453,7 +457,7 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
             let mut data = raw.value;
 
             // An object in braces is read again with its class.
-            let read = raw.offset.and_then(|offset| {
+            let read = raw.source.offset.and_then(|offset| {
                 let (module, class) = specification.class(index, &raw.type_name)?;
                 let mut reader = Reader::new(&specification);
 
@@ -521,6 +525,7 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
                     object,
                     location: raw.location,
                     pragmas: raw.pragmas,
+                    source: raw.source,
                 });
             } else {
                 let RawData::Data(value) = data else {

@@ -736,3 +736,52 @@ fn an_object_that_can_not_be_read_stays_as_it_was() {
     );
     assert!(compile(&module(body)).is_ok());
 }
+
+#[test]
+fn nodes_of_objects_are_made_outside_the_crate() {
+    use asnkit_compiler::ast::{
+        Body, ObjectAssignment, ObjectClassAssignment, ObjectClassField, ObjectField,
+        ObjectSetAssignment, Source, Type, Value,
+    };
+
+    // A class, an object and a set made by hand, which a plugin may
+    // write, and equal to the same made again.
+    let class = || ObjectClassAssignment {
+        name: "C".to_string(),
+        fields: vec![ObjectClassField {
+            name: "&id".to_string(),
+            type_: Type::new(Body::Integer(None)),
+            location: None,
+            pragmas: Vec::new(),
+            class_name: None,
+            optional: false,
+            unique: true,
+            default: None,
+            source: Source::default(),
+        }],
+        syntax: None,
+        location: None,
+        pragmas: Vec::new(),
+        source: Source::default(),
+    };
+    let object = ObjectAssignment {
+        name: "o".to_string(),
+        class_name: "C".to_string(),
+        object: Value::Object(vec![ObjectField::new("&id".to_string(), Value::int(1))]),
+        location: None,
+        pragmas: Vec::new(),
+        source: Source::default(),
+    };
+    let set = ObjectSetAssignment {
+        name: "S".to_string(),
+        class_name: "C".to_string(),
+        members: vec![Value::Str("o".to_string())],
+        location: None,
+        pragmas: Vec::new(),
+        source: Source::default(),
+    };
+
+    assert_eq!(class(), class());
+    assert_eq!(object.clone(), object);
+    assert_eq!(set.clone(), set);
+}
