@@ -521,8 +521,9 @@ fn components_of_a_type_by_reference_takes_in_its_members() {
 
     assert!(
         error.message.starts_with(
-            "COMPONENTS OF a type written in place, as COMPONENTS OF SEQUENCE { ... }, is not read, \
-             a limit of asnkit"
+            "COMPONENTS OF a type written in place, as COMPONENTS OF SEQUENCE { ... }, is a form \
+             asnkit does not read, a limit of asnkit: write the type in an assignment of its own, \
+             as T ::= SEQUENCE { ... }, and COMPONENTS OF T"
         ),
         "{error}"
     );
@@ -804,4 +805,43 @@ fn components_of_takes_in_the_root_after_the_second_marker() {
         s.contains("\"a\"") && s.contains("\"c\"") && !s.contains("\"b\""),
         "{s}"
     );
+}
+
+/// A type written in place as the actual parameter of a dummy that
+/// `COMPONENTS OF` takes in is taken in as a type by name is, and one of
+/// another kind is the error of it (X.680 25.5): each was `Type 'SEQUENCE'
+/// not found`, or `Type 'INTEGER' not found`.
+#[test]
+fn components_of_a_dummy_given_a_type_in_place_takes_it_in() {
+    let module = |types: &str| {
+        Input::String(format!(
+            "Foo DEFINITIONS IMPLICIT TAGS ::= BEGIN\nP {{T}} ::= SEQUENCE {{ COMPONENTS OF T, z \
+             NULL }}\nQ {{T}} ::= SET {{ m SET {{ COMPONENTS OF T }} }}\n\
+             P0 {{T}} ::= SEQUENCE {{ a T }}\nR {{T}} ::= SEQUENCE {{ COMPONENTS OF P0 {{T}}, z \
+             NULL }}\n{types}\nEND\n"
+        ))
+    };
+    let input = module(
+        "S ::= P {SEQUENCE { a INTEGER, b BOOLEAN }}\nU ::= Q {SET { a INTEGER }}\nV ::= R {INTEGER}",
+    );
+
+    assert_eq!(compiled_members(&input, "Foo", "S"), "a b z");
+    assert_eq!(compiled_members(&input, "Foo", "U"), "m{a}");
+    assert_eq!(compiled_members(&input, "Foo", "V"), "a z");
+
+    for (types, what) in [
+        ("S ::= P {INTEGER}", "an INTEGER"),
+        ("S ::= P {SET { a INTEGER }}", "a SET"),
+        ("S ::= P {CHOICE { a INTEGER }}", "a CHOICE"),
+    ] {
+        let error = compile(&module(types)).unwrap_err().message;
+
+        assert!(
+            error.contains(&format!(
+                "takes in {what}, where COMPONENTS OF in a SEQUENCE takes in a sequence type \
+                 (X.680 25.5)"
+            )),
+            "{types}: {error}"
+        );
+    }
 }

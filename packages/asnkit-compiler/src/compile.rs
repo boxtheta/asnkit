@@ -851,6 +851,24 @@ impl Compiler {
             return Ok((Rc::new(taken), m, size, kind));
         }
 
+        // A type written in place, as a dummy parameter is once given one,
+        // is taken in as it is, of what it is.
+        if !matches!(type_.body, Body::Referenced(_)) {
+            let items = root(members_ref(type_).map(Vec::as_slice).unwrap_or_default());
+            let kind = kind_taken_in(type_);
+            let into = std::mem::replace(&mut taking.into, into_of(type_));
+            let in_member = std::mem::take(&mut taking.in_member);
+            let taken = self.take_in_items(&items, module, taking);
+
+            taking.into = into;
+            taking.in_member = in_member;
+
+            let taken = taken?;
+            let size = members_in(&taken);
+
+            return Ok((Rc::new(taken), module, size, kind));
+        }
+
         // The module it names, as a member taken in from another module
         // has it.
         let module = match &type_.common.module_name {

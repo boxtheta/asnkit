@@ -499,6 +499,15 @@ security fixes.
 
 ### Fixed
 
+- `COMPONENTS OF` a dummy parameter given a type written in place, as
+  `P{SEQUENCE { a INTEGER }}`, was a false error, `Type 'SEQUENCE' not
+  found`, and given a type of another kind, as `P{INTEGER}`, `Type
+  'INTEGER' not found`. The first takes in the members of that type, and
+  the second is the error of what `COMPONENTS OF` may take in (X.680
+  25.5, 27.2). The error of `COMPONENTS OF SEQUENCE { ... }` written in
+  place, a limit of asnkit, says plainly that asnkit does not read the
+  form and what to write instead.
+
 - The members `COMPONENTS OF` takes in were tagged as the module that
   takes them in tags, and as the module they are written in had tagged
   them already or not, so that the encoding of such a type changed with

@@ -1864,9 +1864,9 @@ fn component_type(i: &mut Input) -> R<MemberItem> {
             _ => conversion_error_at(
                 i,
                 format!(
-                    "COMPONENTS OF a type written in place, as COMPONENTS OF {} {{ ... }}, is \
-                     not read, a limit of asnkit, of which a syntax tree names the type: name \
-                     it in a type assignment of its own",
+                    "COMPONENTS OF a type written in place, as COMPONENTS OF {0} {{ ... }}, is \
+                     a form asnkit does not read, a limit of asnkit: write the type in an \
+                     assignment of its own, as T ::= {0} {{ ... }}, and COMPONENTS OF T",
                     type_.type_name()
                 ),
                 offset,
