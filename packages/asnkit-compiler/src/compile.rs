@@ -227,7 +227,7 @@ pub struct Compiler {
 /// a value given for a dummy value is written in each default it is in:
 /// a type of 6000 members each `DEFAULT d`, given 6000 integers for `d`,
 /// writes 36 million, more than there is memory for.
-pub(crate) const WRITTEN_DEFAULTS: usize = 1 << 22;
+pub(crate) const WRITTEN_DEFAULTS: usize = 1 << 21;
 
 /// Where an assignment is found: the module and its place among the
 /// assignments of its kind.
@@ -2172,8 +2172,10 @@ impl Compiler {
             self.parameterization_step_1_type(element, type_name, module, depth)?;
         }
 
-        // Just return if the type is not using a parameterized type.
-        let Some(mut actual_parameters) = type_.common.actual_parameters.clone() else {
+        // Just return if the type is not using a parameterized type. The
+        // actual parameters are taken out of it, as a value given may be
+        // large, and it has none once it is given them.
+        let Some(mut actual_parameters) = type_.common.actual_parameters.take() else {
             return Ok(());
         };
 
@@ -2291,7 +2293,13 @@ impl Compiler {
             self.pre_process_tags_type(&mut copy, &tags, parameterized_module, &[])?;
         }
 
+        // What the type is with its actual parameters takes its place, of
+        // which the members, which may hold a large value given, are moved
+        // and not copied.
+        let body = std::mem::replace(&mut copy.body, Body::Builtin(String::new()));
+
         update(type_, &copy);
+        type_.body = body;
 
         if type_.common.module_name.is_none() && module != parameterized_module {
             type_.common.module_name = Some(parameterized_module_name);

@@ -25,7 +25,7 @@ const DEPTH: usize = 256;
 /// How many parts of values the defaults of a specification are written
 /// with at most, in all: a value in braces that names another twice,
 /// which names another twice, is written in a size that doubles with each.
-pub(crate) const PARTS: usize = 1 << 22;
+pub(crate) const PARTS: usize = 1 << 21;
 
 /// Why a default is not written as a value.
 pub(crate) enum Unwritten {

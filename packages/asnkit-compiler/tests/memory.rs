@@ -38,8 +38,14 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
+/// The tests count one at a time, as all the threads share the counts.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn a_wide_specification_is_held_once() {
+    let _one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let types = 200;
     let members: Vec<String> = (0..100).map(|m| format!("m{m} INTEGER (0..5)")).collect();
     let mut text = String::from("W DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n");
@@ -73,4 +79,31 @@ fn a_wide_specification_is_held_once() {
         "{}",
         std::mem::size_of::<asnkit_compiler::ast::Member>()
     );
+}
+
+/// One value of many integers given once for a dummy value, which the
+/// compiler held in six copies at once, 226 bytes an integer, so that one
+/// of 4 194 303, the limit then, took 1.8 GB.
+#[test]
+fn a_large_value_given_for_a_dummy_is_held_in_few_copies() {
+    let _one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let count = 200_000;
+    let items: Vec<String> = (0..count).map(|at| (at % 100).to_string()).collect();
+    let input = asnkit_compiler::Input::String(format!(
+        "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nP {{L, L:d}} ::= SEQUENCE {{ a L DEFAULT d }}\n\
+         L ::= SEQUENCE OF INTEGER\nS ::= P {{L, {{{}}}}}\nEND\n",
+        items.join(", ")
+    ));
+    let before = LIVE.load(Ordering::Relaxed);
+
+    PEAK.store(before, Ordering::Relaxed);
+
+    let compiled = asnkit_compiler::compile_to_asni(&input).unwrap();
+    let per_item = (PEAK.load(Ordering::Relaxed) - before) / count;
+
+    drop(compiled);
+
+    assert!(per_item <= 210, "{per_item} bytes an integer");
 }

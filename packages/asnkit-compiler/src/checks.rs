@@ -787,22 +787,32 @@ impl Compiler {
         };
 
         for m in 0..self.modules.len() {
-            // The types stay where they are, as the defaults name them.
-            let mut types = self.modules[m].types.clone();
+            for t in 0..self.modules[m].types.len() {
+                // The type is worked on out of its place, where it stays
+                // as the defaults name it, but for its defaults, which may
+                // be large values, and which no name finds.
+                let placeholder = Type::new(Body::Builtin("NULL".to_string()));
+                let mut type_ = std::mem::replace(&mut self.modules[m].types[t].type_, placeholder);
+                let mut defaults = Vec::new();
 
-            for assignment in types.iter_mut() {
+                take_defaults(&mut type_, &mut defaults);
+                self.modules[m].types[t].type_ = type_.clone();
+                defaults.reverse();
+                put_defaults(&mut type_, &mut defaults);
+
+                let assignment = &self.modules[m].types[t];
                 let resolve = assignment.type_.common.parameters.is_none();
+                let name = assignment.name.clone();
 
                 self.unread_defaults(
-                    &mut assignment.type_,
-                    &assignment.name,
+                    &mut type_,
+                    &name,
                     m,
                     &mut warnings,
                     resolve.then_some(&mut budget),
                 );
+                self.modules[m].types[t].type_ = type_;
             }
-
-            self.modules[m].types = types;
         }
 
         warnings
@@ -842,9 +852,15 @@ impl Compiler {
                     {
                         // An object identifier of which the syntax tree has
                         // only the text, read as the checks of values read it.
-                        let read =
-                            crate::values::written_value(default, member.source.written.as_deref())
-                                .into_owned();
+                        let read = match default {
+                            Value::UnsupportedValue => crate::values::written_value(
+                                default,
+                                member.source.written.as_deref(),
+                            )
+                            .into_owned(),
+                            // Moved, and not copied, as it may be large.
+                            _ => std::mem::replace(default, Value::UnsupportedValue),
+                        };
                         let written = match read {
                             Value::UnsupportedValue if member.source.written.is_some() => {
                                 Err(super::defaults::Unwritten::NotRead(
@@ -924,5 +940,49 @@ impl Compiler {
             }
             _ => {}
         }
+    }
+}
+
+/// The defaults of the members of a type, at any depth, taken out of it in
+/// the order of `put_defaults()`, which puts them back.
+fn take_defaults(type_: &mut Type, defaults: &mut Vec<Option<Value>>) {
+    for_each_member(type_, &mut |member| defaults.push(member.default.take()));
+}
+
+fn put_defaults(type_: &mut Type, defaults: &mut Vec<Option<Value>>) {
+    for_each_member(type_, &mut |member| {
+        member.default = defaults.pop().flatten()
+    });
+}
+
+/// Each member of a type and of the types in it, at any depth, in order.
+fn for_each_member(type_: &mut Type, each: &mut dyn FnMut(&mut Member)) {
+    match &mut type_.body {
+        Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+            for item in items.iter_mut() {
+                match item {
+                    MemberItem::Member(member) => {
+                        each(member);
+                        for_each_member(&mut member.type_, each);
+                    }
+                    MemberItem::Group(group) => {
+                        for inner in group.iter_mut() {
+                            if let MemberItem::Member(member) = inner {
+                                each(member);
+                                for_each_member(&mut member.type_, each);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Body::SequenceOf(element, _) | Body::SetOf(element, _) => for_each_member(element, each),
+        Body::AnyDefinedBy(_, choices) => {
+            for (_, choice) in choices.iter_mut() {
+                for_each_member(choice, each);
+            }
+        }
+        _ => {}
     }
 }

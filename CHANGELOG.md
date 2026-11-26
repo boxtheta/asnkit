@@ -186,7 +186,7 @@ security fixes.
   compile. `COMPONENTS OF` of a type given actual parameters is taken
   in 64 levels deep at most, and deeper is an error that names it.
 - A value given for a dummy value is written in each default it is in:
-  in all the types given actual parameters, 4 194 304 parts of values at
+  in all the types given actual parameters, 2 097 152 parts of values at
   most, an integer or a value in braces with what is in it each a part,
   are so written, and more is an error that names the limit, met as they
   are written. A type of 6000 members `DEFAULT d` given 6000 integers
@@ -498,6 +498,12 @@ security fixes.
   where it is written, where it was read from a copy of its text.
 
 ### Fixed
+
+- A value given for a dummy value was held in six copies at once as the
+  type was given its actual parameters and its defaults were written, so
+  that one value of 4 194 303 integers, under the limit of what is put in
+  defaults then, took 1.8 GB. The avoidable copies are not made, and the
+  limit is 2 097 152 parts of values, met at 660 MB at most.
 
 - A name in a type given actual parameters was looked up in the module
   of the parameterized type, and not where it is written, in silence:

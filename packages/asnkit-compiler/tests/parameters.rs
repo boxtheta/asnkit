@@ -273,16 +273,16 @@ fn values_given_for_dummy_values_in_many_defaults_have_a_limit() {
         ))
     };
 
-    // 4096 parts of 1024 values each, 4 194 304 in all.
-    assert!(compile(&instance(4, 1023)).is_ok());
+    // 2048 parts of 1024 values each, 2 097 152 in all.
+    assert!(compile(&instance(2048, 1023)).is_ok());
 
-    let Err(error) = compile(&instance(4097, 1023)) else {
-        panic!("4097 defaults of 1024 parts each compiled");
+    let Err(error) = compile(&instance(2049, 1023)) else {
+        panic!("2049 defaults of 1024 parts each compiled");
     };
 
     assert!(
         error.message.starts_with(
-            "The types given actual parameters put more than 4194304 parts of values, integers \
+            "The types given actual parameters put more than 2097152 parts of values, integers \
              and values in braces with what is in them, in the place of dummy values in defaults"
         ),
         "{error}"
