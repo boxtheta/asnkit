@@ -152,15 +152,14 @@ fn a_value_in_braces_given_for_a_dummy_value_is_read_by_its_governor() {
         [2, 1, 5]
     );
 
-    // Not of the type.
+    // Not of the type, which is its governor.
     for given in ["INTEGER, { 1 2 }", "OCTET STRING, { a 1 }", "REAL, { 1 2 }"] {
         let error = compile(&module(&format!("{q}X ::= Q {{{given}}}"))).unwrap_err();
 
         assert!(
             error
                 .message
-                .contains("The default of 'X.a' in module 'M' is {")
-                && error.message.contains("given actual parameters in 'X'"),
+                .starts_with("Actual parameter 2 of 'Q' in type 'X' in module 'M' is {"),
             "{given}: {error}"
         );
     }
@@ -183,9 +182,12 @@ fn a_value_in_braces_given_for_a_dummy_value_is_read_by_its_governor() {
                 .warnings
                 .iter()
                 .any(|warning| warning.kind == asnkit_compiler::NOT_READ
-                    && warning
+                    && (warning
                         .message
-                        .starts_with("The default of 'X.a' in module 'M'")),
+                        .starts_with("The default of 'X.a' in module 'M'")
+                        || warning
+                            .message
+                            .starts_with("Actual parameter 2 of 'Q' in type 'X' in module 'M'"))),
             "{given}: {:?}",
             compiled.warnings
         );

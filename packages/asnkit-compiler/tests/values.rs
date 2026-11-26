@@ -887,6 +887,108 @@ fn the_forms_of_constraint_of_each_type_are_those_of_x680_51() {
     compiles(
         "T ::= TIME-OF-DAY (\"00:00:00\"..\"09:00:00\")\nD ::= DATE (\"2000-01-01\"..\"2020-12-31\")",
     );
+
+    // An ObjectDescriptor has no range in its FROM, which compiled.
+    assert_eq!(
+        error_of("V ::= ObjectDescriptor (FROM (\"a\"..\"z\"))"),
+        "The constraint of 'V' in module 'M' has a range of values in FROM, which a constraint \
+         of ObjectDescriptor can not have"
+    );
+    compiles("V ::= ObjectDescriptor (FROM (\"a\" | \"b\"))");
+
+    // The bounds of a range of a time type or of a REAL are values of it,
+    // where a range of integers of a DATE, or TRUE of a REAL, compiled.
+    assert_eq!(
+        error_of("D ::= DATE (1..2)"),
+        "The constraint of 'D' in module 'M' has 1, which is not a value of DATE"
+    );
+    assert_eq!(
+        error_of("R ::= REAL (0..TRUE)"),
+        "The constraint of 'R' in module 'M' has TRUE, which is not a value of REAL"
+    );
+
+    // An open type, the type of a type field of a class, has a type
+    // constraint alone; each other form compiled. Directly, and by
+    // reference.
+    let class = "C ::= CLASS { &id INTEGER, &T }\nB2 ::= INTEGER\nB ::= C.&T\n";
+
+    compiles(&format!(
+        "{class}T ::= B (B2)\nS ::= SEQUENCE {{ t C.&T (B2) }}"
+    ));
+
+    for (constraint, form) in [
+        ("(INCLUDES B2)", "a contained subtype"),
+        ("(1..2)", "a range of values"),
+        ("(5)", "a single value"),
+        ("(SIZE (1))", "SIZE"),
+        ("(FROM (\"a\"))", "FROM"),
+        ("(WITH COMPONENTS { ..., a (1) })", "WITH COMPONENTS"),
+        ("(PATTERN \"a\")", "PATTERN"),
+    ] {
+        for (body, path) in [
+            (format!("{class}T ::= B {constraint}"), "T"),
+            (
+                format!("{class}S ::= SEQUENCE {{ t C.&T {constraint} }}"),
+                "S.t",
+            ),
+        ] {
+            assert_eq!(
+                error_of(&body),
+                format!(
+                    "The constraint of '{path}' in module 'M' has {form}, which a constraint of an \
+                     open type can not have, but a type alone (X.680 51.6, Table 11)"
+                ),
+                "{body}"
+            );
+        }
+    }
+
+    // The type of a field of values is its own, with its single values,
+    // contained subtypes, and ranges of its INTEGER, of which X.680 is
+    // not clear, and is not refused.
+    compiles(&format!(
+        "{class}I ::= C.&id (1)\nJ ::= C.&id (1..2)\nK ::= C.&id (B2)"
+    ));
+}
+
+/// An actual parameter given for a dummy value is a value of its governor
+/// (X.683 9.2, 9.3), of the type given for it if it is a dummy too: one
+/// that was not compiled.
+#[test]
+fn an_actual_parameter_is_a_value_of_its_governor() {
+    let types = "Q {INTEGER (0..5):d} ::= SEQUENCE { a INTEGER DEFAULT d }\n\
+                 B {BOOLEAN:d} ::= SEQUENCE { a BOOLEAN DEFAULT d }\n\
+                 G {T, T:d} ::= SEQUENCE { a T DEFAULT d }\n";
+
+    for (given, expected) in [
+        (
+            "C ::= Q {9}",
+            "Actual parameter 1 of 'Q' in type 'C' in module 'M' is 9, which the constraints of \
+             its type, INTEGER, do not permit",
+        ),
+        (
+            "C ::= B {5}",
+            "Actual parameter 1 of 'B' in type 'C' in module 'M' is 5, which is not a value of \
+             BOOLEAN",
+        ),
+        (
+            "C ::= G {IA5String (SIZE (1)), \"ab\"}",
+            "Actual parameter 2 of 'G' in type 'C' in module 'M' is \"ab\", which has a size of \
+             2, which the constraints of its type, IA5String, do not permit",
+        ),
+        (
+            "C ::= SEQUENCE { c Q {7} }",
+            "Actual parameter 1 of 'Q' in type 'C' in module 'M' is 7, which the constraints of \
+             its type, INTEGER, do not permit",
+        ),
+    ] {
+        assert_eq!(error_of(&format!("{types}{given}")), expected, "{given}");
+    }
+
+    compiles(&format!(
+        "{types}C ::= Q {{3}}\nD ::= B {{TRUE}}\nE ::= G {{IA5String (SIZE (1)), \"a\"}}\n\
+         five INTEGER ::= 5\nF ::= Q {{five}}"
+    ));
 }
 
 /// The name of a built-in type as a message tells it.

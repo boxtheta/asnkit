@@ -232,6 +232,21 @@ security fixes.
     of `EXTERNAL`, `EMBEDDED PDV` or `CHARACTER STRING`; and a value in
     `FROM` that is not of the string type, as `IA5String (FROM
     (1..5))`.
+  - A range in the `FROM` of an `ObjectDescriptor`, as
+    `ObjectDescriptor (FROM ("a".."z"))`, which Table 11 refuses it as
+    it refuses one of a `TeletexString`; a bound of a range of a time
+    type or of a `REAL` that is not a value of it, as `DATE (1..2)` or
+    `REAL (0..TRUE)`; and a constraint of an open type, the type of a
+    type field of a class, directly or by reference, that is not a type
+    alone (X.680 51.6, Table 11), as `C.&T (1..2)` or `C.&T (INCLUDES
+    B)`. Each compiled. A constraint of the type of a field of values,
+    as `C.&id (1..2)`, is not held to the row of Table 11 of object
+    class field types, of which it is not clear whether it is meant.
+  - An actual parameter given for a dummy value that is not a value of
+    its governor, or of the type given for it if it is a dummy, as `Q
+    {9}` where `Q {INTEGER (0..5):d} ::= ...` (X.683 9.2, 9.3), which
+    compiled, and was checked, as a default, only as a value of the type
+    of the member it went to.
   - A setting of an information object, or a `DEFAULT` of a field of a
     class, that is not a value of the type of its field, as above, which
     was the warning `ValueNotOfType`: the kind is no more. What is in

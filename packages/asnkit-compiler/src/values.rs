@@ -3226,6 +3226,41 @@ pub(crate) fn permits(kind: &Kind, form: Form) -> Option<bool> {
     })
 }
 
+/// Fails at a form of constraint in `set` that an open type can not have:
+/// any but a type constraint, a type alone (X.680 51.6, Table 11).
+fn open_type_forms(set: &ElementSet) -> Result<(), String> {
+    let form = match set {
+        ElementSet::Union(sets) | ElementSet::Intersection(sets) => {
+            return sets.iter().try_for_each(open_type_forms);
+        }
+        ElementSet::Except(set, exclusions) => {
+            open_type_forms(set)?;
+
+            return open_type_forms(exclusions);
+        }
+        ElementSet::All(exclusions) => return open_type_forms(exclusions),
+        ElementSet::Element(element) => match element {
+            Element::ContainedSubtype {
+                includes: false, ..
+            } => return Ok(()),
+            Element::ContainedSubtype { .. } => Form::ContainedSubtype,
+            Element::Value(Value::Range(..)) => Form::ValueRange,
+            Element::Value(_) => Form::SingleValue,
+            Element::Size(_) => Form::SizeConstraint,
+            Element::PermittedAlphabet(_) => Form::PermittedAlphabet,
+            Element::Pattern(_) => Form::PatternConstraint,
+            Element::InnerType(_) => Form::WithComponent,
+            Element::InnerTypes { .. } => Form::WithComponents,
+        },
+    };
+
+    Err(format!(
+        "has {}, which a constraint of an open type can not have, but a type alone (X.680 51.6, \
+         Table 11)",
+        form.name()
+    ))
+}
+
 /// Whether a range may be in the `FROM` of a restricted character string
 /// type (X.680 51.4.2, Table 11 a).
 pub(crate) fn permits_in_alphabet(kind: &Kind) -> bool {
@@ -3569,6 +3604,8 @@ impl<'a> Values<'a> {
 
         self.check_numbers(type_, at, dummies, &place)
             .map_err(|message| format!("{message}{place}{}.", at.note))?;
+        self.check_actual_values(type_, at, dummies, &place)
+            .map_err(|message| format!("{message}{place}{}.", at.note))?;
 
         if let Some(constraints) = &type_.common.constraints {
             self.check_constraints(type_, constraints, at, dummies, &place)
@@ -3804,6 +3841,119 @@ impl<'a> Values<'a> {
         Ok(())
     }
 
+    /// Checks each actual parameter that `type_` gives a dummy value of the
+    /// parameterized type it names, which is a value of its governor (X.683
+    /// 9.2, 9.3), with the type given for the governor if that is a dummy
+    /// too. One that is not is an error, and what is not read is told.
+    fn check_actual_values(
+        &self,
+        type_: &'a Type,
+        at: &At,
+        dummies: Dummies,
+        place: &str,
+    ) -> Result<(), String> {
+        let (Body::Referenced(name), Some(actuals)) =
+            (&type_.body, &type_.common.actual_parameters)
+        else {
+            return Ok(());
+        };
+        let Some((pm, pt)) = self.lookup.at(at.scope, Section::Type, name) else {
+            return Ok(());
+        };
+        let Some(parameters) = &self.modules[pm].types[pt].type_.common.parameters else {
+            return Ok(());
+        };
+
+        for (index, (parameter, actual)) in parameters.iter().zip(actuals).enumerate() {
+            let Some(governor) = &parameter.governor else {
+                continue;
+            };
+            // `TRUE`, `FALSE` and `NULL` given are read as types.
+            let value = match actual {
+                Value::Type(given) => match &given.body {
+                    Body::Referenced(word) | Body::Builtin(word)
+                        if given.common == ast::Common::default() =>
+                    {
+                        match word.as_str() {
+                            "TRUE" => Value::Bool(true),
+                            "FALSE" => Value::Bool(false),
+                            "NULL" => Value::Null,
+                            _ => continue,
+                        }
+                    }
+                    _ => continue,
+                },
+                Value::Object(_) | Value::ObjectSet(_) | Value::UnresolvedObject(_) => continue,
+                other => other.clone(),
+            };
+            // The governor, or the type given for it if it is a dummy.
+            let (governor, module) = match &governor.body {
+                Body::Referenced(dummy) if parameters.iter().any(|p| &p.name == dummy) => {
+                    let given = parameters
+                        .iter()
+                        .position(|p| &p.name == dummy)
+                        .and_then(|at| actuals.get(at));
+
+                    match given {
+                        Some(Value::Type(given)) => (given.as_ref(), at.scope),
+                        _ => continue,
+                    }
+                }
+                // Of a class, the parameter is an object or a set.
+                Body::Referenced(class) if self.lookup.at(pm, Section::Class, class).is_some() => {
+                    continue;
+                }
+                _ => (governor, pm),
+            };
+
+            match self.typed(&value, at.scope, governor, module, dummies) {
+                Err(Problem::NotOfType(value, why)) => {
+                    return Err(format!(
+                        "Actual parameter {} of '{name}' in {} is {value}, which {why}",
+                        index + 1,
+                        at.root
+                    ));
+                }
+                Err(problem) => self.tell(
+                    &problem,
+                    &format!("Actual parameter {} of '{name}' in {}", index + 1, at.root),
+                    &at.root,
+                    place,
+                ),
+                Ok(_) => {}
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Whether a type is the type of a field of a class, as `C.&T`, or
+    /// refers to one, through references each followed once.
+    fn is_of_class_field(&self, type_: &Type, module: usize) -> bool {
+        let mut seen: HashSet<(usize, usize)> = HashSet::new();
+        let (mut type_, mut module) = (type_, module);
+
+        loop {
+            let Body::Referenced(name) = &type_.body else {
+                return false;
+            };
+
+            if name.contains('&') {
+                return true;
+            }
+
+            let Some(found) = self.lookup.at(module, Section::Type, name) else {
+                return false;
+            };
+
+            if !seen.insert(found) {
+                return false;
+            }
+
+            (type_, module) = (&self.modules[found.0].types[found.1].type_, found.0);
+        }
+    }
+
     /// Checks the elements of the constraints of a type, as told after
     /// `The constraint of 'T' in module 'M'`.
     fn check_constraints(
@@ -3815,9 +3965,31 @@ impl<'a> Values<'a> {
         place: &str,
     ) -> Result<(), String> {
         // The type of a field of a class is one of its own (Table 11),
-        // of which a constraint is most often a table constraint.
-        if matches!(&type_.body, Body::Referenced(name) if name.contains('&')) {
-            return Ok(());
+        // of which a constraint is most often a table constraint. That of a
+        // type field is an open type, which has a type constraint only
+        // (51.6, Table 11); of one of values, the forms of the type of the
+        // field are not held to the row of the object class field type.
+        if self.is_of_class_field(type_, at.scope) {
+            if let Ok(chain) = self.chain(type_, at.scope, dummies)
+                && matches!(chain.kind, Kind::Open)
+            {
+                for constraint in constraints {
+                    if let Constraint::ElementSetSpecs {
+                        root, additions, ..
+                    } = constraint
+                    {
+                        for set in std::iter::once(root).chain(additions) {
+                            open_type_forms(set)?;
+                        }
+                    }
+                }
+            }
+
+            // Only that of a field of values, written as such, is not
+            // looked into.
+            if matches!(&type_.body, Body::Referenced(name) if name.contains('&')) {
+                return Ok(());
+            }
         }
 
         let Ok(chain) = self.chain(type_, at.scope, dummies) else {
@@ -3939,8 +4111,12 @@ impl<'a> Values<'a> {
                     // of a range of an INTEGER integers, a name of which
                     // is one of an INTEGER (X.680 51.4.2).
                     let names_only = matches!(parent.kind, Kind::Integer(_));
+                    // Of a time type, the bounds are values of it (51.11 to
+                    // 51.13), as `DATE ("2000-01-01".."2020-12-31")`, and of
+                    // a REAL real numbers (51.4.2).
+                    let of_time = matches!(parent.kind, Kind::Time(_) | Kind::Real) && !in_alphabet;
 
-                    if in_alphabet || names_only {
+                    if in_alphabet || names_only || of_time {
                         for bound in [lower, upper] {
                             let bound = match bound.as_ref() {
                                 Value::Excluded(inner) => inner.as_ref(),
@@ -3982,7 +4158,7 @@ impl<'a> Values<'a> {
                     if let Constraint::ElementSetSpecs {
                         root, additions, ..
                     } = constraint.as_ref()
-                        && matches!(parent.kind, Kind::Text(_))
+                        && matches!(parent.kind, Kind::Text(_) | Kind::Time("ObjectDescriptor"))
                     {
                         for set in std::iter::once(root).chain(additions) {
                             self.check_set(set, parent, what, (module, dummies), true, told)?;
