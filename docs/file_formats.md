@@ -1009,10 +1009,22 @@ and the member then has to be there.
 | `SEQUENCE OF`, `SET OF` | a list | The items, with their values as this table says. |
 | any other | `Identifier` | The name, as text. |
 
+The compiler writes each default as the value itself, as the same
+value written in place is written: a reference to a value is followed
+to its end, through imports and at every depth in braces, an object
+identifier is the list of the numbers of its arcs, with the names X.660
+gives arcs, the numbers of `name(number)` and the arcs of a value of an
+OBJECT IDENTIFIER that comes first (X.680 32.3, 32.7, 32.8), a named bit
+and a named number are what they name, and a character string in braces
+is its text (X.680 41.8). One it can not resolve so, as a name imported
+from a module that is not given or a value of an open type, is an
+`UnsupportedValue`, and is told as a `NotRead`.
+
 The last row is that of a default given as a reference to a value
-that the compiler did not resolve, as an `OBJECT IDENTIFIER` by
-name. A value of the type is never equal to it, so the member is
-always encoded, and a member that is not there decodes to the name.
+that an earlier compiler did not resolve, as an `OBJECT IDENTIFIER`
+by name, which the compiler no longer writes. A value of the type is
+never equal to it, so the member is always encoded, and a member that is
+not there decodes to the name.
 
 A value is the default, and is left out, when it is equal to it. A
 `BIT STRING` is compared without the bits past its length, and, if it

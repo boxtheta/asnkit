@@ -499,6 +499,29 @@ security fixes.
 
 ### Fixed
 
+- A default that names a value, or has names in it, was written in the
+  `.asni` file as it was written, and no runtime could use it, in
+  silence: `DEFAULT v`, `DEFAULT { x v }`, `syntax : o` in a `CHARACTER
+  STRING`, a default of an `ENUMERATED`, a `SEQUENCE` or an `OBJECT
+  IDENTIFIER` by reference, decoded as the text of the name, and an
+  object identifier with names, as `{ iso standard 8571 }`, as a list of
+  names, which the runtime for Rust refused a member left out for. The
+  compiler writes each default as the value it is, in the form the same
+  value written in place has: references followed to their end, through
+  imports and at every depth in braces, an object identifier as the
+  numbers of its arcs, with the names X.660 gives arcs, the numbers of
+  `name(number)` and the arcs of a value of an OBJECT IDENTIFIER first
+  (X.680 32.3, 32.7, 32.8), named bits and named numbers as what they
+  name, and a character string in braces as its text (X.680 41.8). One
+  it can not resolve, as a name imported from a module that is not
+  given, a value of an open type or a form the parser does not read, as
+  `{ oid x(arc) }`, which was left out in silence, is written as a
+  default the runtimes do not use and told as a `NotRead`. The `.asni`
+  file of a specification with such a default changes, and so do the
+  encodings and decodings of such a member in every codec and runtime:
+  it is left out where it is equal to its default, and decoded as it
+  where it is not there.
+
 - `NULL DEFAULT NULL` had no default in any runtime, which took the
   `Null` of the default for none, and a member left out was a decode
   error, and one given was written: it is the value of the NULL, as the

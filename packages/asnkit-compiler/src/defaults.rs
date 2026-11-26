@@ -1,0 +1,590 @@
+// Copyright (c) 2025 BoxTheta
+//
+// SPDX-License-Identifier: Apache-2.0
+
+//! The defaults of members as a compiled specification holds them: each
+//! the value itself, in the form the same value written in place has
+//! (`docs/file_formats.md`, Defaults), and not a name for a runtime to
+//! take as its text. A reference to a value is followed to its end,
+//! through imports, at every depth in braces; an object identifier is
+//! its numbers, with the names X.660 gives arcs, the numbers of
+//! `name(number)` and the arcs of a value of an OBJECT IDENTIFIER that
+//! comes first (X.680 32.3, 32.7, 32.8); a named bit and a named number
+//! are what they name. What the compiler can not resolve so is written
+//! as an `UnsupportedValue`, which the runtimes take as no default.
+
+use super::{CHARACTER_STRING, Compiler, Section, binary_string_node, bit_string_default};
+use super::{is_restricted_string_type, octet_string_default};
+use crate::ast::*;
+use num_bigint::BigInt;
+
+/// How deep references to values, and values in braces, are followed in
+/// one another in a default, as the check of values does (`values.rs`).
+const DEPTH: usize = 256;
+
+/// How many parts of values the defaults of a specification are written
+/// with at most, in all: a value in braces that names another twice,
+/// which names another twice, is written in a size that doubles with each.
+pub(crate) const PARTS: usize = 1 << 22;
+
+/// Why a default is not written as a value.
+pub(crate) enum Unwritten {
+    /// It is not read, for the reason told.
+    NotRead(String),
+    /// It meets a limit, which is told.
+    Limit(String),
+}
+
+/// What a default is resolved with: how many parts may still be written
+/// in all.
+pub(crate) struct Budget {
+    pub(crate) parts: usize,
+}
+
+type Written = Result<Value, Unwritten>;
+
+fn not_read<T>(why: impl Into<String>) -> Result<T, Unwritten> {
+    Err(Unwritten::NotRead(why.into()))
+}
+
+impl Compiler {
+    /// The default `value` of a member of `type_`, of which names are
+    /// found in `type_module`, written in `module`.
+    pub(crate) fn written_default(
+        &self,
+        value: &Value,
+        type_: &Type,
+        type_module: usize,
+        module: usize,
+        budget: &mut Budget,
+    ) -> Written {
+        self.write_value(value, type_, type_module, module, budget, 0)
+    }
+
+    fn spend(&self, budget: &mut Budget) -> Result<(), Unwritten> {
+        match budget.parts.checked_sub(1) {
+            Some(left) => {
+                budget.parts = left;
+                Ok(())
+            }
+            None => Err(Unwritten::Limit(format!(
+                "the defaults of the specification are written with more than {PARTS} parts of \
+                 values, a limit of the compiler"
+            ))),
+        }
+    }
+
+    /// The value of a value assignment that `name` names from `module`,
+    /// followed to its end, and the module it is in: as the parser read
+    /// it, or an object identifier as it is written, of which the syntax
+    /// tree may have only the text.
+    fn named_value(&self, name: &str, module: usize) -> Result<(Value, usize), Unwritten> {
+        self.named_typed_value(name, module)
+            .map(|(value, _, m)| (value, m))
+    }
+
+    /// `named_value()`, with the type of the value assignment as it is
+    /// written, if it is not parameterized, by which the names in the value
+    /// are read, as the named numbers of `vsix T ::= six`.
+    fn named_typed_value(
+        &self,
+        name: &str,
+        module: usize,
+    ) -> Result<(Value, Option<Type>, usize), Unwritten> {
+        let found = self.lookup(Section::Values, name, module).map_err(|_| {
+            let from = self.modules[module]
+                .imports
+                .iter()
+                .find(|import| import.symbols.iter().any(|symbol| symbol == name));
+
+            Unwritten::NotRead(match from {
+                Some(import) => format!(
+                    "'{name}' is imported from module '{}', which is not given",
+                    import.module
+                ),
+                None => format!("'{name}' names no value that is given"),
+            })
+        })?;
+        // One at a time, each read by its own type: the end `value_end()`
+        // finds takes the item of an enumeration for a reference to a
+        // value of that name.
+        let (m, v) = found;
+        let assignment = &self.modules[m].values[v];
+        let value =
+            crate::values::written_value(&assignment.value, assignment.source.written.as_deref());
+
+        let type_ = match assignment.source.parameterized {
+            true => None,
+            false => assignment.source.type_.as_deref().cloned(),
+        };
+
+        Ok((value.into_owned(), type_, m))
+    }
+
+    fn write_value(
+        &self,
+        value: &Value,
+        type_: &Type,
+        type_module: usize,
+        module: usize,
+        budget: &mut Budget,
+        depth: usize,
+    ) -> Written {
+        if depth > DEPTH {
+            return Err(Unwritten::Limit(format!(
+                "it has values in values more than {DEPTH} levels deep, a limit of the compiler"
+            )));
+        }
+
+        self.spend(budget)?;
+
+        let (resolved, type_module) = self.resolve_type_and_module(type_, type_module);
+        let deeper = |this: &Self, value: &Value, type_: &Type, module, budget: &mut Budget| {
+            this.write_value(value, type_, type_module, module, budget, depth + 1)
+        };
+
+        // A value by reference, but an item of an enumeration and a named
+        // number, is the value it names (X.680 20.4, 19.6).
+        if let Value::Identifier(name) = value {
+            let is_own = match &resolved.body {
+                Body::Enumerated(items) => items
+                    .iter()
+                    .any(|item| matches!(item, EnumItem::Number(n) if &n.name == name)),
+                _ => false,
+            };
+
+            if is_own {
+                return Ok(value.clone());
+            }
+
+            if let Body::Integer(Some(numbers)) = &resolved.body
+                && let Some(number) = numbers.iter().find(|number| &number.name == name)
+            {
+                return deeper(self, &number.number, type_, type_module, budget);
+            }
+
+            if !self.is_followed(&resolved) {
+                return not_read(format!(
+                    "it names '{name}', and its type is not one the compiler follows"
+                ));
+            }
+
+            // Read by its own type, of which it is a value as the checks of
+            // values tell, and written as a value of this one.
+            let (found, own, m) = self.named_typed_value(name, module)?;
+
+            return match own {
+                Some(own) => self.write_value(&found, &own, m, m, budget, depth + 1),
+                None => deeper(self, &found, type_, m, budget),
+            };
+        }
+
+        match &resolved.body {
+            Body::Builtin(name) if name == "OBJECT IDENTIFIER" || name == "RELATIVE-OID" => {
+                // Two components, a name and a number or a value, are read
+                // as a value of a SEQUENCE of one member, as the checks of
+                // values read it.
+                let pair;
+                let components = match value {
+                    Value::List(components) => components,
+                    Value::SequenceValue(members) if members.len() == 1 => {
+                        let (name, component) = &members[0];
+
+                        pair = [Value::Identifier(name.clone()), component.clone()];
+                        &pair[..]
+                    }
+                    Value::SequenceValue(_) | Value::NamedValue(..) => {
+                        return not_read("it is not an object identifier the compiler reads");
+                    }
+                    _ => return as_it_is(value),
+                };
+
+                let arcs = self.arcs(
+                    components,
+                    module,
+                    name == "RELATIVE-OID",
+                    budget,
+                    depth + 1,
+                )?;
+
+                Ok(Value::List(arcs))
+            }
+            Body::Builtin(name) if name == "OCTET STRING" => {
+                Ok(octet_string_default(value).unwrap_or_else(|| value.clone()))
+            }
+            Body::BitString(named_bits) => {
+                match bit_string_default(value, named_bits.as_deref().unwrap_or(&[])) {
+                    Some((bytes, number_of_bits)) => Ok(binary_string_node(&bytes, number_of_bits)),
+                    None => as_it_is(value),
+                }
+            }
+            Body::Builtin(name) if name == "CHARACTER STRING" => {
+                deeper(self, value, &CHARACTER_STRING, type_module, budget)
+            }
+            Body::Builtin(name) if is_restricted_string_type(name) => match value {
+                Value::List(items) => {
+                    let text = self.characters(items, type_, type_module, module, budget, depth)?;
+
+                    Ok(Value::Str(text))
+                }
+                _ => as_it_is(value),
+            },
+            Body::Builtin(name) if is_time_type(name) => as_it_is(value),
+            Body::Builtin(name) if matches!(name.as_str(), "BOOLEAN" | "NULL" | "REAL") => {
+                as_it_is(value)
+            }
+            Body::Integer(_) | Body::Enumerated(_) => as_it_is(value),
+            Body::Sequence(items) | Body::Set(items) => {
+                let Value::SequenceValue(members) = value else {
+                    return as_it_is(value);
+                };
+                let mut written = Vec::with_capacity(members.len());
+
+                for (name, inner) in members {
+                    let Some(member) = member_named(items, name) else {
+                        return not_read(format!(
+                            "it has '{name}', which is not a member of its type"
+                        ));
+                    };
+                    let member_module = member.source.module.unwrap_or(type_module);
+
+                    written.push((
+                        name.clone(),
+                        self.write_value(
+                            inner,
+                            &member.type_,
+                            member_module,
+                            module,
+                            budget,
+                            depth + 1,
+                        )?,
+                    ));
+                }
+
+                Ok(Value::SequenceValue(written))
+            }
+            Body::Choice(items) => {
+                let Value::NamedValue(name, inner) = value else {
+                    return as_it_is(value);
+                };
+                let Some(member) = member_named(items, name) else {
+                    return not_read(format!(
+                        "it has '{name}', which is not an alternative of its type"
+                    ));
+                };
+                let member_module = member.source.module.unwrap_or(type_module);
+
+                Ok(Value::NamedValue(
+                    name.clone(),
+                    Box::new(self.write_value(
+                        inner,
+                        &member.type_,
+                        member_module,
+                        module,
+                        budget,
+                        depth + 1,
+                    )?),
+                ))
+            }
+            Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
+                // Of elements given with their names, the values (X.680
+                // 26.3, 28.3).
+                let items: Vec<&Value> = match value {
+                    Value::List(items) => items.iter().collect(),
+                    Value::SequenceValue(items) => items.iter().map(|(_, item)| item).collect(),
+                    _ => return as_it_is(value),
+                };
+                let mut written = Vec::with_capacity(items.len());
+
+                for item in items {
+                    written.push(deeper(self, item, element, module, budget)?);
+                }
+
+                Ok(Value::List(written))
+            }
+            // What is not followed, as an open type, is written as it is,
+            // but a name in it, which may be a reference to a value.
+            _ => as_it_is(value),
+        }
+    }
+
+    /// The text of a restricted character string given in braces (X.680
+    /// 41.8): a quadruple of a group, a plane, a row and a cell, a tuple
+    /// of a column and a row (41.12, 41.14), or a list of strings, of
+    /// those and of values of the type by reference (41.11), which the
+    /// checks of values have found to be such.
+    fn characters(
+        &self,
+        items: &[Value],
+        type_: &Type,
+        type_module: usize,
+        module: usize,
+        budget: &mut Budget,
+        depth: usize,
+    ) -> Result<String, Unwritten> {
+        fn character(items: &[Value]) -> Option<char> {
+            let numbers: Vec<u32> = items
+                .iter()
+                .map(|item| match item {
+                    Value::Number(number) => number.as_u64().and_then(|n| u32::try_from(n).ok()),
+                    _ => None,
+                })
+                .collect::<Option<_>>()?;
+            let code = match numbers.as_slice() {
+                [group, plane, row, cell]
+                    if *group < 128 && [plane, row, cell].iter().all(|n| **n < 256) =>
+                {
+                    (group << 24) | (plane << 16) | (row << 8) | cell
+                }
+                [column, row] if *column < 8 && *row < 16 => column * 16 + row,
+                _ => return None,
+            };
+
+            char::from_u32(code)
+        }
+
+        let unread = || not_read("it is a character string in braces the compiler does not read");
+
+        if items.iter().all(|item| matches!(item, Value::Number(_))) {
+            return match character(items) {
+                Some(c) => Ok(c.to_string()),
+                None => unread(),
+            };
+        }
+
+        let mut text = String::new();
+
+        for item in items {
+            self.spend(budget)?;
+
+            match item {
+                Value::Str(part) => text.push_str(part),
+                Value::List(inner) => match character(inner) {
+                    Some(c) => text.push(c),
+                    None => return unread(),
+                },
+                Value::Identifier(_) => {
+                    match self.write_value(item, type_, type_module, module, budget, depth + 1)? {
+                        Value::Str(part) => text.push_str(&part),
+                        _ => return unread(),
+                    }
+                }
+                _ => return unread(),
+            }
+        }
+
+        Ok(text)
+    }
+
+    /// Whether the compiler follows a type the resolver ends in, to tell
+    /// what a name in a value of it is.
+    fn is_followed(&self, type_: &Type) -> bool {
+        match &type_.body {
+            Body::Builtin(name) => {
+                matches!(
+                    name.as_str(),
+                    "BOOLEAN"
+                        | "NULL"
+                        | "REAL"
+                        | "OCTET STRING"
+                        | "OBJECT IDENTIFIER"
+                        | "RELATIVE-OID"
+                        | "CHARACTER STRING"
+                ) || is_restricted_string_type(name)
+                    || is_time_type(name)
+            }
+            Body::Referenced(_) | Body::AnyDefinedBy(..) => false,
+            _ => true,
+        }
+    }
+
+    /// The numbers of the arcs of an object identifier, or a relative one,
+    /// of its components as written (X.680 32.3, 33.3).
+    fn arcs(
+        &self,
+        components: &[Value],
+        module: usize,
+        relative: bool,
+        budget: &mut Budget,
+        depth: usize,
+    ) -> Result<Vec<Value>, Unwritten> {
+        if depth > DEPTH {
+            return Err(Unwritten::Limit(format!(
+                "it has values in values more than {DEPTH} levels deep, a limit of the compiler"
+            )));
+        }
+
+        let mut arcs: Vec<Value> = Vec::with_capacity(components.len());
+        // The arcs from the root as numbers, while they are known, to find
+        // a name X.660 gives one beneath them.
+        let mut path: Option<Vec<BigInt>> = (!relative).then(Vec::new);
+
+        for (at, component) in components.iter().enumerate() {
+            self.spend(budget)?;
+
+            let arc = match component {
+                Value::Number(_) => component.clone(),
+                // The number of `name(number)`, of which the name is not
+                // looked at (X.680 32.3).
+                Value::NamedValue(_, number) => match number.as_ref() {
+                    Value::Number(_) => number.as_ref().clone(),
+                    Value::Identifier(name) => self.arc_number(name, module, depth)?,
+                    _ => return not_read("it has an arc the compiler does not read"),
+                },
+                // A name X.660 gives an arc, before a value of that name
+                // (X.680 32.7, 32.8).
+                Value::Identifier(name)
+                    if let Some(known) = path.as_deref()
+                        && let Some(arc) = crate::values::x660_arc(known, name) =>
+                {
+                    Value::int(i64::from(arc))
+                }
+                // The arcs of a value of an OBJECT IDENTIFIER first, or of a
+                // RELATIVE-OID anywhere in one (X.680 32.3, 33.3).
+                Value::Identifier(name) => {
+                    let (found, m) = self.plain_value(name, module, depth)?;
+
+                    match found {
+                        Value::Number(_) => found,
+                        Value::List(inner) if at == 0 || relative => {
+                            let inner = self.arcs(&inner, m, relative, budget, depth + 1)?;
+
+                            path = match (&path, at) {
+                                (Some(_), 0) => numbers_of(&inner),
+                                _ => None,
+                            };
+                            arcs.extend(inner);
+                            continue;
+                        }
+                        _ => {
+                            return not_read(format!(
+                                "it has '{name}', which is not a number nor arcs the compiler reads"
+                            ));
+                        }
+                    }
+                }
+                _ => return not_read("it has an arc the compiler does not read"),
+            };
+
+            path = match (path, &arc) {
+                (Some(mut known), Value::Number(number)) => match number.as_u64() {
+                    Some(number) => {
+                        known.push(BigInt::from(number));
+                        Some(known)
+                    }
+                    None => None,
+                },
+                _ => None,
+            };
+            arcs.push(arc);
+        }
+
+        Ok(arcs)
+    }
+
+    /// The value `name` names, past the values that name another, each
+    /// one of an OBJECT IDENTIFIER, a RELATIVE-OID or an INTEGER, of which a
+    /// name is no item of an enumeration.
+    fn plain_value(
+        &self,
+        name: &str,
+        module: usize,
+        depth: usize,
+    ) -> Result<(Value, usize), Unwritten> {
+        let mut current = self.named_value(name, module)?;
+
+        for _ in depth..DEPTH {
+            let (Value::Identifier(next), m) = &current else {
+                return Ok(current);
+            };
+
+            current = self.named_value(next, *m)?;
+        }
+
+        Err(Unwritten::Limit(format!(
+            "it has values in values more than {DEPTH} levels deep, a limit of the compiler"
+        )))
+    }
+
+    /// The number of an arc given by a reference to an INTEGER.
+    fn arc_number(&self, name: &str, module: usize, depth: usize) -> Result<Value, Unwritten> {
+        match self.plain_value(name, module, depth)? {
+            (number @ Value::Number(_), _) => Ok(number),
+            _ => not_read(format!("'{name}' is not a number the compiler reads")),
+        }
+    }
+}
+
+/// The numbers of arcs, if each is a number of 64 bits at most.
+fn numbers_of(arcs: &[Value]) -> Option<Vec<BigInt>> {
+    arcs.iter()
+        .map(|arc| match arc {
+            Value::Number(number) => number.as_u64().map(BigInt::from),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The member of a SEQUENCE, a SET or a CHOICE of that name, in its
+/// extension additions too.
+fn member_named<'t>(items: &'t [MemberItem], name: &str) -> Option<&'t Member> {
+    items.iter().find_map(|item| match item {
+        MemberItem::Member(member) if member.name == name => Some(member),
+        MemberItem::Group(group) => member_named(group, name),
+        _ => None,
+    })
+}
+
+fn is_time_type(name: &str) -> bool {
+    matches!(
+        name,
+        "UTCTime"
+            | "GeneralizedTime"
+            | "DATE"
+            | "TIME-OF-DAY"
+            | "DATE-TIME"
+            | "DURATION"
+            | "TIME"
+            | "ObjectDescriptor"
+    )
+}
+
+/// A value of a form the compiler does not look into, as it is, if it has
+/// no name in it, which may be a reference to a value.
+fn as_it_is(value: &Value) -> Written {
+    if has_open_value(value) {
+        return not_read(
+            "it has a value of an open type, as T : v, which the runtimes do not take in a default",
+        );
+    }
+
+    match has_names(value) {
+        true => not_read("it has a name in it of which the compiler can not tell the value"),
+        false => Ok(value.clone()),
+    }
+}
+
+/// Whether a value has a value of an open type in it, its type and its
+/// value, which the parser reads as a value of a CHOICE of an alternative
+/// named as a type (X.681 14.6).
+fn has_open_value(value: &Value) -> bool {
+    match value {
+        Value::NamedValue(name, inner) => {
+            name.starts_with(|c: char| c.is_ascii_uppercase()) || has_open_value(inner)
+        }
+        Value::List(items) => items.iter().any(has_open_value),
+        Value::SequenceValue(members) => members.iter().any(|(_, inner)| has_open_value(inner)),
+        _ => false,
+    }
+}
+
+/// Whether a value has a name in it, which may be a reference to a value.
+fn has_names(value: &Value) -> bool {
+    match value {
+        Value::Identifier(_) => true,
+        Value::List(items) => items.iter().any(has_names),
+        Value::NamedValue(_, inner) => has_names(inner),
+        Value::SequenceValue(members) => members.iter().any(|(_, inner)| has_names(inner)),
+        _ => false,
+    }
+}

@@ -3783,7 +3783,10 @@ fn associated_chain<'a>(chain: &Chain<'a>) -> Chain<'a> {
 /// as an `UnsupportedValue` but of a NULL, and the components of an
 /// OBJECT IDENTIFIER the parser did not read, as `{ 1 -2 }`, so that what
 /// is surely not a value of its type is told.
-fn written_value<'v>(value: &'v Value, written: Option<&str>) -> std::borrow::Cow<'v, Value> {
+pub(crate) fn written_value<'v>(
+    value: &'v Value,
+    written: Option<&str>,
+) -> std::borrow::Cow<'v, Value> {
     use std::borrow::Cow;
 
     if !matches!(value, Value::UnsupportedValue) {

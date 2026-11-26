@@ -224,6 +224,8 @@ fn the_kind_of_a_warning_is_matched_without_its_text() {
         [
             WarningKind::RecursiveType,
             WarningKind::NotRead,
+            // That the default is compiled as one the runtimes do not use.
+            WarningKind::NotRead,
             WarningKind::UnknownObject
         ],
         "{warnings:?}"

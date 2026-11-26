@@ -774,14 +774,32 @@ impl Compiler {
     /// its text, an `UnsupportedValue`, which the runtimes load and take
     /// as no default, and tells each as a `NotRead`: no node that only a
     /// syntax tree may hold is written into an `.asni` file.
+    ///
+    /// Before that, each default is written as the value it is, with the
+    /// references in it followed (`defaults.rs`); one that can not be is
+    /// made an `UnsupportedValue` too, and told as a `NotRead`, or as a
+    /// `LimitReached` if it meets a limit of the compiler. Those of a
+    /// parameterized type, which is not written, are left as they are.
     pub fn leave_out_unread_defaults(&mut self) -> Vec<Warning> {
         let mut warnings = Vec::new();
+        let mut budget = super::defaults::Budget {
+            parts: super::defaults::PARTS,
+        };
 
         for m in 0..self.modules.len() {
-            let mut types = std::mem::take(&mut self.modules[m].types);
+            // The types stay where they are, as the defaults name them.
+            let mut types = self.modules[m].types.clone();
 
             for assignment in types.iter_mut() {
-                self.unread_defaults(&mut assignment.type_, &assignment.name, m, &mut warnings);
+                let resolve = assignment.type_.common.parameters.is_none();
+
+                self.unread_defaults(
+                    &mut assignment.type_,
+                    &assignment.name,
+                    m,
+                    &mut warnings,
+                    resolve.then_some(&mut budget),
+                );
             }
 
             self.modules[m].types = types;
@@ -796,6 +814,7 @@ impl Compiler {
         path: &str,
         module: usize,
         warnings: &mut Vec<Warning>,
+        mut budget: Option<&mut super::defaults::Budget>,
     ) {
         match &mut type_.body {
             Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
@@ -816,6 +835,59 @@ impl Compiler {
 
                 for member in members {
                     let path = format!("{path}.{}", member.name);
+                    let member_module = member.source.module.unwrap_or(module);
+
+                    if let Some(default) = member.default.as_mut()
+                        && let Some(budget) = budget.as_deref_mut()
+                    {
+                        // An object identifier of which the syntax tree has
+                        // only the text, read as the checks of values read it.
+                        let read =
+                            crate::values::written_value(default, member.source.written.as_deref())
+                                .into_owned();
+                        let written = match read {
+                            Value::UnsupportedValue if member.source.written.is_some() => {
+                                Err(super::defaults::Unwritten::NotRead(
+                                    "it is written in a form the parser does not read".to_string(),
+                                ))
+                            }
+                            _ => self.written_default(
+                                &read,
+                                &member.type_,
+                                member_module,
+                                member_module,
+                                budget,
+                            ),
+                        };
+                        let module_name = &self.modules[member_module].name;
+                        let place = self.place(member.location);
+
+                        match written {
+                            Ok(value) => *default = value,
+                            Err(super::defaults::Unwritten::NotRead(why)) => {
+                                *default = Value::UnsupportedValue;
+                                warnings.push(Warning {
+                                    kind: crate::NOT_READ.to_string(),
+                                    message: format!(
+                                        "The default of '{path}' in module '{module_name}' is not \
+                                         read: {why}; it is compiled as a default the runtimes do \
+                                         not use, as if the member had none{place}."
+                                    ),
+                                });
+                            }
+                            Err(super::defaults::Unwritten::Limit(why)) => {
+                                *default = Value::UnsupportedValue;
+                                warnings.push(Warning {
+                                    kind: crate::LIMIT_REACHED.to_string(),
+                                    message: format!(
+                                        "The default of '{path}' in module '{module_name}' meets a \
+                                         limit of the compiler: {why}; it is compiled as a default \
+                                         the runtimes do not use, as if the member had none{place}."
+                                    ),
+                                });
+                            }
+                        }
+                    }
 
                     if let Some(default) = member.default.as_mut()
                         && !is_compiled_value(default)
@@ -833,15 +905,21 @@ impl Compiler {
                         });
                     }
 
-                    self.unread_defaults(&mut member.type_, &path, module, warnings);
+                    self.unread_defaults(
+                        &mut member.type_,
+                        &path,
+                        member_module,
+                        warnings,
+                        budget.as_deref_mut(),
+                    );
                 }
             }
             Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
-                self.unread_defaults(element, &format!("{path}[]"), module, warnings)
+                self.unread_defaults(element, &format!("{path}[]"), module, warnings, budget)
             }
             Body::AnyDefinedBy(_, choices) => {
                 for (_, choice) in choices.iter_mut() {
-                    self.unread_defaults(choice, path, module, warnings);
+                    self.unread_defaults(choice, path, module, warnings, budget.as_deref_mut());
                 }
             }
             _ => {}

@@ -28,6 +28,9 @@ pub mod any_defined_by;
 
 #[path = "checks.rs"]
 mod checks;
+
+#[path = "defaults.rs"]
+mod defaults;
 pub(crate) use checks::cycles;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

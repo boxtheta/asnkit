@@ -1361,7 +1361,8 @@ fn a_number_beyond_what_asnkit_holds_is_an_error_that_names_the_limit() {
 
 /// A value the compiler can not check, as one imported from a module
 /// that is not given, is told as a `NotRead`, as in an object: once for
-/// each module not given, with how many more there are.
+/// each module not given, with how many more there are. A default so is
+/// then compiled as one the runtimes do not use, which is told of each.
 #[test]
 fn a_value_that_can_not_be_checked_is_told() {
     let compiled = compile_to_asni_with_warnings(
@@ -1380,13 +1381,27 @@ fn a_value_that_can_not_be_checked_is_told() {
 
     assert_eq!(
         told,
-        [(
-            "NotRead",
-            "The default of 'S.a' in module 'M' is not read: value 'v' is imported from module \
+        [
+            (
+                "NotRead",
+                "The default of 'S.a' in module 'M' is not read: value 'v' is imported from module \
              'Elsewhere', which is not given; it is not checked, nor is what else is of that \
              module, at line 3, column 18. 2 more names imported from module 'Elsewhere' are not \
              read, which are not told."
-        )]
+            ),
+            (
+                "NotRead",
+                "The default of 'S.a' in module 'M' is not read: 'v' is imported from module \
+             'Elsewhere', which is not given; it is compiled as a default the runtimes do not \
+             use, as if the member had none, at line 3, column 18."
+            ),
+            (
+                "NotRead",
+                "The default of 'S.b' in module 'M' is not read: 'w' is imported from module \
+             'Elsewhere', which is not given; it is compiled as a default the runtimes do not \
+             use, as if the member had none, at line 3, column 39."
+            )
+        ]
     );
 }
 
