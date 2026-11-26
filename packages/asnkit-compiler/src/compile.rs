@@ -15,6 +15,8 @@
 
 use crate::ast::*;
 use serde_json::Value as Json;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 pub type CompileResult<T> = Result<T, String>;
 
@@ -377,49 +379,296 @@ fn members_ref(type_: &Type) -> Option<&Vec<MemberItem>> {
 // ----------------------------------------------------------------------
 // COMPONENTS OF
 
+/// How many members `COMPONENTS OF` takes in, in all the types of a
+/// specification, at most: as `COMPONENTS OF` in a type in a type takes
+/// in what it takes in, a few types may take in more members than there
+/// is memory for, as each of twenty types `A2 ::= SEQUENCE { x SEQUENCE {
+/// COMPONENTS OF A1 }, y SEQUENCE { COMPONENTS OF A1 } }` taking in two of
+/// the one before it take in a million.
+pub(crate) const TAKEN_IN: usize = 1 << 16;
+
+/// The root members of a type, with what `COMPONENTS OF` in them takes
+/// in, and how many members they are, with those in their types.
+type Root = (Rc<Vec<MemberItem>>, usize);
+
+/// What `COMPONENTS OF` takes in of each type, taken in once.
+#[derive(Default)]
+pub(crate) struct Taking {
+    /// The root members of each type taken in already, by its module and
+    /// its place, with what `COMPONENTS OF` in them takes in, and how many
+    /// members they are, with those in their types.
+    taken: HashMap<(usize, usize), Root>,
+    /// Those being taken in, of which one met again takes `COMPONENTS OF`
+    /// itself.
+    taking: HashSet<(usize, usize)>,
+    /// How many members have been taken in, in all, with those in their
+    /// types.
+    count: usize,
+    /// How many types given actual parameters are taken in one another.
+    depth: usize,
+}
+
 impl Compiler {
-    fn expand_members(
+    /// The members of a SEQUENCE, a SET or a CHOICE with what each
+    /// `COMPONENTS OF` in them takes in, and so in the types of the
+    /// members, in their types and in the elements of a SEQUENCE OF or a
+    /// SET OF, as written in `module`: the root members of the type it
+    /// names (X.680 25.5), with the actual parameters it is given, each
+    /// name looked up in the module it is written in.
+    fn take_in_items(
         &self,
-        members: &[MemberItem],
+        items: &[MemberItem],
         module: usize,
+        taking: &mut Taking,
     ) -> CompileResult<Vec<MemberItem>> {
         let mut expanded = Vec::new();
 
-        for member in members {
-            if let MemberItem::ComponentsOf(name) = member {
-                let (m, t) = self.lookup_type(name, module)?;
-                let inner = members_ref(&self.modules[m].types[t].type_)
-                    .cloned()
-                    .unwrap_or_default();
-                let inner = self.expand_members(&inner, m)?;
+        for item in items {
+            match item {
+                MemberItem::Member(member) => {
+                    let mut member = member.clone();
 
-                for item in inner {
-                    if matches!(item, MemberItem::ExtensionMarker) {
-                        break;
+                    self.take_in_type(&mut member.type_, module, taking)?;
+                    expanded.push(MemberItem::Member(member));
+                }
+                MemberItem::Group(group) => expanded.push(MemberItem::Group(
+                    self.take_in_items(group, module, taking)?,
+                )),
+                MemberItem::ExtensionMarker => expanded.push(MemberItem::ExtensionMarker),
+                MemberItem::ComponentsOf(type_) => {
+                    let (root, m, size) = self.root_of(type_, module, taking)?;
+
+                    taking.count += size;
+
+                    if taking.count > TAKEN_IN {
+                        return Err(format!(
+                            "The types of the specification take in more than {TAKEN_IN} members \
+                             by COMPONENTS OF, in one another, which is a limit of the compiler, \
+                             at COMPONENTS OF '{}' in module '{}'",
+                            type_.type_name(),
+                            self.modules[module].name
+                        ));
                     }
 
-                    expanded.push(item);
+                    for item in root.iter() {
+                        let mut item = item.clone();
+
+                        // What is taken in from another module has its names
+                        // looked up there.
+                        if m != module {
+                            self.of_module(&mut item, m);
+                        }
+
+                        expanded.push(item);
+                    }
                 }
-            } else {
-                expanded.push(member.clone());
             }
         }
 
         Ok(expanded)
     }
 
-    fn pre_process_components_of(&mut self, module: usize) -> CompileResult<()> {
+    /// Gives a member taken in from module `m`, or the members of a group,
+    /// the module they are written in, if anything in them is found by
+    /// name: a type, a value, or what `COMPONENTS OF` takes in.
+    fn of_module(&self, item: &mut MemberItem, m: usize) {
+        match item {
+            MemberItem::Member(member) => {
+                let tree = member.type_.to_tree().to_string();
+                let names = tree.contains("\"ReferencedType\"")
+                    || tree.contains("\"Identifier\"")
+                    || (!matches!(member.type_.body, Body::Enumerated(_))
+                        && member.default.as_ref().is_some_and(|default| {
+                            default.to_tree().to_string().contains("\"Identifier\"")
+                        }));
+
+                if names && member.type_.common.module_name.is_none() {
+                    member.type_.common.module_name = Some(self.modules[m].name.clone());
+                }
+            }
+            MemberItem::Group(group) => {
+                for inner in group.iter_mut() {
+                    self.of_module(inner, m);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `take_in_items()` of the members of a type, and of the types in it.
+    fn take_in_type(
+        &self,
+        type_: &mut Type,
+        module: usize,
+        taking: &mut Taking,
+    ) -> CompileResult<()> {
+        if let Some(members) = members_of(type_) {
+            if members.iter().any(has_components_of) {
+                *members = self.take_in_items(members, module, taking)?;
+            }
+        } else if let Body::SequenceOf(element, _) | Body::SetOf(element, _) = &mut type_.body {
+            self.take_in_type(element, module, taking)?;
+        }
+
+        Ok(())
+    }
+
+    /// The root members of the type that `COMPONENTS OF type_` names as
+    /// seen from `module`, with what `COMPONENTS OF` in them takes in, and
+    /// the module they are written in, and how many members they are, with
+    /// those in their types.
+    fn root_of(
+        &self,
+        type_: &Type,
+        module: usize,
+        taking: &mut Taking,
+    ) -> CompileResult<(Rc<Vec<MemberItem>>, usize, usize)> {
+        let root = |items: &[MemberItem]| -> Vec<MemberItem> {
+            items
+                .iter()
+                .take_while(|item| !matches!(item, MemberItem::ExtensionMarker))
+                .cloned()
+                .collect()
+        };
+
+        // With its actual parameters, as the type is given them.
+        if type_.common.actual_parameters.is_some() {
+            if taking.depth >= crate::grammar::DEPTH {
+                return Err(format!(
+                    "Type '{}' in module '{}' is taken in by COMPONENTS OF with actual \
+                     parameters more than {} levels deep.",
+                    type_.type_name(),
+                    self.modules[module].name,
+                    crate::grammar::DEPTH
+                ));
+            }
+
+            let mut given = type_.clone();
+
+            self.parameterization_step_1_type(&mut given, &type_.type_name(), module, 0)?;
+
+            let m = match &given.common.module_name {
+                Some(name) => self.module_index(name).unwrap_or(module),
+                None => module,
+            };
+            let items = root(members_ref(&given).map(Vec::as_slice).unwrap_or_default());
+
+            taking.depth += 1;
+            let taken = self.take_in_items(&items, m, taking);
+            taking.depth -= 1;
+
+            let taken = taken?;
+            let size = members_in(&taken);
+
+            return Ok((Rc::new(taken), m, size));
+        }
+
+        let (m, t) = self.lookup_type(&type_.type_name(), module)?;
+
+        if let Some((taken, size)) = taking.taken.get(&(m, t)) {
+            return Ok((taken.clone(), m, *size));
+        }
+
+        if !taking.taking.insert((m, t)) {
+            return Err(format!(
+                "Type '{}' in module '{}' takes COMPONENTS OF itself, in a type in it.",
+                self.modules[m].types[t].name, self.modules[m].name
+            ));
+        }
+
+        let found = &self.modules[m].types[t].type_;
+        let items = root(members_ref(found).map(Vec::as_slice).unwrap_or_default());
+        let taken = Rc::new(self.take_in_items(&items, m, taking)?);
+        let size = members_in(&taken);
+
+        taking.taking.remove(&(m, t));
+        taking.taken.insert((m, t), (taken.clone(), size));
+
+        Ok((taken, m, size))
+    }
+
+    /// Takes in what each `COMPONENTS OF` of the types of a module takes
+    /// in, and of the types of the fields of its classes, at any depth,
+    /// as `COMPONENTS OF` is never in what is compiled.
+    fn pre_process_components_of(&mut self, module: usize, count: &mut usize) -> CompileResult<()> {
+        // What is taken in of a type is as it is now, which may be before
+        // or after its own module is worked on.
+        let mut taking = Taking {
+            count: *count,
+            ..Taking::default()
+        };
+
         for index in 0..self.modules[module].types.len() {
             let mut type_ = self.modules[module].types[index].type_.clone();
 
-            if let Some(members) = members_ref(&type_).cloned() {
-                let expanded = self.expand_members(&members, module)?;
-                *members_of(&mut type_).unwrap() = expanded;
+            if has_components_of_in(&type_) {
+                let assignment = &self.modules[module].types[index];
+
+                self.take_in_type(&mut type_, module, &mut taking)
+                    .map_err(|error| self.in_type(error, &assignment.name, assignment.location))?;
                 self.modules[module].types[index].type_ = type_;
             }
         }
 
+        for class in 0..self.modules[module].object_classes.len() {
+            for field in 0..self.modules[module].object_classes[class].fields.len() {
+                let mut type_ = self.modules[module].object_classes[class].fields[field]
+                    .type_
+                    .clone();
+
+                if has_components_of_in(&type_) {
+                    self.take_in_type(&mut type_, module, &mut taking)?;
+                    self.modules[module].object_classes[class].fields[field].type_ = type_;
+                }
+            }
+        }
+
+        *count = taking.count;
+
         Ok(())
+    }
+}
+
+/// How many members there are in `items`, with those of groups and those
+/// in their types, at any depth.
+fn members_in(items: &[MemberItem]) -> usize {
+    fn in_type(type_: &Type) -> usize {
+        match &type_.body {
+            Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => members_in(items),
+            Body::SequenceOf(element, _) | Body::SetOf(element, _) => in_type(element),
+            _ => 0,
+        }
+    }
+
+    items
+        .iter()
+        .map(|item| match item {
+            MemberItem::Member(member) => 1 + in_type(&member.type_),
+            MemberItem::Group(group) => members_in(group),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Whether an item of members is `COMPONENTS OF`, or has one in its
+/// type, or in a member of it.
+fn has_components_of(item: &MemberItem) -> bool {
+    match item {
+        MemberItem::ComponentsOf(_) => true,
+        MemberItem::Member(member) => has_components_of_in(&member.type_),
+        MemberItem::Group(group) => group.iter().any(has_components_of),
+        MemberItem::ExtensionMarker => false,
+    }
+}
+
+/// Whether a type has `COMPONENTS OF` in it, at any depth.
+pub(crate) fn has_components_of_in(type_: &Type) -> bool {
+    match &type_.body {
+        Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+            items.iter().any(has_components_of)
+        }
+        Body::SequenceOf(element, _) | Body::SetOf(element, _) => has_components_of_in(element),
+        _ => false,
     }
 }
 
@@ -899,6 +1148,7 @@ pub(crate) fn has_actual_parameters(type_: &Type) -> bool {
         Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
             items.iter().any(|item| match item {
                 MemberItem::Member(member) => has_actual_parameters(&member.type_),
+                MemberItem::ComponentsOf(type_) => type_.common.actual_parameters.is_some(),
                 MemberItem::Group(group) => group.iter().any(|item| {
                     matches!(item, MemberItem::Member(member) if has_actual_parameters(&member.type_))
                 }),
@@ -1767,23 +2017,24 @@ impl Compiler {
         self.drop_object_fields()?;
         self.check_definitions()?;
 
-        for module in 0..self.modules.len() {
-            self.pre_process_components_of(module)?;
-            self.pre_process_extensibility_implied(module);
-            self.pre_process_tags(module)?;
-            self.pre_process_defaults(module);
-        }
-
-        self.check_member_names()?;
-
         // Whether a type is given actual parameters, of which what it is
-        // with them is checked.
+        // with them is checked, or takes COMPONENTS OF one.
         let instances = self.modules.iter().any(|module| {
             module
                 .types
                 .iter()
                 .any(|assignment| has_actual_parameters(&assignment.type_))
         });
+        let mut taken_in = 0;
+
+        for module in 0..self.modules.len() {
+            self.pre_process_components_of(module, &mut taken_in)?;
+            self.pre_process_extensibility_implied(module);
+            self.pre_process_tags(module)?;
+            self.pre_process_defaults(module);
+        }
+
+        self.check_member_names()?;
 
         for module in 0..self.modules.len() {
             self.parameterization_step_1(module)?;

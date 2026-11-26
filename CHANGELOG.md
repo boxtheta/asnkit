@@ -100,6 +100,11 @@ security fixes.
   reference, are checked 256 levels deep, and what is deeper is told as
   a `LimitReached`. The README of `asnkit-compiler` tells every limit
   of the compiler.
+- The types of a specification take in at most 65 536 members by
+  `COMPONENTS OF`, with those in the types of the members: more is an
+  error that names the limit, as each of twenty types that take in two
+  of the one before them in their members take in a million, more than
+  there is memory for.
 - `asnkit-compiler` works on a thread of its own, with 64 MiB of stack,
   so that a caller needs no more than a thread of 2 MiB has, but in
   WebAssembly. Ways of values or types that each name the next are
@@ -305,6 +310,9 @@ security fixes.
     and `RawValue` have `parameters`, their dummy parameters, and the
     last three `actual_parameters`, those their class is given.
   - `ObjectField::new()` makes an `ObjectField`, which is as it was.
+  - `MemberItem::ComponentsOf` has the type `COMPONENTS OF` names, with
+    the actual parameters it is given, where it had its name only. The
+    syntax tree has its name, as it had.
 - `.asnst`: `ObjectClassAssignment`, `ObjectAssignment` and
   `ObjectSetAssignment` have `parameters = null` last in their fields,
   the dummy parameters of a parameterized class, object or set, as a
@@ -322,6 +330,32 @@ security fixes.
   where it is written, where it was read from a copy of its text.
 
 ### Fixed
+
+- `COMPONENTS OF` in a type in a type, as `A ::= SEQUENCE { m SEQUENCE {
+  COMPONENTS OF B, x INTEGER } }`, was left as it was written in what
+  was compiled, where `.asni` files never have it, and neither the
+  runtime for Rust nor that for Python loaded the file. It is taken in
+  at any depth, in the types of members, of the elements of a `SEQUENCE
+  OF` or a `SET OF` and of the fields of classes, and what each type
+  takes in is taken in once. What it takes in from another module has
+  its names looked up there: in `D ::= SEQUENCE { COMPONENTS OF A }`,
+  where `A` of another module has members of its types, or such a
+  `COMPONENTS OF B` in a member, they were looked up in the module of
+  `D`, which took in another `B`, or was refused, as `Type 'C' not found`
+  or with two members of one name that it did not have. A member taken
+  in so has the module it is written in where something in it is
+  found by name. `COMPONENTS OF` a type given actual parameters, as
+  `COMPONENTS OF P {INTEGER}`, takes in the members of the type with
+  them, where it took those of `P` with the dummy parameters looked up
+  as types of the module; a value of it is checked once it is given
+  them. A type that takes `COMPONENTS OF` itself in a type in it, as
+  `A ::= SEQUENCE { x SEQUENCE { COMPONENTS OF A } }`, is an error that
+  says so, where the compiler ran out of memory. Types that take in one
+  another in their members, as `A2 ::= SEQUENCE { x SEQUENCE {
+  COMPONENTS OF A1 }, y SEQUENCE { COMPONENTS OF A1 } }`, were checked
+  in time that doubled with each of them: what they take in is taken
+  in once, and has a limit (see below). No `.asni` file of the tests,
+  the examples or the published modules of the review changes.
 
 - A dummy value in a `DEFAULT` of a parameterized type, as
   `R {INTEGER:dflt} ::= SEQUENCE { a INTEGER DEFAULT dflt }`, was not

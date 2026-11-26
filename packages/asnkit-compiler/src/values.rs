@@ -600,9 +600,10 @@ pub(crate) fn type_description(written: &Type, kind: &Kind) -> String {
 }
 
 /// The members of a SEQUENCE, a SET or a CHOICE, with the groups and
-/// `COMPONENTS OF` opened, each with whether it is an extension
-/// addition, or `None` if a type of `COMPONENTS OF` is not followed.
-type Members<'a> = Vec<(&'a ast::Member, bool)>;
+/// `COMPONENTS OF` opened, each with whether it is an extension addition
+/// and the module it is written in, where the names in its type are
+/// found, or `None` if a type of `COMPONENTS OF` is not followed.
+type Members<'a> = Vec<(&'a ast::Member, bool, usize)>;
 
 /// A type followed to what it is, or why it is not.
 type Followed<'a> = Result<Rc<Chain<'a>>, Problem>;
@@ -1688,7 +1689,8 @@ impl<'a> Values<'a> {
                         "its type has COMPONENTS OF a type that is not followed".to_string(),
                     ));
                 };
-                let Some((member, _)) = members.iter().find(|(member, _)| &member.name == name)
+                let Some((member, _, member_module)) =
+                    members.iter().find(|(member, ..)| &member.name == name)
                 else {
                     return Err(Problem::NotOfType(
                         notation(value),
@@ -1700,7 +1702,7 @@ impl<'a> Values<'a> {
                     value,
                     (name, inner),
                     module,
-                    (&member.type_, chain.module),
+                    (&member.type_, *member_module),
                     dummies,
                 )?;
 
@@ -2022,17 +2024,22 @@ impl<'a> Values<'a> {
 
         for item in items {
             match item {
-                MemberItem::Member(member) => members.push((member, addition)),
+                MemberItem::Member(member) => members.push((member, addition, module)),
                 MemberItem::Group(group) => {
                     for inner in group {
                         if let MemberItem::Member(member) = inner {
-                            members.push((member, true));
+                            members.push((member, true, module));
                         }
                     }
                 }
                 MemberItem::ExtensionMarker => addition = !addition,
-                MemberItem::ComponentsOf(name) => {
-                    let (m, t) = self.lookup.at(module, Section::Type, name)?;
+                // Of a type given actual parameters, what it takes in is
+                // checked once it is given them (`check_instances()`).
+                MemberItem::ComponentsOf(type_) if type_.common.actual_parameters.is_some() => {
+                    return None;
+                }
+                MemberItem::ComponentsOf(type_) => {
+                    let (m, t) = self.lookup.at(module, Section::Type, &type_.type_name())?;
 
                     if !seen.insert((m, t)) {
                         return None;
@@ -2052,7 +2059,9 @@ impl<'a> Values<'a> {
 
                             for item in root {
                                 match item {
-                                    MemberItem::Member(member) => members.push((member, addition)),
+                                    MemberItem::Member(member) => {
+                                        members.push((member, addition, m))
+                                    }
                                     MemberItem::ComponentsOf(_) => {
                                         self.add_members(
                                             std::slice::from_ref(item),
@@ -2095,7 +2104,7 @@ impl<'a> Values<'a> {
         let places: HashMap<&str, usize> = members
             .iter()
             .enumerate()
-            .map(|(at, (member, _))| (member.name.as_str(), at))
+            .map(|(at, (member, ..))| (member.name.as_str(), at))
             .collect();
         let mut seen: HashSet<&str> = HashSet::new();
         // The member given last, and its place among those of the type.
@@ -2123,18 +2132,18 @@ impl<'a> Values<'a> {
 
             last = Some((name, at));
 
-            let (member, _) = members[at];
+            let (member, _, member_module) = members[at];
 
             self.inner(
                 value,
                 (name, inner),
                 module,
-                (&member.type_, type_module),
+                (&member.type_, member_module),
                 dummies,
             )?;
         }
 
-        for (member, addition) in &members {
+        for (member, addition, _) in &members {
             if !addition
                 && !member.optional
                 && member.default.is_none()

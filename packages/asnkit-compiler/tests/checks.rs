@@ -346,3 +346,172 @@ fn two_members_of_one_name_are_an_error() {
         .is_ok()
     );
 }
+
+/// The members of the compiled type `name` of module `module` of
+/// `input`, by their names, with those of the types of the members in
+/// braces, as `m{b x}`.
+fn compiled_members(input: &Input, module: &str, name: &str) -> String {
+    fn names(type_: &serde_json::Value) -> String {
+        // [15, [0, members...]], each [4, name, type, ...]
+        let Some(members) = type_.get(1).and_then(|members| members.as_array()) else {
+            return String::new();
+        };
+
+        members[1..]
+            .iter()
+            .map(|member| {
+                let inner = match member[2][0].as_u64() {
+                    Some(15..=17) => format!("{{{}}}", names(&member[2])),
+                    Some(18 | 19) => format!("[{}]", names(&member[2][1])),
+                    _ => String::new(),
+                };
+
+                format!("{}{inner}", member[1].as_str().unwrap_or("?"))
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    let nodes = compile(input).unwrap_or_else(|error| panic!("{error}"));
+    let modules = nodes[1].as_array().unwrap();
+    let found = modules[1..]
+        .iter()
+        .find(|node| node[1] == module)
+        .and_then(|node| {
+            node[2].as_array().unwrap()[1..]
+                .iter()
+                .find(|t| t[1] == name)
+        })
+        .unwrap_or_else(|| panic!("no {module}.{name} in {nodes}"));
+
+    names(&found[2])
+}
+
+/// What COMPONENTS OF takes in is taken in at any depth, once for each
+/// type, with the names in it looked up in the module it is written in
+/// and with the actual parameters it is given (X.680 25.5, X.683 9). One
+/// in a type in a type was left in what was compiled, which no runtime
+/// loads; one of another module had its names looked up in the module
+/// that took it in, which gave other members, or refused the module; one
+/// of a parameterized type was taken without its actual parameters.
+#[test]
+fn components_of_takes_in_the_members_of_the_type_it_names_where_it_is() {
+    let two = |m1: &str, m2: &str| {
+        Input::String(format!(
+            "M1 DEFINITIONS ::= BEGIN\nIMPORTS A FROM M2;\n{m1}\nEND\n\
+             M2 DEFINITIONS ::= BEGIN\n{m2}\nEND\n"
+        ))
+    };
+
+    // Of another module, in a type in a type, where M1 has a B of its own:
+    // a false error of two members named x, and in what was compiled B of
+    // M1, which made the members y and x.
+    let input = two(
+        "B ::= SEQUENCE { x INTEGER }\nD ::= SEQUENCE { COMPONENTS OF A }",
+        "A ::= SEQUENCE { m SEQUENCE { COMPONENTS OF B, x INTEGER } }\nB ::= SEQUENCE { b INTEGER }",
+    );
+
+    assert_eq!(compiled_members(&input, "M1", "D"), "m{b x}");
+
+    // The types of the members are those of the module they are written
+    // in, which M1 did not have.
+    let input = two(
+        "B ::= SEQUENCE { y INTEGER }\nD ::= SEQUENCE { COMPONENTS OF A, d A }",
+        "A ::= SEQUENCE { m B, n C, o INTEGER (0..max) DEFAULT max }\n\
+         B ::= SEQUENCE { b INTEGER }\nC ::= BOOLEAN\nmax INTEGER ::= 3",
+    );
+    let nodes = compile(&input).unwrap().to_string();
+
+    assert_eq!(compiled_members(&input, "M1", "D"), "m n o d");
+    assert!(
+        nodes.contains(r#"[4,"m",[11,"B",null,null,null,null,null,null,null,null,null,"M2"]]"#)
+            && nodes.contains(r#"[4,"o",[12,null,null,null,[0,[6,0,3]]"#),
+        "{nodes}"
+    );
+
+    // In a module of its own, in a type in a type, and in an element.
+    let input = module(
+        "B ::= SEQUENCE { b INTEGER, ..., c INTEGER }\n\
+         A ::= SEQUENCE { m SEQUENCE { COMPONENTS OF B, x INTEGER }, \
+         l SEQUENCE OF SET { COMPONENTS OF B } }",
+    );
+
+    assert_eq!(compiled_members(&input, "Foo", "A"), "m{b x} l[b]");
+
+    // With its actual parameters: the dummy T is INTEGER, and not the
+    // type T of the module.
+    let input = module(
+        "P {X} ::= SEQUENCE { a X }\nS ::= SEQUENCE { COMPONENTS OF P {INTEGER}, b BOOLEAN }\n\
+         T ::= SEQUENCE { s S DEFAULT { a 1, b TRUE } }\nQ {T} ::= SEQUENCE { a T }\n\
+         R ::= SEQUENCE { COMPONENTS OF Q {BOOLEAN} }",
+    );
+
+    assert_eq!(compiled_members(&input, "Foo", "S"), "a b");
+    assert_eq!(compiled_members(&input, "Foo", "R"), "a");
+    assert!(
+        error_of(
+            "P {X} ::= SEQUENCE { a X }\nS ::= SEQUENCE { COMPONENTS OF P {INTEGER}, b BOOLEAN }\n\
+             T ::= SEQUENCE { s S DEFAULT { a TRUE, b TRUE } }"
+        )
+        .starts_with("The default of 'T.s' in module 'Foo' is { a TRUE, b TRUE }, which has TRUE"),
+    );
+
+    // The runtime for Rust loads each.
+    for input in [
+        input,
+        module("B ::= SEQUENCE { b INTEGER }\nA ::= SEQUENCE { m SEQUENCE { COMPONENTS OF B } }"),
+    ] {
+        let asni = asnkit_compiler::compile_to_asni(&input).unwrap();
+
+        asnkitrt::runtime::Specification::from_asni(
+            &asni,
+            &asnkitrt::container::Checks::default(),
+            asnkitrt::runtime::Options::new(asnkitrt::types::Codec::Der),
+        )
+        .unwrap();
+    }
+
+    // Itself, in a type in it, which ran out of memory.
+    assert_eq!(
+        error_of("A ::= SEQUENCE { x SEQUENCE { COMPONENTS OF A } }"),
+        "Type 'A' in module 'Foo' takes COMPONENTS OF itself, in a type in it, in type 'A', at \
+         line 2, column 1."
+    );
+}
+
+/// What COMPONENTS OF takes in is taken in once for each type: twelve
+/// types that each take in two of the one before them, in types of their
+/// members, are compiled, and more meet the limit of the members taken
+/// in, which is an error that names it, where it took time that doubled
+/// with each type, and memory with it once taken in at any depth.
+#[test]
+fn components_of_in_one_another_is_taken_in_once_and_has_a_limit() {
+    let fan = |count: usize| {
+        let mut types = String::from("A0 ::= SEQUENCE { a INTEGER OPTIONAL }\n");
+
+        for i in 1..count {
+            types += &format!(
+                "A{i} ::= SEQUENCE {{ x SEQUENCE {{ COMPONENTS OF A{} }}, \
+                 y SEQUENCE {{ COMPONENTS OF A{} }} }}\n",
+                i - 1,
+                i - 1
+            );
+        }
+
+        module(&types)
+    };
+
+    assert!(compile(&fan(12)).is_ok());
+
+    for count in [16, 40, 400] {
+        let error = compile(&fan(count)).unwrap_err();
+
+        assert!(
+            error.message.starts_with(
+                "The types of the specification take in more than 65536 members by COMPONENTS \
+                 OF, in one another, which is a limit of the compiler"
+            ),
+            "{count}: {error}"
+        );
+    }
+}

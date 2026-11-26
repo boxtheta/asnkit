@@ -377,8 +377,8 @@ impl Compiler {
 
             if let Body::Sequence(items) | Body::Set(items) | Body::Choice(items) = &type_.body {
                 for item in items {
-                    if let MemberItem::ComponentsOf(name) = item {
-                        if let Ok(target) = self.lookup_type(name, m) {
+                    if let MemberItem::ComponentsOf(type_) = item {
+                        if let Ok(target) = self.lookup_type(&type_.type_name(), m) {
                             components[id].push(assignments.id(target));
                         }
                     }
@@ -703,16 +703,9 @@ impl Compiler {
             _ => return Ok(()),
         };
 
-        // What COMPONENTS OF takes in, where it can be told: of a dummy
-        // parameter it can not, and that type is checked once given.
-        let expanded = match items
-            .iter()
-            .any(|i| matches!(i, MemberItem::ComponentsOf(_)))
-        {
-            true => self.expand_members(items, module).ok(),
-            false => None,
-        };
-        let members = members_with_place(expanded.as_deref().unwrap_or(items));
+        // With what COMPONENTS OF takes in, at any depth, which is taken
+        // in already, each type once.
+        let members = members_with_place(items);
         let mut seen = std::collections::HashSet::new();
 
         for (member, _) in &members {

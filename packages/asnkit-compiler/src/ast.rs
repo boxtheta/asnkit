@@ -651,7 +651,9 @@ pub enum EnumItem {
 #[derive(Debug, Clone, PartialEq)]
 pub enum MemberItem {
     Member(Member),
-    ComponentsOf(String),
+    /// `COMPONENTS OF` a type, by its name, with the actual parameters it
+    /// is given.
+    ComponentsOf(Box<Type>),
     ExtensionMarker,
     Group(Vec<MemberItem>),
 }
@@ -810,7 +812,10 @@ impl MemberItem {
                     ("pragmas", pragmas(&member.pragmas)),
                 ],
             ),
-            MemberItem::ComponentsOf(name) => node("ComponentsOf", vec![("type_name", text(name))]),
+            MemberItem::ComponentsOf(type_) => node(
+                "ComponentsOf",
+                vec![("type_name", text(&type_.type_name()))],
+            ),
             MemberItem::ExtensionMarker => node("ExtensionMarker", vec![]),
             MemberItem::Group(members) => node(
                 "ExtensionAdditionGroup",

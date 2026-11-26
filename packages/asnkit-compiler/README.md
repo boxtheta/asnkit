@@ -73,6 +73,12 @@ crash:
 - Values in values, in braces and by reference, as `a S ::= { b }` and
   `b S ::= { c }`, are checked 256 levels deep. A value deeper than
   that is not checked, which is told as a `LimitReached`.
+- `COMPONENTS OF` takes in 65 536 members at most, in all the types of
+  a specification, with those in the types of the members it takes in.
+  More is an error, `The types of the specification take in more than
+  65536 members by COMPONENTS OF`, with the place of the type. Types
+  that take in two of the one before them in their members take in a
+  number that doubles with each type, more than there is memory for.
 - Objects in objects are followed 64 levels deep, and two types are
   compared 64 levels deep.
 - The object sets of a specification have 1 048 576 objects in all at

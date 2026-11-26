@@ -1795,7 +1795,7 @@ fn component_type(i: &mut Input) -> R<MemberItem> {
         let type_ = commit(parse_type(i))?;
 
         return match type_.body {
-            Body::Referenced(name) | Body::Builtin(name) => Ok(MemberItem::ComponentsOf(name)),
+            Body::Referenced(_) | Body::Builtin(_) => Ok(MemberItem::ComponentsOf(Box::new(type_))),
             _ => Ok(MemberItem::ExtensionMarker),
         };
     }
