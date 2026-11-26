@@ -674,6 +674,10 @@ impl Compiler {
                             self.of_module(&mut item, m);
                         }
 
+                        // As it is written: of its tags, not those automatic
+                        // tagging gave it in its type (X.680 25.10 NOTE 3).
+                        as_taken_in(&mut item);
+
                         for name in member_names_at_top(&item) {
                             twice |= !names.insert(name);
                         }
@@ -1112,6 +1116,25 @@ fn into_of(type_: &Type) -> &'static str {
     }
 }
 
+/// A member, or the members of a group, as `COMPONENTS OF` takes it in:
+/// marked so, and without the tag that automatic tagging gave it in the
+/// type it is taken from, as a copy of it is the member as it is written
+/// (X.680 25.10 NOTE 3), whatever was done of that type before.
+fn as_taken_in(item: &mut MemberItem) {
+    match item {
+        MemberItem::Member(member) => {
+            member.source.taken_in = true;
+
+            if member.source.automatic {
+                member.source.automatic = false;
+                member.type_.common.tag = None;
+            }
+        }
+        MemberItem::Group(group) => group.iter_mut().for_each(as_taken_in),
+        _ => {}
+    }
+}
+
 /// The names of a member, or of the members of a group.
 fn member_names_at_top(item: &MemberItem) -> Vec<String> {
     match item {
@@ -1298,6 +1321,25 @@ impl Compiler {
         Ok(())
     }
 
+    /// Whether a tag written on a type is explicit or implicit, in a
+    /// module of the tagging `module_tags` (X.680 31.2.7).
+    fn tag_mode(&self, type_: &Type, tag: &Tag, module_tags: &str, module: usize) -> String {
+        if let Some(mode) = &tag.mode {
+            return mode.clone();
+        }
+
+        let mut inner = type_.clone();
+
+        inner.common.tag = None;
+
+        match module_tags {
+            "IMPLICIT" | "AUTOMATIC" if !self.is_untagged_choice_or_open_type(&inner, module) => {
+                "IMPLICIT".to_string()
+            }
+            _ => "EXPLICIT".to_string(),
+        }
+    }
+
     fn pre_process_tags_members(
         &self,
         members: &mut [MemberItem],
@@ -1310,19 +1352,20 @@ impl Compiler {
         // the tags are worked out then. Automatic tags are given after what
         // is taken in is (X.680 25.4), the tags of which are given already
         // then, and can not be told from those written.
-        if let Some(MemberItem::ComponentsOf(taken)) = members.iter().find(|item| {
+        // What is written of a dummy type is marked so, as its tag is
+        // explicit (X.680 31.2.7 c), which is told once the type is given
+        // its actual parameters, of which the names are no longer there.
+        if members.iter().any(|item| {
             matches!(item, MemberItem::ComponentsOf(taken)
                 if taken.common.actual_parameters.is_none()
                     && parameters.contains(&taken.type_name()))
         }) {
-            if module_tags == "AUTOMATIC" {
-                return Err(format!(
-                    "COMPONENTS OF the dummy parameter '{}' in a module of AUTOMATIC TAGS is not \
-                     read, a limit of asnkit, as the tags of what it takes in are given before \
-                     it is: give the type a parameter of its own in a module of EXPLICIT or \
-                     IMPLICIT TAGS",
-                    taken.type_name()
-                ));
+            for item in members.iter_mut() {
+                if let MemberItem::Member(member) = item
+                    && parameters.contains(&member.type_.type_name())
+                {
+                    member.source.dummy_typed = true;
+                }
             }
 
             return Ok(());
@@ -1345,28 +1388,68 @@ impl Compiler {
             }
         }
 
-        // Add tag number to all members if AUTOMATIC TAGS are selected
-        // and no member is tagged.
+        // Automatic tagging is selected if no member written in the list
+        // has a tag (X.680 25.3): one taken in by COMPONENTS OF does not
+        // keep it from it (25.4 NOTE), nor does one automatic tagging gave.
         let mut number: Option<i64> = None;
 
-        if module_tags == "AUTOMATIC" && !flat.iter().any(|m| m.type_.common.tag.is_some()) {
+        if module_tags == "AUTOMATIC"
+            && !flat
+                .iter()
+                .any(|m| m.type_.common.tag.is_some() && !m.source.taken_in && !m.source.automatic)
+        {
             number = Some(0);
         }
 
         for member in flat {
             let module = member.source.module.unwrap_or(module);
+            // A member taken in from another module is tagged as that module
+            // tags (31.2.7), but for the tag automatic tagging gives it here.
+            let own_tags = match member.source.module {
+                Some(own) => self.modules[own]
+                    .tags
+                    .clone()
+                    .unwrap_or_else(|| "EXPLICIT".to_string()),
+                None => module_tags.to_string(),
+            };
 
             if let Some(n) = number {
-                let tag = member.type_.common.tag.get_or_insert(Tag {
+                // Implicit, but of a choice type, an open type or a dummy
+                // type (25.10 NOTE 1, 31.2.7 c); of one taken in with a tag
+                // of its own, which the automatic tag replaces, as that tag
+                // is.
+                let mode = match member.type_.common.tag.as_ref() {
+                    Some(written) if member.source.taken_in && !member.source.automatic => {
+                        Some(self.tag_mode(&member.type_, written, &own_tags, module))
+                    }
+                    _ => {
+                        let mut inner = member.type_.clone();
+
+                        inner.common.tag = None;
+
+                        let explicit = member.source.dummy_typed
+                            || parameters.contains(&member.type_.type_name())
+                            || self.is_untagged_choice_or_open_type(&inner, module);
+
+                        Some(if explicit { "EXPLICIT" } else { "IMPLICIT" }.to_string())
+                    }
+                };
+
+                member.type_.common.tag = Some(Tag {
                     number: Value::int(n),
                     tag_class: None,
-                    mode: None,
+                    mode,
                 });
-                tag.number = Value::int(n);
+                member.source.automatic = true;
                 number = Some(n + 1);
+            } else if member.source.dummy_typed
+                && let Some(tag) = member.type_.common.tag.as_mut()
+                && tag.mode.is_none()
+            {
+                tag.mode = Some("EXPLICIT".to_string());
             }
 
-            self.pre_process_tags_type(&mut member.type_, module_tags, module, parameters)?;
+            self.pre_process_tags_type(&mut member.type_, &own_tags, module, parameters)?;
         }
 
         Ok(())

@@ -499,6 +499,24 @@ security fixes.
 
 ### Fixed
 
+- The members `COMPONENTS OF` takes in were tagged as the module that
+  takes them in tags, and as the module they are written in had tagged
+  them already or not, so that the encoding of such a type changed with
+  the order of the files given: a member `a [5] BOOLEAN` of a module of
+  `IMPLICIT TAGS`, taken into one of `EXPLICIT TAGS`, was tagged
+  explicitly; and of a module of `AUTOMATIC TAGS` taking in the members
+  of a type of another, those members, given automatic tags in their own
+  type if that module came first, were taken for members written with
+  tags, so that the list was given none. A member taken in is the member
+  as it is written (X.680 25.10 NOTE 3), its tag is explicit or implicit
+  as the module it is written in has it (31.2.7), only a tag written in
+  the list keeps automatic tagging from it (25.3, 25.4 NOTE), and a tag
+  automatic tagging gives is implicit but of a choice type, an open type
+  or a dummy type (25.10 NOTE 1), whatever the order of the files. And
+  so `COMPONENTS OF` a dummy parameter in a module of `AUTOMATIC TAGS`,
+  which was an error in every case, compiles, and is tagged as if what
+  it takes in were written out.
+
 - `COMPONENTS OF` took in what X.680 does not let it: an `INTEGER`, a
   `CHOICE` or a `SET` into a `SEQUENCE`, a `SEQUENCE` into a `SET`, also
   as the type given for a dummy parameter, in silence. It takes in a
@@ -640,10 +658,7 @@ security fixes.
   SEQUENCE { m SEQUENCE { COMPONENTS OF T, z BOOLEAN } }`, was a false
   error, `Type 'T' not found`, as at base. It takes in the members of the
   type given for `T`, looked up where it is given, once the type is
-  given its actual parameters. In a module of `AUTOMATIC TAGS`, where
-  automatic tags are given after what is taken in is (X.680 25.4), and
-  the tags of that are given before it is, it is an error that says so, a
-  limit of asnkit.
+  given its actual parameters, in a module of `AUTOMATIC TAGS` too.
 
 - `COMPONENTS OF A`, where `A` is a sequence type by reference, as `A ::=
   B`, with a tag or a constraint of its own, which are ignored, or given

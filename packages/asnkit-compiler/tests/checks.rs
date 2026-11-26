@@ -531,9 +531,7 @@ fn components_of_a_type_by_reference_takes_in_its_members() {
 /// `COMPONENTS OF` a dummy parameter takes in the members of the type
 /// given for it, once the type is given its actual parameters, at the top
 /// and in a type in a type, which was a false error, `Type 'T' not found`,
-/// at base too. In a module of AUTOMATIC TAGS, of which the tags of what
-/// is taken in would be given before it is, it is an error that says so,
-/// a limit of asnkit.
+/// at base too, and in a module of AUTOMATIC TAGS, which was an error.
 #[test]
 fn components_of_a_dummy_parameter_takes_in_the_type_given() {
     let types = "P {T} ::= SEQUENCE { m SEQUENCE { COMPONENTS OF T, z BOOLEAN } }\n\
@@ -548,14 +546,9 @@ fn components_of_a_dummy_parameter_takes_in_the_type_given() {
         assert_eq!(compiled_members(&input, "Foo", "R"), "a b z", "{tags}");
     }
 
-    assert!(
-        error_of(types).starts_with(
-            "COMPONENTS OF the dummy parameter 'T' in a module of AUTOMATIC TAGS is not read, a \
-             limit of asnkit"
-        ),
-        "{}",
-        error_of(types)
-    );
+    // In a module of AUTOMATIC TAGS, which was an error, the members are
+    // given automatic tags once taken in (tests/tagging.rs).
+    assert_eq!(compiled_members(&module(types), "Foo", "S"), "m{a b z}");
     // A type that takes in itself given other actual parameters, at each
     // level, which overflowed the stack once what is taken in at the
     // top was taken in again as the type was given them, meets the limit

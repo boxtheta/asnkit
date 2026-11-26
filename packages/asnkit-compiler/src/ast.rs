@@ -215,6 +215,17 @@ pub struct Source {
     /// Whether a value assignment is parameterized, which the syntax
     /// tree does not tell.
     pub(crate) parameterized: bool,
+    /// Of a member, whether `COMPONENTS OF` took it in, which does not keep
+    /// automatic tagging from the list it is taken into (X.680 25.4 NOTE).
+    pub(crate) taken_in: bool,
+    /// Of a member, whether its tag was given it by automatic tagging, and
+    /// not written, which a copy of it taken in does not have (25.10 NOTE
+    /// 3).
+    pub(crate) automatic: bool,
+    /// Of a member, whether its type was written as a dummy parameter, of
+    /// which a tag is explicit (X.680 31.2.7 c) once the type is given its
+    /// actual parameters.
+    pub(crate) dummy_typed: bool,
     /// The value of a value assignment or of a `DEFAULT` of a member, as
     /// it is written, of which the tree may have an `UnsupportedValue`.
     pub(crate) written: Option<String>,
