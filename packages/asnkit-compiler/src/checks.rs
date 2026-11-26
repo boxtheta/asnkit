@@ -739,3 +739,113 @@ impl Compiler {
         Ok(())
     }
 }
+
+// ----------------------------------------------------------------------
+// What only a syntax tree may hold
+
+/// Whether a value is one that a compiled specification may hold, which
+/// the runtimes read as a value: not an object, an object set, an object
+/// left as its text, a type or a constraint, which only a syntax tree
+/// holds.
+fn is_compiled_value(value: &Value) -> bool {
+    match value {
+        Value::Number(_)
+        | Value::Bool(_)
+        | Value::Str(_)
+        | Value::Identifier(_)
+        | Value::BinaryString(_)
+        | Value::HexString(_)
+        | Value::Null
+        | Value::PlusInfinity
+        | Value::MinusInfinity
+        | Value::NotANumber
+        | Value::UnsupportedValue
+        | Value::Min
+        | Value::Max => true,
+        Value::List(items) => items.iter().all(is_compiled_value),
+        Value::NamedValue(_, inner) => is_compiled_value(inner),
+        Value::SequenceValue(members) => members.iter().all(|(_, inner)| is_compiled_value(inner)),
+        _ => false,
+    }
+}
+
+impl Compiler {
+    /// Makes each default of a member that is not a value a compiled
+    /// specification may hold, as an object or a value in braces left as
+    /// its text, an `UnsupportedValue`, which the runtimes load and take
+    /// as no default, and tells each as a `NotRead`: no node that only a
+    /// syntax tree may hold is written into an `.asni` file.
+    pub fn leave_out_unread_defaults(&mut self) -> Vec<Warning> {
+        let mut warnings = Vec::new();
+
+        for m in 0..self.modules.len() {
+            let mut types = std::mem::take(&mut self.modules[m].types);
+
+            for assignment in types.iter_mut() {
+                self.unread_defaults(&mut assignment.type_, &assignment.name, m, &mut warnings);
+            }
+
+            self.modules[m].types = types;
+        }
+
+        warnings
+    }
+
+    fn unread_defaults(
+        &self,
+        type_: &mut Type,
+        path: &str,
+        module: usize,
+        warnings: &mut Vec<Warning>,
+    ) {
+        match &mut type_.body {
+            Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+                let mut members: Vec<&mut Member> = Vec::new();
+
+                for item in items.iter_mut() {
+                    match item {
+                        MemberItem::Member(member) => members.push(member),
+                        MemberItem::Group(group) => {
+                            members.extend(group.iter_mut().filter_map(|inner| match inner {
+                                MemberItem::Member(member) => Some(member),
+                                _ => None,
+                            }))
+                        }
+                        _ => {}
+                    }
+                }
+
+                for member in members {
+                    let path = format!("{path}.{}", member.name);
+
+                    if let Some(default) = member.default.as_mut()
+                        && !is_compiled_value(default)
+                    {
+                        *default = Value::UnsupportedValue;
+                        warnings.push(Warning {
+                            kind: crate::NOT_READ.to_string(),
+                            message: format!(
+                                "The default of '{path}' in module '{}' is not read: it is not a \
+                                 value the compiler reads, and it is compiled as a default the \
+                                 runtimes do not use, as if the member had none{}.",
+                                self.modules[module].name,
+                                self.place(member.location)
+                            ),
+                        });
+                    }
+
+                    self.unread_defaults(&mut member.type_, &path, module, warnings);
+                }
+            }
+            Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
+                self.unread_defaults(element, &format!("{path}[]"), module, warnings)
+            }
+            Body::AnyDefinedBy(_, choices) => {
+                for (_, choice) in choices.iter_mut() {
+                    self.unread_defaults(choice, path, module, warnings);
+                }
+            }
+            _ => {}
+        }
+    }
+}

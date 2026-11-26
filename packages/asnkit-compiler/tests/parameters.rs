@@ -70,3 +70,131 @@ fn a_dummy_parameter_is_not_what_the_module_names_so() {
 
     assert_eq!(x[0][4], json!(3), "{x:?}");
 }
+
+/// Whether a compiled specification, in the compact form of the nodes,
+/// has a node of a kind that only a syntax tree may hold: an object (47),
+/// a field of one (48), an object left as its text (49) or an object set
+/// (50), which a runtime does not load.
+fn has_tree_node(node: &Value) -> bool {
+    match node {
+        Value::Array(items) => match items.first() {
+            // A list: what is in it.
+            Some(Value::Number(kind)) if kind.as_u64() == Some(0) => {
+                items[1..].iter().any(has_tree_node)
+            }
+            Some(Value::Number(kind)) => {
+                matches!(kind.as_u64(), Some(47..=50)) || items[1..].iter().any(has_tree_node)
+            }
+            _ => items.iter().any(has_tree_node),
+        },
+        _ => false,
+    }
+}
+
+/// An actual value in braces is read by its governor, the type given for
+/// it where that is a dummy, as a default written so is (X.683 8.3, 9.2),
+/// where it was left as the text of an object, which the runtime for Rust
+/// refused the whole file for. What is not of the type is an error, and
+/// what is not read is told, and compiled as a default no runtime uses.
+#[test]
+fn a_value_in_braces_given_for_a_dummy_value_is_read_by_its_governor() {
+    let q = "Q {T, T:d} ::= SEQUENCE { a T DEFAULT d }\nR ::= SEQUENCE { i INTEGER }\n\
+             P {INTEGER:n, R:r} ::= SEQUENCE { a R DEFAULT r, b INTEGER DEFAULT n }\n";
+
+    for (given, written) in [
+        (
+            "OBJECT IDENTIFIER, { 1 2 }",
+            "OBJECT IDENTIFIER DEFAULT { 1 2 }",
+        ),
+        (
+            "REAL, { mantissa 1, base 2, exponent 0 }",
+            "REAL DEFAULT { mantissa 1, base 2, exponent 0 }",
+        ),
+        ("R, { i 1 }", "R DEFAULT { i 1 }"),
+        (
+            "SEQUENCE OF INTEGER, { 1, 2 }",
+            "SEQUENCE OF INTEGER DEFAULT { 1, 2 }",
+        ),
+        (
+            "BIT STRING { x(1) }, { x }",
+            "BIT STRING { x(1) } DEFAULT { x }",
+        ),
+    ] {
+        let body = format!("{q}X ::= Q {{{given}}}\nW ::= SEQUENCE {{ a {written} }}");
+
+        // The default, where the tag differs: of a dummy type, it is
+        // explicit (X.680 31.2.7).
+        assert_eq!(
+            members(&body, "X")[0][4],
+            members(&body, "W")[0][4],
+            "{given}"
+        );
+    }
+
+    let body = format!("{q}V ::= P {{3, {{ i 4 }}}}\nOther ::= INTEGER");
+    let v = members(&body, "V");
+
+    assert_eq!(v[0][4], json!([30, [0, [29, "i", 4]]]), "{v:?}");
+    assert_eq!(v[1][4], json!(3), "{v:?}");
+
+    // The runtime for Rust loads the file, and uses the other types.
+    let asni = asnkit_compiler::compile_to_asni(&module(&body)).unwrap();
+    let spec = asnkitrt::runtime::Specification::from_asni(
+        &asni,
+        &asnkitrt::container::Checks::default(),
+        asnkitrt::runtime::Options::new(asnkitrt::types::Codec::Der),
+    )
+    .unwrap();
+
+    assert_eq!(
+        spec.encode("Other", &asnkitrt::value::Value::Integer(5))
+            .unwrap(),
+        [2, 1, 5]
+    );
+
+    // Not of the type.
+    for given in ["INTEGER, { 1 2 }", "OCTET STRING, { a 1 }", "REAL, { 1 2 }"] {
+        let error = compile(&module(&format!("{q}X ::= Q {{{given}}}"))).unwrap_err();
+
+        assert!(
+            error
+                .message
+                .contains("The default of 'X.a' in module 'M' is {")
+                && error.message.contains("given actual parameters in 'X'"),
+            "{given}: {error}"
+        );
+    }
+
+    // Not read: told, and no node of a syntax tree is compiled.
+    for given in [
+        "OBJECT IDENTIFIER, { 1 , }",
+        "INTEGER, { a | b }",
+        "INTEGER, { &a 1 }",
+    ] {
+        let input = module(&format!("{q}X ::= Q {{{given}}}"));
+        let compiled = asnkit_compiler::compile_to_asni_with_warnings(
+            &input,
+            &asnkit_compiler::CompileOptions::default(),
+        )
+        .unwrap();
+
+        assert!(
+            compiled
+                .warnings
+                .iter()
+                .any(|warning| warning.kind == asnkit_compiler::NOT_READ
+                    && warning
+                        .message
+                        .starts_with("The default of 'X.a' in module 'M'")),
+            "{given}: {:?}",
+            compiled.warnings
+        );
+        assert!(!has_tree_node(&compile(&input).unwrap()), "{given}");
+        asnkitrt::runtime::Specification::from_asni(
+            &compiled.asni,
+            &asnkitrt::container::Checks::default(),
+            asnkitrt::runtime::Options::new(asnkitrt::types::Codec::Der),
+        )
+        .unwrap_or_else(|error| panic!("{given}: {error}"));
+    }
+}

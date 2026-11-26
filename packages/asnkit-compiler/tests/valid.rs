@@ -156,8 +156,16 @@ fn the_valid_modules_compile() {
                 );
             }
             None => {
-                if let Err(error) = compiled {
-                    panic!("{name}: {}", error.message);
+                let compiled = compiled.unwrap_or_else(|error| panic!("{name}: {}", error.message));
+
+                // The runtime for Rust loads what is compiled: it has no
+                // node that only a syntax tree may hold.
+                if let Err(error) = asnkitrt::runtime::Specification::from_asni(
+                    &compiled.asni,
+                    &asnkitrt::container::Checks::default(),
+                    asnkitrt::runtime::Options::new(asnkitrt::types::Codec::Der),
+                ) {
+                    panic!("{name}: {error}");
                 }
             }
         }

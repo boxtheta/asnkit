@@ -522,24 +522,30 @@ fn compile_all_here(
         .map_err(compile_error)?;
     // What is written is checked once what the errors of the resolver
     // are told: a value that is not of its type.
-    let value_warnings = values::Values::new(&parsed)
-        .check(compiler.files.as_deref())
+    let written = values::Values::new(&parsed);
+
+    written
+        .check_written(compiler.files.as_deref())
         .map_err(compile_error)?;
 
     // And what the types given actual parameters are with them, which
     // the type assignments that give them are told in.
-    if let Some(instantiated) = &compiler.instantiated {
-        values::Values::new(instantiated)
+    let value_warnings = match &compiler.instantiated {
+        Some(instantiated) => values::Values::new(instantiated)
             .check_instances(
                 compiler.files.as_deref(),
                 &values::instances(&parsed, compiler.files.as_deref()),
+                &written,
             )
-            .map_err(compile_error)?;
-    }
+            .map_err(compile_error)?,
+        None => written.told(),
+    };
 
     let mut warnings = compiler.warnings();
 
     warnings.extend(value_warnings);
+    // What no runtime reads as a value is not written as one.
+    warnings.extend(compiler.leave_out_unread_defaults());
     let (objects, object_warnings) =
         information::build(&parsed, &compiler).map_err(compile_error)?;
 

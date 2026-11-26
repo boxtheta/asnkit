@@ -287,6 +287,26 @@ fn convert_actual_parameters(specification: &Specification, module: usize, type_
         None => Vec::new(),
     };
     let parameterized_module = found.map(|(m, _)| m).unwrap_or(module);
+    let dummies: Vec<String> = match found {
+        Some((m, t)) => specification.modules[m].types[t]
+            .type_
+            .common
+            .parameters
+            .iter()
+            .flatten()
+            .map(|parameter| parameter.name.clone())
+            .collect(),
+        None => Vec::new(),
+    };
+    // The types given, by place, for a governor that is a dummy type, as
+    // `T` of `{T, T:d}`, with the module they are written in.
+    let given: Vec<Option<String>> = actual_parameters
+        .iter()
+        .map(|parameter| match parameter {
+            Value::Type(type_) => Some(type_.type_name()),
+            _ => None,
+        })
+        .collect();
 
     for (index, parameter) in actual_parameters.iter_mut().enumerate() {
         if let Value::Type(inner) = parameter {
@@ -298,6 +318,20 @@ fn convert_actual_parameters(specification: &Specification, module: usize, type_
         };
 
         let Some(class) = specification.find_class(parameterized_module, governor) else {
+            // A value in braces is read by its governor, the type given
+            // for it if that is a dummy (X.683 8.3, 9.2).
+            let (type_name, at) = match dummies.iter().position(|dummy| dummy == governor) {
+                Some(j) => match given.get(j) {
+                    Some(Some(type_name)) => (type_name.clone(), module),
+                    _ => continue,
+                },
+                None => (governor.clone(), parameterized_module),
+            };
+
+            if let Value::UnresolvedObject(text) = parameter {
+                *parameter = braced_value(specification, at, text, &type_name);
+            }
+
             continue;
         };
 
@@ -336,6 +370,21 @@ fn convert_actual_parameters(specification: &Specification, module: usize, type_
             _ => {}
         }
     }
+}
+
+/// A value in braces of the type `type_name`, as seen from `module`,
+/// as its text was found, read as a value of a value assignment is: an
+/// `UnsupportedValue` if it is not read.
+fn braced_value(
+    specification: &Specification,
+    module: usize,
+    text: &str,
+    type_name: &str,
+) -> Value {
+    let data = convert_value_text(&format!("{{{text}}}"));
+    let data = convert_object_identifier_value(specification, module, data, type_name);
+
+    value_from_data(&data, Where::Value, Some(type_name), false)
 }
 
 /// Reads an object, as its text was found, with its class.

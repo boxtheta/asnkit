@@ -1019,12 +1019,15 @@ fn replace_in_constraint(items: &mut [Value], dummy: &str, actual: &Value) {
 
 /// Puts the actual parameters in the place of the dummy ones in a type
 /// and the types in it; of a default, `defaults`, the actual values as a
-/// default of a member is (`Compiler::default_values()`).
+/// default of a member is (`Compiler::default_values()`), which `given`
+/// makes what a default of the type of its member is made, as a default
+/// written so is (`Compiler::pre_process_default()`).
 fn dummy_to_actual_type(
     type_: &mut Type,
     dummy_parameters: &[String],
     actual_parameters: &[Value],
     defaults: &[Value],
+    given: &dyn Fn(&Type, &Value) -> Option<Value>,
 ) {
     if let Some(members) = members_of(type_) {
         // Of the members, and of those of extension addition groups, the
@@ -1051,19 +1054,34 @@ fn dummy_to_actual_type(
                 dummy_parameters,
                 actual_parameters,
                 defaults,
+                given,
             );
 
             if let Some(default) = member.default.as_mut() {
+                let before = default.clone();
+
                 for (dummy, actual) in dummy_parameters.iter().zip(defaults) {
                     // A dummy value is written in lower case (X.683 8.3).
                     if dummy.starts_with(|c: char| c.is_ascii_lowercase()) {
                         replace_in_value(default, dummy, actual);
                     }
                 }
+
+                if *default != before
+                    && let Some(made) = given(&member.type_, default)
+                {
+                    *default = made;
+                }
             }
         }
     } else if let Body::SequenceOf(element, _) | Body::SetOf(element, _) = &mut type_.body {
-        dummy_to_actual_type(element, dummy_parameters, actual_parameters, defaults);
+        dummy_to_actual_type(
+            element,
+            dummy_parameters,
+            actual_parameters,
+            defaults,
+            given,
+        );
     }
 
     for (dummy, actual) in dummy_parameters.iter().zip(actual_parameters) {
@@ -1277,7 +1295,28 @@ impl Compiler {
         let mut copy = parameterized.clone();
         let defaults = self.default_values(&actual_parameters, module);
 
-        dummy_to_actual_type(&mut copy, &dummy_parameters, &actual_parameters, &defaults);
+        // A default given is made what a default of its type is, as the
+        // bits named of a BIT STRING, with the type as the parameterized
+        // type has it.
+        let given = |member_type: &Type, default: &Value| match &self
+            .resolve_type_descriptor(member_type, parameterized_module)
+            .body
+        {
+            Body::BitString(named_bits) => {
+                bit_string_default(default, named_bits.as_deref().unwrap_or(&[]))
+                    .map(|(bytes, number_of_bits)| binary_string_node(&bytes, number_of_bits))
+            }
+            Body::Builtin(name) if name == "OCTET STRING" => octet_string_default(default),
+            _ => None,
+        };
+
+        dummy_to_actual_type(
+            &mut copy,
+            &dummy_parameters,
+            &actual_parameters,
+            &defaults,
+            &given,
+        );
         self.parameterization_step_1_type(&mut copy, type_name, parameterized_module, depth + 1)?;
         update(type_, &copy);
 

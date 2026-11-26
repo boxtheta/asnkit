@@ -335,7 +335,21 @@ security fixes.
   parameter of the name of a type or a value of the module, as `v` in
   `P {INTEGER: v} ::= SEQUENCE { a INTEGER DEFAULT v }` with
   `v BOOLEAN ::= TRUE`, was taken for that value in a default, which
-  `P {5}` was compiled with as TRUE: it is the parameter.
+  `P {5}` was compiled with as TRUE: it is the parameter. A value in
+  braces given for a dummy value, as `{ 1 2 }` in `Q {OBJECT
+  IDENTIFIER, { 1 2 }}` where `Q {T, T:d} ::= SEQUENCE { a T DEFAULT d
+  }`, is read by its governor, the type given for it if that is a
+  dummy (X.683 8.3, 9.2), as a default written so is, and is checked
+  as one: it was the text of an object, of which a warning told that
+  the compiler did not read it with its class. A value of a `BIT STRING`
+  by its named bits, as `{ x }`, and a binary string for an `OCTET
+  STRING`, given so, are what they are written as a default, where they
+  were left as written, and the runtime for Rust took them for no
+  default. A default that is no value the runtimes read, as an object,
+  is never written into an `.asni` file: it is an `UnsupportedValue`,
+  which they take for no default, and is told as a `NotRead`. So is
+  what is not read only once a type is given its actual parameters,
+  which was not told.
 - An error found as the tags of a type or its effective constraints
   are worked out, as `The bound 1.5 of a constraint is not an integer`
   or `Tag number 'r' in module 'M' is not an integer`, told no place.

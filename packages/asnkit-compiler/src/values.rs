@@ -2731,8 +2731,9 @@ impl<'a> Values<'a> {
     /// bit or an item of an enumeration, or a single value of a
     /// constraint; at two named numbers, named bits or items with the
     /// same name, or two named numbers or named bits with the same
-    /// number; and at a constraint of a form its type can not have.
-    pub(crate) fn check(&self, files: Option<&[String]>) -> Result<Vec<Warning>, String> {
+    /// number; and at a constraint of a form its type can not have. What
+    /// it tells is kept, to be told with what `check_instances()` tells.
+    pub(crate) fn check_written(&self, files: Option<&[String]>) -> Result<(), String> {
         for (m, module) in self.modules.iter().enumerate() {
             for assignment in &module.types {
                 let names: Vec<String> = assignment
@@ -2820,20 +2821,28 @@ impl<'a> Values<'a> {
             }
         }
 
-        Ok(self.told())
+        Ok(())
     }
 
     /// Fails at the first value of a type, of the modules once their
     /// parameterized types are given their actual parameters, that is
     /// surely not of its type, as `check()` fails, with what `notes` tells
-    /// of the type assignment it is in after its place. What is not
-    /// followed or read is not told, as `check()` tells it of the modules
-    /// as written.
+    /// of the type assignment it is in after its place. What is not read
+    /// is told with what `written` told of the modules as written
+    /// (`check_written()`), once for each assignment and each module not
+    /// given, as `check()` tells it: what is not read only once a type is
+    /// given its actual parameters, as a value in braces given for a
+    /// dummy value, is not left untold.
     pub(crate) fn check_instances(
         &self,
         files: Option<&[String]>,
         notes: &HashMap<(usize, String), String>,
-    ) -> Result<(), String> {
+        written: &Values,
+    ) -> Result<Vec<Warning>, String> {
+        self.told.replace(written.told.take());
+        self.told_once.replace(written.told_once.take());
+        self.limits.replace(written.limits.take());
+
         for (m, module) in self.modules.iter().enumerate() {
             for assignment in &module.types {
                 let at = At {
@@ -2876,9 +2885,7 @@ impl<'a> Values<'a> {
             }
         }
 
-        self.told.take();
-
-        Ok(())
+        Ok(self.told())
     }
 
     /// Tells, as a warning, a problem that is not that a value is not of
@@ -2947,7 +2954,7 @@ impl<'a> Values<'a> {
 
     /// The warnings told, with how many more values met a limit than were
     /// told.
-    fn told(&self) -> Vec<Warning> {
+    pub(crate) fn told(&self) -> Vec<Warning> {
         let mut told = self.told.take();
 
         // How many more each `NotRead` stands for.
@@ -3063,7 +3070,7 @@ impl<'a> Values<'a> {
                                     &problem,
                                     &format!("The default of '{path}' in module '{module_name}'"),
                                     &at.root,
-                                    &place,
+                                    &format!("{place}{}", at.note),
                                 ),
                                 Ok(_) => {}
                             }
@@ -3473,7 +3480,7 @@ mod tests {
         let modules = modules(body);
         let values = Values::new(&modules);
 
-        values.check(None).unwrap();
+        values.check_written(None).unwrap();
 
         values.steps.get()
     }
