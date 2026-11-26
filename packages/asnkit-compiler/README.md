@@ -85,10 +85,14 @@ crash:
   asnkit`, with its place. One that asks for a precision a double does
   not have, of more than 17 significant digits or a whole number written
   without an exponent, and is not its double, is held as its double and
-  told as a `LimitReached` with that double. A REAL of a mantissa, a base and an exponent is held as written, and is
-  compared with the bounds of a constraint exactly, worked out to 2^20
-  bits at most where it is too near a bound to tell otherwise, beyond
-  which it is not checked, which is told as a `LimitReached`.
+  told as a `LimitReached` with that double. Each is read in a time
+  linear in its length, with its exponent exactly, whatever its size,
+  and a message tells one of more than 60 characters by its first 40
+  and last 8 and how many it has. A REAL of a mantissa, a base and an
+  exponent is held as written, and is compared with the bounds of a
+  constraint exactly, worked out to 2^20 bits at most where it is too
+  near a bound to tell otherwise, beyond which it is not checked, which
+  is told as a `LimitReached`.
 - `COMPONENTS OF` in the types of members takes in 131 072 members at
   most, in all the types of a specification, with those in the types
   of the members it takes in, and so does `COMPONENTS OF` at the top of
