@@ -40,9 +40,8 @@ from .compiler import enum_values_as_dict
 
 def element_name_of(type_descriptor):
     """The name of the elements of a SEQUENCE OF or a SET OF: the one they
-    are given, or else the name of their type, which is SEQUENCE for a
-    CHARACTER STRING, as it is for its associated type (X.680 12.36,
-    Table 4).
+    are given, or else the name of their type, which is SEQUENCE for an
+    EXTERNAL and a CHARACTER STRING (X.680 12.36, Table 4).
 
     """
 
@@ -50,7 +49,7 @@ def element_name_of(type_descriptor):
 
     if type_descriptor.get("element_name"):
         return type_descriptor["element_name"]
-    elif element_type == "CHARACTER STRING":
+    elif element_type in ["CHARACTER STRING", "EXTERNAL"]:
         return "SEQUENCE"
 
     return element_type

@@ -183,7 +183,9 @@ class XerTest(BaseTest):
 
     def test_external(self):
         foo = fixtures.compile_string(
-            "Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN A ::= EXTERNAL END", "xer"
+            "Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN A ::= EXTERNAL "
+            "L ::= SEQUENCE OF EXTERNAL END",
+            "xer",
         )
 
         datas = [
@@ -191,7 +193,15 @@ class XerTest(BaseTest):
                 "A",
                 {"encoding": ("octet-aligned", b"\x12")},
                 b"<A><encoding><octet-aligned>12</octet-aligned></encoding></A>",
-            )
+            ),
+            # An element of no name is named after the xmlasn1typename of
+            # its type, SEQUENCE for ExternalType (X.680 12.36, Table 4).
+            (
+                "L",
+                [{"encoding": ("octet-aligned", b"\x12")}],
+                b"<L><SEQUENCE><encoding><octet-aligned>12</octet-aligned></encoding>"
+                b"</SEQUENCE></L>",
+            ),
         ]
 
         for type_name, decoded, encoded in datas:

@@ -539,8 +539,10 @@ private fun elementNameOf(
 ): String {
     if (!given.isNullOrEmpty()) return given
 
-    // The name of the kind of its associated type (X.680 12.36, Table 4).
-    if ((element.body as? Body.Builtin)?.builtin == Builtin.CHARACTER_STRING) return "SEQUENCE"
+    // The xmlasn1typename of EXTERNAL and CHARACTER STRING (X.680 12.36, Table 4).
+    val builtin = (element.body as? Body.Builtin)?.builtin
+
+    if (builtin == Builtin.CHARACTER_STRING || builtin == Builtin.EXTERNAL) return "SEQUENCE"
 
     return when (val body = element.body) {
         is Body.Builtin -> body.builtin.asn1Name

@@ -682,9 +682,9 @@ pub fn lower(spec: &Spec, codec: Codec, numeric_enums: bool, lenient: bool) -> R
 fn element_name_of(element: &Type, given: Option<&str>) -> String {
     match (given, &element.body) {
         (Some(name), _) if !name.is_empty() => name.to_string(),
-        // The name of the kind of its associated type (X.680 12.36,
-        // Table 4).
-        (_, Body::Builtin(Builtin::CharacterString)) => "SEQUENCE".to_string(),
+        // The xmlasn1typename of EXTERNAL and CHARACTER STRING (X.680
+        // 12.36, Table 4).
+        (_, Body::Builtin(Builtin::CharacterString | Builtin::External)) => "SEQUENCE".to_string(),
         _ => element.kind_name().to_string(),
     }
 }

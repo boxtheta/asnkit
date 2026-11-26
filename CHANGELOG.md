@@ -488,6 +488,11 @@ security fixes.
 
 ### Fixed
 
+- XER named an element of no name of a `SEQUENCE OF` or a `SET OF` of
+  `EXTERNAL` `<EXTERNAL>`, in the runtimes for Rust, Python and the JVM
+  and in the schemas of `asnkitcc schema`, where X.680 Table 4 has
+  `SEQUENCE` for an `ExternalType` (12.36). It is `<SEQUENCE>`.
+
 - The decoders of JER and XER of the runtimes for Rust, Python and the
   JVM took a `data-value-descriptor` in a value of a `CHARACTER STRING`,
   which it never has (X.680 44.5), and left it out, where BER and DER
