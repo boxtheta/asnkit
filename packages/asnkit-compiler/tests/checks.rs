@@ -435,7 +435,7 @@ fn components_of_takes_in_the_members_of_the_type_it_names_where_it_is() {
     let input = module(
         "B ::= SEQUENCE { b INTEGER, ..., c INTEGER }\n\
          A ::= SEQUENCE { m SEQUENCE { COMPONENTS OF B, x INTEGER }, \
-         l SEQUENCE OF SET { COMPONENTS OF B } }",
+         l SEQUENCE OF SEQUENCE { COMPONENTS OF B } }",
     );
 
     assert_eq!(compiled_members(&input, "Foo", "A"), "m{b x} l[b]");
@@ -493,15 +493,18 @@ fn components_of_a_type_by_reference_takes_in_its_members() {
     let types = "B ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL, ..., x INTEGER }\n\
                  A ::= B\nC ::= [5] A (WITH COMPONENTS { ..., b ABSENT })\n\
                  P {T} ::= SEQUENCE { p T }\nI ::= P {INTEGER}\nJ ::= I\n\
+                 PS {T} ::= SET { p T }\nK ::= PS {INTEGER}\nL ::= K\n\
                  R ::= SEQUENCE { COMPONENTS OF A, c NULL }\n\
                  S ::= SEQUENCE { m SEQUENCE { COMPONENTS OF C, c NULL } }\n\
-                 T ::= SET { COMPONENTS OF J, c NULL }\n\
+                 T ::= SET { COMPONENTS OF L, c NULL }\n\
+                 V ::= SEQUENCE { COMPONENTS OF J, c NULL }\n\
                  U ::= SEQUENCE { m SEQUENCE { COMPONENTS OF I } }";
     let input = module(types);
 
     assert_eq!(compiled_members(&input, "Foo", "R"), "a b c");
     assert_eq!(compiled_members(&input, "Foo", "S"), "m{a b c}");
     assert_eq!(compiled_members(&input, "Foo", "T"), "p c");
+    assert_eq!(compiled_members(&input, "Foo", "V"), "p c");
     assert_eq!(compiled_members(&input, "Foo", "U"), "m{p}");
 
     // A value of it is checked as one of those members.
@@ -535,7 +538,8 @@ fn components_of_a_type_by_reference_takes_in_its_members() {
 fn components_of_a_dummy_parameter_takes_in_the_type_given() {
     let types = "P {T} ::= SEQUENCE { m SEQUENCE { COMPONENTS OF T, z BOOLEAN } }\n\
                  Q {T} ::= SET { COMPONENTS OF T, z BOOLEAN }\n\
-                 A ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL }\nS ::= P {A}\nR ::= Q {A}";
+                 A ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL }\n\
+                 AS ::= SET { a INTEGER, b BOOLEAN OPTIONAL }\nS ::= P {A}\nR ::= Q {AS}";
 
     for tags in ["", "EXPLICIT TAGS", "IMPLICIT TAGS"] {
         let input = Input::String(format!("Foo DEFINITIONS {tags} ::= BEGIN\n{types}\nEND\n"));
@@ -725,4 +729,86 @@ fn components_of_at_the_top_of_types_is_counted_as_it_is_copied() {
     }
 
     compile(&module(&types)).unwrap();
+}
+
+/// COMPONENTS OF takes in a sequence type into a SEQUENCE and a set type
+/// into a SET (X.680 25.5, 27.2), also through a dummy parameter: one of
+/// an INTEGER, a CHOICE, or a SET into a SEQUENCE compiled in silence.
+#[test]
+fn components_of_takes_in_a_type_of_its_kind() {
+    for (types, kind, what) in [
+        (
+            "I ::= INTEGER\nS ::= SEQUENCE { COMPONENTS OF I }",
+            "SEQUENCE",
+            "an INTEGER",
+        ),
+        (
+            "C ::= CHOICE { a NULL, b BOOLEAN }\nS ::= SEQUENCE { COMPONENTS OF C }",
+            "SEQUENCE",
+            "a CHOICE",
+        ),
+        (
+            "T ::= SET { a NULL }\nS ::= SEQUENCE { COMPONENTS OF T }",
+            "SEQUENCE",
+            "a SET",
+        ),
+        (
+            "T ::= SEQUENCE { a NULL }\nS ::= SET { COMPONENTS OF T }",
+            "SET",
+            "a SEQUENCE",
+        ),
+        (
+            "T ::= SEQUENCE OF NULL\nS ::= SEQUENCE { x NULL, COMPONENTS OF T }",
+            "SEQUENCE",
+            "a SEQUENCE OF",
+        ),
+        (
+            "P {T} ::= SEQUENCE { COMPONENTS OF T, z NULL }\nI ::= INTEGER\nS ::= P {I}",
+            "SEQUENCE",
+            "an INTEGER",
+        ),
+    ] {
+        // Of a dummy parameter in a module of IMPLICIT TAGS, of which what
+        // is taken in is tagged where it is taken in.
+        let error = match types.starts_with("P {T}") {
+            true => {
+                compile(&Input::String(format!(
+                    "Foo DEFINITIONS IMPLICIT TAGS ::= BEGIN\n{types}\nEND\n"
+                )))
+                .unwrap_err()
+                .message
+            }
+            false => error_of(types),
+        };
+        let clause = match kind {
+            "SET" => "X.680 27.2",
+            _ => "X.680 25.5",
+        };
+
+        assert!(
+            error.contains(&format!(
+                "takes in {what}, where COMPONENTS OF in a {kind} takes in a {} type ({clause})",
+                kind.to_lowercase()
+            )),
+            "{types}: {error}"
+        );
+    }
+}
+
+/// The root of a sequence type is also what is after its second extension
+/// marker (X.680 25.5: "Only the RootComponentTypeList of the Type ... is
+/// included"), which was left out.
+#[test]
+fn components_of_takes_in_the_root_after_the_second_marker() {
+    let compiled = compile(&module(
+        "T ::= SEQUENCE { a NULL, ..., b NULL, ..., c NULL }\nS ::= SEQUENCE { COMPONENTS OF T }",
+    ))
+    .unwrap()
+    .to_string();
+    let s = &compiled[compiled.find("\"S\"").unwrap()..];
+
+    assert!(
+        s.contains("\"a\"") && s.contains("\"c\"") && !s.contains("\"b\""),
+        "{s}"
+    );
 }

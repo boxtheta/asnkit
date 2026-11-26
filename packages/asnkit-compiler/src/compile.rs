@@ -555,7 +555,7 @@ pub(crate) const TAKEN_IN_MEMBERS: usize = 1 << 20;
 /// The root members of a type, with what `COMPONENTS OF` in them takes
 /// in, the module they are written in, and how many members they are,
 /// with those in their types.
-type Root = (Rc<Vec<MemberItem>>, usize, usize);
+type Root = (Rc<Vec<MemberItem>>, usize, usize, Option<String>);
 
 /// What `COMPONENTS OF` takes in of each type, taken in once.
 #[derive(Default)]
@@ -576,6 +576,9 @@ pub(crate) struct Taking {
     /// `COMPONENTS OF` is taken in once the type is given its actual
     /// parameters.
     dummies: Vec<String>,
+    /// What the members being worked out are of, `SEQUENCE` or `SET`, of
+    /// which `COMPONENTS OF` takes in a type of the same kind.
+    into: &'static str,
 }
 
 impl Compiler {
@@ -630,7 +633,26 @@ impl Compiler {
                 }
                 MemberItem::ComponentsOf(_) if twice => {}
                 MemberItem::ComponentsOf(type_) => {
-                    let (root, m, size) = self.root_of(type_, module, taking)?;
+                    let (root, m, size, kind) = self.root_of(type_, module, taking)?;
+
+                    // A sequence type into a SEQUENCE, a set type into a SET.
+                    let wanted = match taking.into {
+                        "SET" => Some(("a SET", "set", "X.680 27.2")),
+                        "SEQUENCE" => Some(("a SEQUENCE", "sequence", "X.680 25.5")),
+                        _ => None,
+                    };
+
+                    if let (Some((of_kind, wanted, clause)), Some(kind)) = (wanted, &kind)
+                        && kind != of_kind
+                    {
+                        return Err(format!(
+                            "COMPONENTS OF '{}' in module '{}' takes in {kind}, where COMPONENTS OF \
+                             in a {} takes in a {wanted} type ({clause})",
+                            type_.type_name(),
+                            self.modules[module].name,
+                            taking.into
+                        ));
+                    }
 
                     // Each member taken in is copied into the type, with
                     // those in its type, counted in all the specification,
@@ -717,9 +739,19 @@ impl Compiler {
         module: usize,
         taking: &mut Taking,
     ) -> CompileResult<()> {
+        let into = match &type_.body {
+            Body::Sequence(_) => "SEQUENCE",
+            Body::Set(_) => "SET",
+            _ => "CHOICE",
+        };
+
         if let Some(members) = members_of(type_) {
             if members.iter().any(has_components_of) {
-                *members = self.take_in_items(members, module, taking)?;
+                let outer = std::mem::replace(&mut taking.into, into);
+                let taken = self.take_in_items(members, module, taking);
+
+                taking.into = outer;
+                *members = taken?;
             }
         } else if let Body::SequenceOf(element, _) | Body::SetOf(element, _) = &mut type_.body {
             self.take_in_type(element, module, taking)?;
@@ -732,16 +764,24 @@ impl Compiler {
     /// seen from `module`, with what `COMPONENTS OF` in them takes in, and
     /// the module they are written in, and how many members they are, with
     /// those in their types.
-    fn root_of(
-        &self,
-        type_: &Type,
-        module: usize,
-        taking: &mut Taking,
-    ) -> CompileResult<(Rc<Vec<MemberItem>>, usize, usize)> {
+    fn root_of(&self, type_: &Type, module: usize, taking: &mut Taking) -> CompileResult<Root> {
+        // The root members: before the first extension marker, and after
+        // the second (X.680 25.5, 27.2: "Only the RootComponentTypeList of
+        // the Type ... is included").
         let root = |items: &[MemberItem]| -> Vec<MemberItem> {
+            let mut markers = 0;
+
             items
                 .iter()
-                .take_while(|item| !matches!(item, MemberItem::ExtensionMarker))
+                .filter(|item| {
+                    if matches!(item, MemberItem::ExtensionMarker) {
+                        markers += 1;
+
+                        return false;
+                    }
+
+                    markers != 1
+                })
                 .cloned()
                 .collect()
         };
@@ -788,20 +828,23 @@ impl Compiler {
                 None => module,
             };
             let items = root(members_ref(&given).map(Vec::as_slice).unwrap_or_default());
+            let kind = kind_taken_in(&given);
 
             let in_member = std::mem::take(&mut taking.in_member);
             let dummies = std::mem::take(&mut taking.dummies);
+            let into = std::mem::replace(&mut taking.into, into_of(&given));
 
             taking.depth += 1;
             let taken = self.take_in_items(&items, m, taking);
             taking.depth -= 1;
             taking.in_member = in_member;
             taking.dummies = dummies;
+            taking.into = into;
 
             let taken = taken?;
             let size = members_in(&taken);
 
-            return Ok((Rc::new(taken), m, size));
+            return Ok((Rc::new(taken), m, size, kind));
         }
 
         // The module it names, as a member taken in from another module
@@ -812,8 +855,8 @@ impl Compiler {
         };
         let (m, t) = self.lookup_type(&type_.type_name(), module)?;
 
-        if let Some((taken, written_in, size)) = taking.taken.get(&(m, t)) {
-            return Ok((taken.clone(), *written_in, *size));
+        if let Some(found) = taking.taken.get(&(m, t)) {
+            return Ok(found.clone());
         }
 
         if !taking.taking.insert((m, t)) {
@@ -830,23 +873,25 @@ impl Compiler {
         // What it takes in is counted as that type's.
         let in_member = std::mem::take(&mut taking.in_member);
         let dummies = std::mem::take(&mut taking.dummies);
+        let into = std::mem::replace(&mut taking.into, into_of(&found));
         let taken = match found.common.actual_parameters.is_some() {
             true => self
                 .root_of(&found, found_module, taking)
-                .map(|(taken, at, _)| (taken.as_ref().clone(), at)),
+                .map(|(taken, at, _, kind)| (taken.as_ref().clone(), at, kind)),
             false => {
                 let items = root(members_ref(&found).map(Vec::as_slice).unwrap_or_default());
 
                 self.take_in_items(&items, found_module, taking)
-                    .map(|taken| (taken, found_module))
+                    .map(|taken| (taken, found_module, kind_taken_in(&found)))
             }
         };
 
         taking.in_member = in_member;
         taking.dummies = dummies;
+        taking.into = into;
         taking.taking.remove(&(m, t));
 
-        let (taken, written_in) = taken?;
+        let (taken, written_in, kind) = taken?;
         let taken = Rc::new(taken);
         let size = members_in(&taken);
 
@@ -860,11 +905,11 @@ impl Compiler {
             return Err(self.taken_in_limit(type_, module));
         }
 
-        taking
-            .taken
-            .insert((m, t), (taken.clone(), written_in, size));
+        let found = (taken, written_in, size, kind);
 
-        Ok((taken, written_in, size))
+        taking.taken.insert((m, t), found.clone());
+
+        Ok(found)
     }
 
     /// The type that the type `t` of module `m` is, once its references are
@@ -1034,6 +1079,37 @@ fn members_in(items: &[MemberItem]) -> usize {
             _ => 0,
         })
         .sum()
+}
+
+/// What a type that `COMPONENTS OF` takes in is, as a message tells it, or
+/// `None` if it is not followed here, as the field of a class.
+fn kind_taken_in(type_: &Type) -> Option<String> {
+    let article = |name: &str| match name.starts_with(['A', 'E', 'I', 'O', 'U']) {
+        true => format!("an {name}"),
+        false => format!("a {name}"),
+    };
+
+    Some(match &type_.body {
+        Body::Sequence(_) => "a SEQUENCE".to_string(),
+        Body::Set(_) => "a SET".to_string(),
+        Body::Choice(_) => "a CHOICE".to_string(),
+        Body::SequenceOf(..) => "a SEQUENCE OF".to_string(),
+        Body::SetOf(..) => "a SET OF".to_string(),
+        Body::Integer(_) => "an INTEGER".to_string(),
+        Body::BitString(_) => "a BIT STRING".to_string(),
+        Body::Enumerated(_) => "an ENUMERATED".to_string(),
+        Body::Builtin(name) => article(name),
+        Body::Referenced(_) | Body::AnyDefinedBy(..) => return None,
+    })
+}
+
+/// What the members of a type are of, as `Taking::into` has it.
+fn into_of(type_: &Type) -> &'static str {
+    match &type_.body {
+        Body::Set(_) => "SET",
+        Body::Sequence(_) => "SEQUENCE",
+        _ => "CHOICE",
+    }
 }
 
 /// The names of a member, or of the members of a group.

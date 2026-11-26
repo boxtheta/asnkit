@@ -499,6 +499,16 @@ security fixes.
 
 ### Fixed
 
+- `COMPONENTS OF` took in what X.680 does not let it: an `INTEGER`, a
+  `CHOICE` or a `SET` into a `SEQUENCE`, a `SEQUENCE` into a `SET`, also
+  as the type given for a dummy parameter, in silence. It takes in a
+  sequence type into a `SEQUENCE` (25.5) and a set type into a `SET`
+  (27.2), and anything else is an error that says what it takes in. And
+  the members of its root written after a second extension marker, as
+  `c` of `SEQUENCE { a NULL, ..., b NULL, ..., c NULL }`, were not taken
+  in: the root is all of them ("Only the RootComponentTypeList of the
+  Type ... is included", 25.5), and they are.
+
 - The limit of what `COMPONENTS OF` takes in counted again from zero for
   each type given actual parameters, so that `COMPONENTS OF` a dummy
   parameter in the type of a member, as `P{T} ::= SEQUENCE { m SEQUENCE {
