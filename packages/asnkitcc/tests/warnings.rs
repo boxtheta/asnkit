@@ -62,8 +62,11 @@ fn a_type_defined_by_itself_is_an_error() {
     assert!(!folder.join("alias.asni").exists());
 }
 
-/// `--quiet` leaves out the warnings of what is valid ASN.1 that the
-/// compiler does not read, and prints the others, and errors.
+/// The commands that compile ASN.1 files print the warnings of the
+/// compiler, where `convert`, and `schema` without `--any-defined-by`,
+/// left them out. `--quiet` leaves out the warnings of what is valid
+/// ASN.1 that the compiler does not read, and prints the others, and
+/// errors.
 #[test]
 fn quiet_leaves_out_what_is_not_read_and_tells_the_rest() {
     let folder = tempfile::tempdir().unwrap();
@@ -74,6 +77,7 @@ fn quiet_leaves_out_what_is_not_read_and_tells_the_rest() {
          C ::= CLASS { &id INTEGER UNIQUE }\n\
          a C ::= { &id 1 }\nS C ::= { a EXCEPT a }\n\
          w C ::= { &id 2, &id 3 }\n\
+         T ::= INTEGER\n\
          END\n",
     )
     .unwrap();
@@ -87,6 +91,7 @@ fn quiet_leaves_out_what_is_not_read_and_tells_the_rest() {
                  at line 5, column 1.\n";
 
     fs::write(folder.join("none.toml"), "").unwrap();
+    fs::write(folder.join("five.json"), "5").unwrap();
 
     for command in [
         vec!["compile", "objects.asn"],
@@ -96,6 +101,17 @@ fn quiet_leaves_out_what_is_not_read_and_tells_the_rest() {
             "none.toml",
             "-o",
             "objects.schema.json",
+            "objects.asn",
+        ],
+        vec!["schema", "-o", "plain.schema.json", "objects.asn"],
+        vec![
+            "convert",
+            "-t",
+            "Foo.T",
+            "-i",
+            "five.json",
+            "-o",
+            "five.der",
             "objects.asn",
         ],
     ] {
@@ -138,17 +154,14 @@ fn quiet_leaves_out_what_is_not_read_and_tells_the_rest() {
             .starts_with("error: ")
     );
 
-    // parse and convert print no warnings, and do not take it.
-    for command in [
-        vec!["parse", "--quiet", "objects.asn"],
-        vec!["convert", "--quiet", "-t", "Foo.T", "objects.asn"],
-    ] {
-        let output = run(folder, &command);
+    assert_eq!(fs::read(folder.join("five.der")).unwrap(), [2, 1, 5]);
 
-        assert!(!output.status.success(), "{command:?}");
-        assert_eq!(
-            String::from_utf8(output.stderr).unwrap(),
-            "error: --quiet is for compile, generate and schema.\n"
-        );
-    }
+    // parse compiles nothing, prints no warnings, and does not take it.
+    let output = run(folder, &["parse", "--quiet", "objects.asn"]);
+
+    assert!(!output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "error: --quiet is for compile, generate, schema and convert.\n"
+    );
 }

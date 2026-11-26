@@ -26,7 +26,7 @@ const USAGE: &str = "usage: asnkitcc compile [-v] [--quiet] [-o OUTPUT] [-e ENCO
        asnkitcc parse [-v] [-o OUTPUT] [-e ENCODING] FILE [FILE ...]
        asnkitcc generate --plugin NAME [--plugin-opt KEY=VALUE ...] [-v] [--quiet] [-o FOLDER] [-e ENCODING] FILE [FILE ...]
        asnkitcc convert -t [MODULE.]TYPE [--from CODEC] [--to CODEC] [-i INPUT] [-o OUTPUT] [--input-hex] [--output-hex]
-       [--indent N] [--lenient] [-v] [-e ENCODING] {FILE.asni | FILE.asn [FILE.asn ...]}
+       [--indent N] [--lenient] [-v] [--quiet] [-e ENCODING] {FILE.asni | FILE.asn [FILE.asn ...]}
        asnkitcc schema [--format FORMAT] [-t [MODULE.]TYPE ...] [--skip-unsupported] [-o OUTPUT] [-v] [--quiet] [-e ENCODING]
        {FILE.asni | FILE.asn [FILE.asn ...]}
        asnkitcc {-h,--help,help}
@@ -39,8 +39,9 @@ input is read from standard input and the output written to standard output when
 schema writes a JSON Schema of JER (--format json-schema), or an XML Schema (--format xsd) or a
 DTD (--format dtd) of XER, of the types or of those given with -t, told by the extension of the
 output (.json, .xsd or .dtd) without --format. What a schema can not tell, as an ANY, is an error, or left out with --skip-unsupported.
---quiet leaves out, with compile, generate and schema, the warnings of what is valid ASN.1 that the
-compiler does not read (NotRead); the others, and errors, are printed.
+compile, generate, schema and convert print the warnings of the ASN.1 files they compile. --quiet
+leaves out the warnings of what is valid ASN.1 that the compiler does not read (NotRead); the
+others, and errors, are printed.
 --version tells the versions of asnkitcc and of the plugins found where programs are.";
 
 /// The options of what `.asni` files no longer have: a nonce, a
@@ -196,8 +197,13 @@ fn parse_arguments(arguments: &[String]) -> Result<Request, String> {
         return Err("error: --any-defined-by is for compile, generate and schema.".into());
     }
 
-    if parsed.quiet && !matches!(parsed.command.as_str(), "compile" | "generate" | "schema") {
-        return Err("error: --quiet is for compile, generate and schema.".into());
+    if parsed.quiet
+        && !matches!(
+            parsed.command.as_str(),
+            "compile" | "generate" | "schema" | "convert"
+        )
+    {
+        return Err("error: --quiet is for compile, generate, schema and convert.".into());
     }
 
     let converting = parsed.from.is_some()
@@ -319,14 +325,7 @@ fn compile(input: &Input, arguments: &Arguments) -> Result<Compiled, String> {
     let compiled = compile_to_asni_with_warnings(input, &compile_options(arguments)?)
         .map_err(|error| format!("error: {}", error.message))?;
 
-    for warning in &compiled.warnings {
-        // What is valid and not read, which is not wrong.
-        if arguments.quiet && warning.kind == asnkit_compiler::NOT_READ {
-            continue;
-        }
-
-        eprintln!("warning: {}", warning.message);
-    }
+    convert::tell(&compiled.warnings, arguments.quiet);
 
     Ok(compiled)
 }
@@ -371,7 +370,7 @@ fn schema(arguments: &Arguments) -> Result<(), String> {
     // Compiled here with --any-defined-by, which gives the types of the
     // values of an ANY DEFINED BY.
     let asni = if arguments.any_defined_by.is_empty() {
-        convert::read_asni(&arguments.files, &arguments.encoding)?
+        convert::read_asni(&arguments.files, &arguments.encoding, arguments.quiet)?
     } else if arguments.files.iter().any(|path| {
         path.extension()
             .is_some_and(|extension| extension == "asni")
@@ -458,6 +457,7 @@ fn convert(arguments: &Arguments) -> Result<(), String> {
         specification: &arguments.files,
         encoding: &arguments.encoding,
         verbose: arguments.verbose,
+        quiet: arguments.quiet,
     })
 }
 

@@ -11,7 +11,7 @@
 //! asnkitcc convert -t Question -i q.ber --to jer --indent 2 foo.asn
 //! ```
 
-use asnkit_compiler::{Input, compile_to_asni};
+use asnkit_compiler::{CompileOptions, Input, NOT_READ, Warning, compile_to_asni_with_warnings};
 use asnkitrt::container::Checks;
 use asnkitrt::runtime::{Options, Specification};
 use asnkitrt::types::Codec;
@@ -68,11 +68,28 @@ pub struct Conversion<'a> {
     pub specification: &'a [PathBuf],
     pub encoding: &'a str,
     pub verbose: bool,
+    /// Whether warnings of what the compiler does not read are left out.
+    pub quiet: bool,
+}
+
+/// Tells the warnings of a specification on standard error, as
+/// `asnkitcc compile` does: all, or, if `quiet`, all but those of what
+/// is valid ASN.1 that the compiler does not read.
+pub fn tell(warnings: &[Warning], quiet: bool) {
+    for warning in warnings {
+        // What is valid and not read, which is not wrong.
+        if quiet && warning.kind == NOT_READ {
+            continue;
+        }
+
+        eprintln!("warning: {}", warning.message);
+    }
 }
 
 /// The contents of an `.asni` file, or of one compiled from the files,
-/// which are read in `encoding`.
-pub fn read_asni(files: &[PathBuf], encoding: &str) -> Result<Vec<u8>, String> {
+/// which are read in `encoding`, with the warnings of the compiler told
+/// as `tell()` tells them.
+pub fn read_asni(files: &[PathBuf], encoding: &str, quiet: bool) -> Result<Vec<u8>, String> {
     let compiled: Vec<&PathBuf> = files
         .iter()
         .filter(|path| {
@@ -88,7 +105,12 @@ pub fn read_asni(files: &[PathBuf], encoding: &str) -> Result<Vec<u8>, String> {
                 encoding: encoding.to_string(),
             };
 
-            compile_to_asni(&input).map_err(|error| format!("error: {}", error.message))
+            let compiled = compile_to_asni_with_warnings(&input, &CompileOptions::default())
+                .map_err(|error| format!("error: {}", error.message))?;
+
+            tell(&compiled.warnings, quiet);
+
+            Ok(compiled.asni)
         }
         [path] if files.len() == 1 => {
             std::fs::read(path).map_err(|error| format!("error: {}: {error}", path.display()))
@@ -149,7 +171,11 @@ pub fn convert(conversion: &Conversion<'_>) -> Result<(), String> {
         return Err("error: --indent is for JER and XER.".to_string());
     }
 
-    let asni = read_asni(conversion.specification, conversion.encoding)?;
+    let asni = read_asni(
+        conversion.specification,
+        conversion.encoding,
+        conversion.quiet,
+    )?;
     let checks = Checks::default();
     let load = |codec: Codec| {
         let mut options = Options::new(codec);

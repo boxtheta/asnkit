@@ -65,14 +65,20 @@ fn schema(folder: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// The error the command fails with.
+/// The error the command fails with, after the warnings of the
+/// compiler, which it tells first.
 fn error(folder: &Path, args: &[&str]) -> String {
     let output = run(folder, args);
 
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
 
-    String::from_utf8(output.stderr).unwrap()
+    String::from_utf8(output.stderr)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with("warning: "))
+        .map(|line| format!("{line}\n"))
+        .collect()
 }
 
 fn folder() -> tempfile::TempDir {

@@ -69,9 +69,9 @@ security fixes.
   more there are in it, and once for each module not given that names
   are imported from; what has such an object or set in it is not told
   of again. `asnkit_compiler::NOT_READ` is its kind.
-- `asnkitcc --quiet`, with `compile`, `generate` and `schema`, leaves
-  out the warnings of `NotRead`; errors and the other warnings are still
-  printed. The library gives all the warnings.
+- `asnkitcc --quiet`, with `compile`, `generate`, `schema` and
+  `convert`, leaves out the warnings of `NotRead`; errors and the other
+  warnings are still printed. The library gives all the warnings.
 - `LimitReached`, a warning of an object or an object set that meets a
   limit of the compiler, which names the limit and what is therefore not
   checked; the view tells it is not resolved. The limits are five:
@@ -228,6 +228,9 @@ security fixes.
 
 ### Fixed
 
+- `asnkitcc convert`, and `asnkitcc schema` without `--any-defined-by`,
+  compiled ASN.1 files and left out the warnings of the compiler. They
+  print them as `compile` does.
 - `1.5` and the like, for an `INTEGER` in a value assignment or a
   `DEFAULT`, went into the `.asni` file as it was written, once it was
   no longer truncated, and the runtimes for Python and Rust could not
