@@ -53,6 +53,7 @@ mod pragma;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod plugin;
 mod source;
+mod values;
 
 use serde_json::Value;
 use std::fmt;
@@ -105,11 +106,11 @@ impl std::error::Error for Error {}
 ///   a field twice; `UnknownType`, a type setting that names a type
 ///   that does not exist; `SettingOfWrongKind`, a setting that is not
 ///   of the kind of its field, or an object of another class;
-///   `ValueNotOfType`, a value setting that is not a value of the type
-///   of its field;
 ///   `MissingSetting`, an object with no setting of a field that needs
 ///   one; and `UnknownObject`, a name in an object set or an object
-///   setting that names nothing.
+///   setting that names nothing. A value setting that is not a value
+///   of the type of its field is an error, as any value that is not of
+///   its type is.
 /// - `LimitReached`: an object or an object set that meets a limit of
 ///   the compiler (see [`information`]), which says what is therefore
 ///   not checked.
@@ -468,6 +469,11 @@ fn compile_all(
     compiler.resolve().map_err(compile_error)?;
     compiler
         .apply_any_defined_by(options)
+        .map_err(compile_error)?;
+    // What is written is checked once what the errors of the resolver
+    // are told: a value that is not of its type.
+    values::Values::new(&parsed)
+        .check(compiler.files.as_deref())
         .map_err(compile_error)?;
 
     let mut warnings = compiler.warnings();

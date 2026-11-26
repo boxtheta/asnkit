@@ -591,6 +591,11 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
                     type_: raw.type_name,
                     location: raw.location,
                     pragmas: raw.pragmas,
+                    source: Source {
+                        type_: raw.source.type_,
+                        parameterized: raw.source.parameterized,
+                        ..Source::default()
+                    },
                 });
             }
         }

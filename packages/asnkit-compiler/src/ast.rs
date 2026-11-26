@@ -205,6 +205,12 @@ pub struct Source {
     pub(crate) offset: Option<usize>,
     /// Where the value after `DEFAULT` of a field of a class is.
     pub(crate) default_offset: Option<usize>,
+    /// The type of a value assignment, as it is written, of which the
+    /// syntax tree has the name alone.
+    pub(crate) type_: Option<Box<Type>>,
+    /// Whether a value assignment is parameterized, which the syntax
+    /// tree does not tell.
+    pub(crate) parameterized: bool,
 }
 
 impl PartialEq for Source {
@@ -806,6 +812,8 @@ pub struct ValueAssignment {
     pub value: Value,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
+    /// What the parser found of it that the tree does not have.
+    pub source: Source,
 }
 
 #[derive(Debug, Clone, PartialEq)]

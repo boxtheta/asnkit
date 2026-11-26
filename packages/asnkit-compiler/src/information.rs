@@ -65,16 +65,19 @@
 //!
 //! Values by reference and types by reference are followed however many
 //! there are: a value defined by itself, through others or not, is not a
-//! value, and is told as a `ValueNotOfType`.
+//! value. A value setting, or a `DEFAULT` of a field, that is surely not
+//! a value of the type of its field is an error of the specification, as
+//! any value that is not of its type is (`values.rs`); one the compiler
+//! can not judge, as of a form it does not read, is not resolved, and
+//! told as a `NotRead`.
 
 use crate::Warning;
 use crate::ast::{self, Body, FieldKind, Form, Location, MemberItem, Module, Type, with_form};
-use crate::compile::{
-    Compiler, capitalize, cycles, is_builtin_type_name, is_restricted_string_type,
-};
+use crate::compile::{Compiler, capitalize, cycles};
 
 use crate::grammar::{ClassReads, Classes, DEPTH, Reader, STOPS_TRIED, read_object, read_text};
-use crate::lookup::{Found, Lookup, Section};
+use crate::lookup::{Found, Section};
+use crate::values::{Kind, Problem, Typed, Values, notation};
 use serde_json::Value as Json;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -86,7 +89,6 @@ const UNKNOWN_OBJECT_CLASS: &str = "UnknownObjectClass";
 const OBJECT_NOT_OF_SYNTAX: &str = "ObjectNotOfSyntax";
 const UNKNOWN_TYPE: &str = "UnknownType";
 const SETTING_OF_WRONG_KIND: &str = "SettingOfWrongKind";
-const VALUE_NOT_OF_TYPE: &str = "ValueNotOfType";
 const MISSING_SETTING: &str = "MissingSetting";
 const UNKNOWN_OBJECT: &str = "UnknownObject";
 const LIMIT_REACHED: &str = "LimitReached";
@@ -500,12 +502,12 @@ pub enum SettingValue {
     Null,
     /// A value of any other type, as the syntax tree has it, read with
     /// the type of the field: an OBJECT IDENTIFIER, a REAL, a BIT
-    /// STRING, a SEQUENCE. Only its form is checked against the type: a
-    /// number, a text, `TRUE` or `NULL` is not a value of an OCTET
-    /// STRING, a BIT STRING, an OBJECT IDENTIFIER, a SEQUENCE, a SET or
-    /// a CHOICE, and the like. What is in braces is as written, and not
-    /// checked: `{ a "x" }` passes for a SEQUENCE whose `a` is an
-    /// INTEGER.
+    /// STRING, a SEQUENCE. It is checked against the type as a value of
+    /// a `DEFAULT` is: the members of a SEQUENCE, the alternative of a
+    /// CHOICE, the elements of a SEQUENCE OF, the arcs of an OBJECT
+    /// IDENTIFIER and the named bits of a BIT STRING are, but not, as
+    /// one, a value of a time type or of a character string given as
+    /// characters in braces.
     Other(ast::Value),
 }
 
@@ -624,9 +626,6 @@ fn not_in<'s>(sorted: &'s [usize], given: &'s [usize]) -> impl Iterator<Item = u
 /// A type past references, its module, and the type assignment it is.
 type Unfolded<'s> = (&'s Type, usize, Option<(usize, usize)>);
 
-/// The fields of a class as the compiler resolved it, by name.
-type CompiledClass<'a> = HashMap<&'a str, &'a ast::ObjectClassField>;
-
 /// A limit of the compiler, which a specification made to be slow meets,
 /// and none of the tests and the examples comes near.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -691,83 +690,6 @@ enum Answer {
 // ----------------------------------------------------------------------
 // Reading values
 
-/// What a value field takes, as its type tells.
-#[derive(Debug)]
-enum Simple {
-    Boolean,
-    Integer {
-        named: Vec<(String, i128)>,
-        /// The ranges of each type on the way, as the compiler worked
-        /// them out.
-        constraints: Vec<Vec<ast::Value>>,
-    },
-    Enumerated(Vec<String>),
-    Text(String),
-    Null,
-    /// Any other type, by its name if it is built in.
-    Other(Option<String>),
-}
-
-impl Simple {
-    fn name(&self) -> &str {
-        match self {
-            Simple::Boolean => "BOOLEAN",
-            Simple::Integer { .. } => "INTEGER",
-            Simple::Enumerated(_) => "ENUMERATED",
-            Simple::Text(name) => name,
-            Simple::Null => "NULL",
-            Simple::Other(name) => name.as_deref().unwrap_or("its type"),
-        }
-    }
-
-    /// Whether it is an OBJECT IDENTIFIER or a RELATIVE-OID.
-    fn is_object_identifier(&self) -> bool {
-        matches!(self, Simple::Other(Some(name)) if name == "OBJECT IDENTIFIER" || name == "RELATIVE-OID")
-    }
-}
-
-/// A value as it is written, before it is converted by a type.
-enum Raw {
-    Bool(bool),
-    /// An integer, or `None` if it is too large.
-    Int(Option<i128>),
-    /// A real number, as the syntax tree has it.
-    Float(ast::Value),
-    Text(String),
-    /// An identifier: a value reference, or the name of an item or a
-    /// number.
-    Word(String),
-    Null,
-    Other(ast::Value),
-}
-
-/// Why a value could not be resolved.
-enum Problem {
-    /// The value, as told, is surely not one of the type, for the reason
-    /// told after it.
-    NotOfType(String, String),
-    /// The compiler does not read it, for the reason told.
-    Unresolved(String),
-    /// It is imported from the module told, which is not given.
-    Imported(String, String),
-}
-
-/// A value by reference that is defined by itself, through the values
-/// told, which is not a value.
-fn defined_by_itself(way: &[String]) -> Problem {
-    // The last is one before it again.
-    let names: Vec<&str> = way[1..way.len() - 1].iter().map(String::as_str).collect();
-    let through = match names.is_empty() {
-        true => String::new(),
-        false => format!(", through {}", listed(&names)),
-    };
-
-    Problem::NotOfType(
-        format!("'{}'", way[0]),
-        format!("is defined by itself{through}, and is not a value"),
-    )
-}
-
 /// Where a setting is, for what is told of it.
 #[derive(Clone)]
 struct Context {
@@ -817,9 +739,9 @@ enum Item {
 
 struct Builder<'a> {
     modules: &'a [Module],
-    compiler: &'a Compiler,
     files: Option<&'a [String]>,
-    lookup: Lookup,
+    /// The check of values, which looks names up.
+    values: Values<'a>,
     objects: Vec<Object>,
     meta: Vec<Meta>,
     sets: Vec<ObjectSet>,
@@ -838,7 +760,6 @@ struct Builder<'a> {
     /// Whether the order is exact, each object after each default it
     /// takes and no more (see `order()`).
     exact: bool,
-    simple: HashMap<(usize, usize, usize), Rc<Simple>>,
     /// The keys of objects, settings and sets, each by a number.
     keys: HashMap<String, u32>,
     /// How many objects the sets may still have, in all.
@@ -858,9 +779,6 @@ struct Builder<'a> {
     reads: ClassReads,
     /// How many type assignments the modules have, in all.
     types: usize,
-    /// The classes as the compiler resolved them, by module and name,
-    /// with the place of each of their fields by name.
-    compiled: Vec<HashMap<&'a str, CompiledClass<'a>>>,
     /// The warnings of what is being resolved.
     warnings: Vec<Warning>,
     /// The warnings of each object, set and default, told in the order
@@ -877,9 +795,8 @@ pub(crate) fn build(
 ) -> Result<(InformationObjects, Vec<Warning>), String> {
     let mut builder = Builder {
         modules,
-        compiler,
         files: compiler.files.as_deref(),
-        lookup: Lookup::new(modules),
+        values: Values::new(modules),
         objects: Vec::new(),
         meta: Vec::new(),
         sets: Vec::new(),
@@ -910,7 +827,6 @@ pub(crate) fn build(
         class_defaults: HashMap::new(),
         resolving: HashSet::new(),
         exact: false,
-        simple: HashMap::new(),
         keys: HashMap::new(),
         flattened: FLATTENED,
         compared: Cell::new(COMPARED),
@@ -919,27 +835,6 @@ pub(crate) fn build(
         not_read: HashMap::new(),
         reads: ClassReads::default(),
         types: modules.iter().map(|module| module.types.len()).sum(),
-        compiled: compiler
-            .modules
-            .iter()
-            .map(|module| {
-                let mut classes = HashMap::new();
-
-                for class in &module.object_classes {
-                    classes.entry(class.name.as_str()).or_insert_with(|| {
-                        let mut fields = HashMap::new();
-
-                        for field in &class.fields {
-                            fields.entry(field.name.as_str()).or_insert(field);
-                        }
-
-                        fields
-                    });
-                }
-
-                classes
-            })
-            .collect(),
         warnings: Vec::new(),
         told: HashMap::new(),
     };
@@ -1168,41 +1063,6 @@ fn is_builtin_class(name: &str) -> bool {
     matches!(name, "TYPE-IDENTIFIER" | "ABSTRACT-SYNTAX")
 }
 
-fn integer_of(number: &serde_json::Number) -> Option<i128> {
-    number
-        .as_i64()
-        .map(i128::from)
-        .or_else(|| number.as_u64().map(i128::from))
-}
-
-/// Whether `number` is in a constraint the compiler worked out, or
-/// `None` if that can not be told, as of an extensible one.
-fn in_constraint(number: i128, values: &[ast::Value]) -> Option<bool> {
-    let mut within = false;
-
-    for value in values {
-        let (lower, upper) = match value {
-            ast::Value::Number(n) => (Some(integer_of(n)?), Some(integer_of(n)?)),
-            ast::Value::Range(lower, upper) => {
-                let bound = |value: &ast::Value| match value {
-                    ast::Value::Min | ast::Value::Max => Some(None),
-                    ast::Value::Number(n) => integer_of(n).map(Some),
-                    _ => None,
-                };
-
-                (bound(lower)?, bound(upper)?)
-            }
-            _ => return None,
-        };
-
-        if lower.is_none_or(|lower| lower <= number) && upper.is_none_or(|upper| number <= upper) {
-            within = true;
-        }
-    }
-
-    Some(within)
-}
-
 /// A tree without the places and the pragmas in it, to compare what is
 /// written in two places.
 fn without_places(tree: &mut Json) {
@@ -1256,112 +1116,6 @@ fn named_arc(above: &[u128], name: &str) -> Option<u128> {
     Some(number)
 }
 
-/// A value as a person writes it, as a message tells it.
-fn notation(value: &ast::Value) -> String {
-    let components = |items: &[ast::Value]| {
-        items.iter().all(|item| {
-            matches!(
-                item,
-                ast::Value::Number(_) | ast::Value::Identifier(_) | ast::Value::NamedValue(..)
-            )
-        })
-    };
-
-    match value {
-        ast::Value::Number(number) => number.to_string(),
-        ast::Value::Bool(true) => "TRUE".to_string(),
-        ast::Value::Bool(false) => "FALSE".to_string(),
-        ast::Value::Str(text) => format!("\"{}\"", text.replace('"', "\"\"")),
-        ast::Value::Identifier(name) => name.clone(),
-        ast::Value::BinaryString(bits) => format!("'{bits}'B"),
-        ast::Value::HexString(digits) => format!("'{}'H", digits.to_uppercase()),
-        ast::Value::Null => "NULL".to_string(),
-        ast::Value::PlusInfinity => "PLUS-INFINITY".to_string(),
-        ast::Value::MinusInfinity => "MINUS-INFINITY".to_string(),
-        ast::Value::NotANumber => "NOT-A-NUMBER".to_string(),
-        ast::Value::List(items) if items.is_empty() => "{ }".to_string(),
-        ast::Value::List(items) if components(items) => {
-            let items: Vec<String> = items
-                .iter()
-                .map(|item| match item {
-                    ast::Value::NamedValue(name, number) => format!("{name}({})", notation(number)),
-                    other => notation(other),
-                })
-                .collect();
-
-            format!("{{ {} }}", items.join(" "))
-        }
-        ast::Value::List(items) => {
-            let items: Vec<String> = items.iter().map(notation).collect();
-
-            format!("{{ {} }}", items.join(", "))
-        }
-        ast::Value::NamedValue(name, value) => format!("{name} : {}", notation(value)),
-        ast::Value::SequenceValue(members) => {
-            let members: Vec<String> = members
-                .iter()
-                .map(|(name, value)| format!("{name} {}", notation(value)))
-                .collect();
-
-            format!("{{ {} }}", members.join(", "))
-        }
-        _ => "a value".to_string(),
-    }
-}
-
-/// A value as the syntax tree has it: of a value assignment, or of a
-/// setting, which is read with the type of its field.
-fn raw_of_value(value: &ast::Value) -> Raw {
-    match value {
-        ast::Value::Bool(value) => Raw::Bool(*value),
-        ast::Value::Number(number) if number.is_f64() => Raw::Float(value.clone()),
-        ast::Value::Number(number) => Raw::Int(integer_of(number)),
-        ast::Value::Str(text) => Raw::Text(text.clone()),
-        ast::Value::Identifier(name) => Raw::Word(name.clone()),
-        ast::Value::Null => Raw::Null,
-        other => Raw::Other(other.clone()),
-    }
-}
-
-/// How a value is told in a message.
-fn describe(raw: &Raw) -> String {
-    match raw {
-        Raw::Bool(true) => "TRUE".to_string(),
-        Raw::Bool(false) => "FALSE".to_string(),
-        Raw::Int(Some(number)) => number.to_string(),
-        Raw::Int(None) => "an integer".to_string(),
-        Raw::Float(_) => "a real number".to_string(),
-        Raw::Text(text) => format!("\"{text}\""),
-        Raw::Word(word) => format!("'{word}'"),
-        Raw::Null => "NULL".to_string(),
-        Raw::Other(_) => "a value".to_string(),
-    }
-}
-
-/// Whether a value may be of the built-in type `name` by its form: a
-/// number, a text, `TRUE` or `NULL` where only some types take one. What
-/// is in braces is not looked into.
-fn of_form(name: &str, raw: &Raw) -> bool {
-    let (number, text, boolean, null) = match name {
-        "GeneralizedTime" | "UTCTime" | "DATE" | "TIME-OF-DAY" | "DATE-TIME" | "DURATION"
-        | "ObjectDescriptor" | "TIME" => (false, true, false, false),
-        "REAL" => (true, false, false, false),
-        "OCTET STRING" | "BIT STRING" | "OBJECT IDENTIFIER" | "RELATIVE-OID" | "SEQUENCE"
-        | "SET" | "SEQUENCE OF" | "SET OF" | "CHOICE" | "EXTERNAL" | "EMBEDDED PDV" => {
-            (false, false, false, false)
-        }
-        _ => return true,
-    };
-
-    match raw {
-        Raw::Int(_) | Raw::Float(_) => number,
-        Raw::Text(_) => text,
-        Raw::Bool(_) => boolean,
-        Raw::Null => null,
-        Raw::Word(_) | Raw::Other(_) => true,
-    }
-}
-
 /// A type with no more than a name, and the name of a module for it.
 fn is_plain(type_: &Type) -> bool {
     let common = ast::Common {
@@ -1400,7 +1154,8 @@ fn kind_of(type_: &Type) -> Option<&str> {
 
 impl Classes for Builder<'_> {
     fn class(&self, module: usize, name: &str) -> Option<(usize, &ast::ObjectClassAssignment)> {
-        self.lookup
+        self.values
+            .lookup
             .at(module, Section::Class, name)
             .map(|(m, c)| (m, &self.modules[m].object_classes[c]))
     }
@@ -1411,7 +1166,7 @@ impl Classes for Builder<'_> {
         // A type defined by itself alone is an error of the compiler, so
         // a way has no more steps than there are types.
         for _ in 0..=self.types {
-            let Some((m, t)) = self.lookup.at(module, Section::Type, &name) else {
+            let Some((m, t)) = self.values.lookup.at(module, Section::Type, &name) else {
                 // A built-in type has no lower case letters, as the
                 // reading of objects tells it.
                 return (name == name.to_uppercase()).then_some(name);
@@ -1436,7 +1191,7 @@ impl<'a> Builder<'a> {
     // Names and places
 
     fn find(&self, module: usize, name: &str, section: Section) -> Found {
-        self.lookup.find(module, section, name)
+        self.values.lookup.find(module, section, name)
     }
 
     /// What else than `section` a name is, if it is found.
@@ -1563,7 +1318,7 @@ impl<'a> Builder<'a> {
 
     /// The class `name`, as seen from `module`.
     fn find_class(&self, module: usize, name: &str) -> Option<(usize, usize)> {
-        self.lookup.at(module, Section::Class, name)
+        self.values.lookup.at(module, Section::Class, name)
     }
 
     /// Whether class `c` of module `m` has dummy parameters, which the
@@ -2873,21 +2628,22 @@ impl<'a> Builder<'a> {
                 _ => skipped(self, problems, FORM, None, "it is not read".to_string()),
             },
             FieldKind::Value => {
-                let raw = match value {
+                let word;
+                let value = match value {
                     // An object read without its class reads a word as a
                     // type.
                     ast::Value::Type(type_)
                         if matches!(type_.body, Body::Referenced(_))
                             && type_.common == ast::Common::default() =>
                     {
-                        let Body::Referenced(word) = &type_.body else {
+                        let Body::Referenced(name) = &type_.body else {
                             unreachable!()
                         };
 
-                        match word.as_str() {
-                            "TRUE" => Raw::Bool(true),
-                            "FALSE" => Raw::Bool(false),
-                            "NULL" => Raw::Null,
+                        word = match name.as_str() {
+                            "TRUE" => ast::Value::Bool(true),
+                            "FALSE" => ast::Value::Bool(false),
+                            "NULL" => ast::Value::Null,
                             _ => {
                                 return skipped(
                                     self,
@@ -2897,13 +2653,15 @@ impl<'a> Builder<'a> {
                                     "it is not read".to_string(),
                                 );
                             }
-                        }
+                        };
+
+                        &word
                     }
                     ast::Value::Type(_) => return wrong_kind(self, problems, "a type"),
-                    _ => raw_of_value(value),
+                    value => value,
                 };
 
-                match self.value(raw, m, c, f, context.module) {
+                match self.value(value, m, c, f, context.module) {
                     Ok(value) => {
                         let (key, atomic) = self.value_key(&value, m, c, f, context.module);
 
@@ -2912,15 +2670,12 @@ impl<'a> Builder<'a> {
 
                         Ok((Setting::Value(value), meta))
                     }
-                    Err(Problem::NotOfType(value, why)) => {
-                        self.warn(
-                            VALUE_NOT_OF_TYPE,
-                            format!("{subject} is {value}, which {why}"),
-                            context,
-                        );
-
-                        unresolved(self, problems, format!("it is {value}, which {why}"))
-                    }
+                    // A value that is surely not of its type is refused,
+                    // as anywhere else.
+                    Err(Problem::NotOfType(value, why)) => Err(format!(
+                        "{subject} is {value}, which {why}{}.",
+                        self.place_text(context.location)
+                    )),
                     Err(Problem::Unresolved(why)) => {
                         skipped(self, problems, &why, None, why.clone())
                     }
@@ -3216,7 +2971,7 @@ impl<'a> Builder<'a> {
         };
 
         let found = match &type_.common.module_name {
-            Some(module) => match self.lookup.module(module) {
+            Some(module) => match self.values.lookup.module(module) {
                 Some(index) => self.find(index, name, Section::Type),
                 None => Found::Elsewhere(module.clone()),
             },
@@ -3322,7 +3077,7 @@ impl<'a> Builder<'a> {
 
                         let name = map.get("name")?.as_str()?.to_string();
                         let from = match map.remove("module_name") {
-                            Some(Json::String(name)) => self.lookup.module(&name)?,
+                            Some(Json::String(name)) => self.values.lookup.module(&name)?,
                             _ => module,
                         };
                         let qualified = if let Some((class, field)) = name.split_once('.') {
@@ -3335,7 +3090,7 @@ impl<'a> Builder<'a> {
                         } else if crate::compile::is_x680_type_name(&name) {
                             name
                         } else {
-                            let (m, t) = self.lookup.at(from, Section::Type, &name)?;
+                            let (m, t) = self.values.lookup.at(from, Section::Type, &name)?;
 
                             format!("{}.{}", self.modules[m].name, self.modules[m].types[t].name)
                         };
@@ -3344,7 +3099,7 @@ impl<'a> Builder<'a> {
                     }
                     Some("ComponentsOf") => {
                         let name = map.get("type_name")?.as_str()?;
-                        let (m, t) = self.lookup.at(module, Section::Type, name)?;
+                        let (m, t) = self.values.lookup.at(module, Section::Type, name)?;
                         let qualified =
                             format!("{}.{}", self.modules[m].name, self.modules[m].types[t].name);
 
@@ -3388,8 +3143,8 @@ impl<'a> Builder<'a> {
     ) -> Option<(&'s Type, usize)> {
         match setting {
             TypeSetting::Reference(name) => {
-                let m = self.lookup.module(&name.module)?;
-                let t = self.lookup.defined(m, Section::Type, &name.name)?;
+                let m = self.values.lookup.module(&name.module)?;
+                let t = self.values.lookup.defined(m, Section::Type, &name.name)?;
 
                 Some((&self.modules[m].types[t].type_, m))
             }
@@ -3418,13 +3173,13 @@ impl<'a> Builder<'a> {
             }
 
             let from = match &type_.common.module_name {
-                Some(name) => match self.lookup.module(name) {
+                Some(name) => match self.values.lookup.module(name) {
                     Some(from) => from,
                     None => break,
                 },
                 None => module,
             };
-            let Some((m, t)) = self.lookup.at(from, Section::Type, name) else {
+            let Some((m, t)) = self.values.lookup.at(from, Section::Type, name) else {
                 break;
             };
 
@@ -3601,236 +3356,47 @@ impl<'a> Builder<'a> {
     // ------------------------------------------------------------------
     // Values
 
-    /// What the value field `f` of class `c` of module `m` takes, as the
-    /// compiler resolved its type.
-    fn simple(&mut self, m: usize, c: usize, f: usize) -> Rc<Simple> {
-        if let Some(simple) = self.simple.get(&(m, c, f)) {
-            return simple.clone();
-        }
+    /// Whether the value field `f` of class `c` of module `m` is of an
+    /// OBJECT IDENTIFIER or a RELATIVE-OID.
+    fn is_object_identifier(&self, m: usize, c: usize, f: usize) -> bool {
+        let field = &self.modules[m].object_classes[c].fields[f];
 
-        let simple = Rc::new(self.find_simple(m, c, f));
-
-        self.simple.insert((m, c, f), simple.clone());
-
-        simple
-    }
-
-    fn find_simple(&self, m: usize, c: usize, f: usize) -> Simple {
-        let class = &self.modules[m].object_classes[c];
-        let field = &class.fields[f];
-        let compiler = self.compiler;
-        let Some(&resolved) = self
-            .compiled
-            .get(m)
-            .and_then(|classes| classes.get(class.name.as_str()))
-            .and_then(|fields| fields.get(field.name.as_str()))
-        else {
-            return Simple::Other(None);
-        };
-        let mut type_ = &resolved.type_;
-        let mut module = m;
-        let mut constraints = Vec::new();
-
-        // A type defined by itself alone is an error of the compiler, so
-        // a way has no more steps than there are types.
-        for _ in 0..=self.types {
-            if let Some(values) = &type_.common.restricted_to {
-                constraints.push(values.clone());
-            }
-
-            let context = type_
-                .common
-                .module_name
-                .as_deref()
-                .and_then(|name| compiler.modules.iter().position(|m| m.name == name))
-                .unwrap_or(module);
-
-            let builtin = |name: &str| match name {
-                "BOOLEAN" => Simple::Boolean,
-                "NULL" => Simple::Null,
-                name if is_restricted_string_type(name) => Simple::Text(name.to_string()),
-                name => Simple::Other(Some(name.to_string())),
-            };
-
-            match &type_.body {
-                Body::Builtin(name) => return builtin(name),
-                Body::Integer(named) => {
-                    let named = named
-                        .iter()
-                        .flatten()
-                        .filter_map(|n| match &n.number {
-                            ast::Value::Number(number) => {
-                                Some((n.name.clone(), integer_of(number)?))
-                            }
-                            _ => None,
-                        })
-                        .collect();
-
-                    return Simple::Integer { named, constraints };
-                }
-                Body::Enumerated(items) => {
-                    return Simple::Enumerated(
-                        items
-                            .iter()
-                            .filter_map(|item| match item {
-                                ast::EnumItem::Number(n) => Some(n.name.clone()),
-                                ast::EnumItem::ExtensionMarker => None,
-                            })
-                            .collect(),
-                    );
-                }
-                Body::BitString(_) => return Simple::Other(Some("BIT STRING".to_string())),
-                Body::Sequence(_)
-                | Body::Set(_)
-                | Body::Choice(_)
-                | Body::SequenceOf(..)
-                | Body::SetOf(..) => return Simple::Other(Some(type_.type_name())),
-                Body::Referenced(name) if is_builtin_type_name(name) => return builtin(name),
-                Body::Referenced(name) if !name.contains('&') => {
-                    match compiler.lookup_type(name, context) {
-                        Ok((found, t)) => {
-                            type_ = &compiler.modules[found].types[t].type_;
-                            module = found;
-                        }
-                        Err(_) => return Simple::Other(None),
-                    }
-                }
-                _ => return Simple::Other(None),
-            }
-        }
-
-        Simple::Other(None)
+        self.values
+            .chain(&field.type_, m, None)
+            .is_ok_and(|chain| matches!(chain.kind, Kind::ObjectIdentifier | Kind::RelativeOid))
     }
 
     /// A value of the value field `f` of class `c` of module `m`, written
-    /// in module `module`, converted by the type of the field. A value
-    /// by reference is followed to the value it is, however long the way.
+    /// in module `module`, as a value of the type of the field, which
+    /// `values` tells. A value by reference is followed to the value it
+    /// is, however long the way.
     fn value(
-        &mut self,
-        raw: Raw,
+        &self,
+        value: &ast::Value,
         m: usize,
         c: usize,
         f: usize,
         module: usize,
     ) -> Result<SettingValue, Problem> {
-        let simple = self.simple(m, c, f);
-        let (mut raw, mut module) = (raw, module);
-        // The values by reference followed, to tell a value as it is
-        // written and one defined by itself.
-        let mut way: Vec<String> = Vec::new();
-        let mut passed: HashSet<(usize, usize)> = HashSet::new();
-        let not_of_type = |raw: &Raw| {
-            Err(Problem::NotOfType(
-                describe(raw),
-                format!("is not a value of {}", simple.name()),
-            ))
-        };
-        let not_read = || Err(Problem::Unresolved("its value is not read".to_string()));
+        let field = &self.modules[m].object_classes[c].fields[f];
 
-        while let Raw::Word(name) = &raw {
-            match &*simple {
-                Simple::Enumerated(items) if items.contains(name) => {
-                    return Ok(SettingValue::Enumerated(name.clone()));
-                }
-                Simple::Integer { named, .. } => {
-                    if let Some((_, number)) = named.iter().find(|(n, _)| n == name) {
-                        raw = Raw::Int(Some(*number));
-
-                        break;
+        Ok(
+            match self.values.typed(value, module, &field.type_, m, None)? {
+                Typed::Boolean(value) => SettingValue::Boolean(value),
+                Typed::Integer(number) => match i128::try_from(&number) {
+                    Ok(number) => SettingValue::Integer(number),
+                    Err(_) => {
+                        return Err(Problem::Unresolved(
+                            "its value is too large to be read".to_string(),
+                        ));
                     }
-                }
-                _ => {}
-            }
-
-            let name = name.clone();
-
-            match self.find(module, &name, Section::Value) {
-                Found::At(found, v) => {
-                    way.push(name);
-
-                    if !passed.insert((found, v)) {
-                        return Err(defined_by_itself(&way));
-                    }
-
-                    raw = raw_of_value(&self.modules[found].values[v].value);
-                    module = found;
-                }
-                Found::Elsewhere(from) => {
-                    return Err(Problem::Imported(
-                        format!(
-                            "value '{name}' is imported from module '{from}', which is not given"
-                        ),
-                        from,
-                    ));
-                }
-                Found::Nowhere => {
-                    let problem = match &*simple {
-                        Simple::Enumerated(_) => Problem::NotOfType(
-                            format!("'{name}'"),
-                            "is not an item of its type, ENUMERATED, and names no value"
-                                .to_string(),
-                        ),
-                        Simple::Other(_) => Problem::Unresolved(format!("'{name}' names no value")),
-                        _ => Problem::NotOfType(
-                            format!("'{name}'"),
-                            format!("names no value of {}", simple.name()),
-                        ),
-                    };
-
-                    return Err(Self::as_written(problem, &way));
-                }
-            }
-        }
-
-        let result = match (&*simple, raw) {
-            (_, Raw::Other(ast::Value::UnsupportedValue)) => Err(Problem::Unresolved(
-                "it is in a form the compiler does not read: information from objects or a name \
-                 given actual parameters"
-                    .to_string(),
-            )),
-            (Simple::Boolean, Raw::Bool(value)) => Ok(SettingValue::Boolean(value)),
-            (Simple::Integer { constraints, .. }, Raw::Int(Some(number))) => constraints
-                .iter()
-                .find(|values| in_constraint(number, values) == Some(false))
-                .map_or(Ok(SettingValue::Integer(number)), |_| {
-                    Err(Problem::NotOfType(
-                        number.to_string(),
-                        "the constraints of its type, INTEGER, do not permit".to_string(),
-                    ))
-                }),
-            (Simple::Integer { .. }, Raw::Int(None)) => Err(Problem::Unresolved(
-                "its value is too large to be read".to_string(),
-            )),
-            (Simple::Text(_), Raw::Text(text)) => Ok(SettingValue::String(text)),
-            (Simple::Null, Raw::Null) => Ok(SettingValue::Null),
-            (Simple::Other(Some(name)), raw) if !of_form(name, &raw) => not_of_type(&raw),
-            (Simple::Other(_), raw) => match raw {
-                Raw::Bool(value) => Ok(SettingValue::Other(ast::Value::Bool(value))),
-                Raw::Int(Some(number)) => match i64::try_from(number) {
-                    Ok(number) => Ok(SettingValue::Other(ast::Value::int(number))),
-                    Err(_) => not_read(),
                 },
-                Raw::Text(text) => Ok(SettingValue::Other(ast::Value::Str(text))),
-                Raw::Null => Ok(SettingValue::Other(ast::Value::Null)),
-                Raw::Other(value) | Raw::Float(value) => Ok(SettingValue::Other(value)),
-                Raw::Int(None) | Raw::Word(_) => not_read(),
+                Typed::Enumerated(name) => SettingValue::Enumerated(name),
+                Typed::Text(text) => SettingValue::String(text),
+                Typed::Null => SettingValue::Null,
+                Typed::Other(value) => SettingValue::Other(value),
             },
-            (_, Raw::Other(_)) => not_read(),
-            (_, raw) => not_of_type(&raw),
-        };
-
-        result.map_err(|problem| Self::as_written(problem, &way))
-    }
-
-    /// A problem of a value told with the value by reference it was
-    /// written as, the first of `way`, if any.
-    fn as_written(problem: Problem, way: &[String]) -> Problem {
-        match (problem, way.first()) {
-            (Problem::NotOfType(value, why), Some(first)) => {
-                Problem::NotOfType(format!("'{first}' ({value})"), why)
-            }
-            (problem, _) => problem,
-        }
+        )
     }
 
     /// What tells a value of field `f` of class `c` of module `m`,
@@ -3852,7 +3418,7 @@ impl<'a> Builder<'a> {
             SettingValue::String(text) => format!("string {}", Json::from(text.as_str())),
             SettingValue::Null => "null".to_string(),
             SettingValue::Other(value) => {
-                if self.simple(m, c, f).is_object_identifier() {
+                if self.is_object_identifier(m, c, f) {
                     return match self.arcs(value, module) {
                         Some(arcs) => (Some(format!("arcs {arcs:?}")), true),
                         None => (None, false),
@@ -3896,7 +3462,11 @@ impl<'a> Builder<'a> {
                 ast::Value::Identifier(name) => Some((name, 0)),
                 ast::Value::List(components) => match components.first() {
                     Some(ast::Value::Identifier(name))
-                        if self.lookup.at(module, Section::Value, name).is_some() =>
+                        if self
+                            .values
+                            .lookup
+                            .at(module, Section::Value, name)
+                            .is_some() =>
                     {
                         Some((name, 1))
                     }
@@ -3907,7 +3477,7 @@ impl<'a> Builder<'a> {
             let Some((name, skip)) = follow else {
                 break;
             };
-            let (m, v) = self.lookup.at(module, Section::Value, name)?;
+            let (m, v) = self.values.lookup.at(module, Section::Value, name)?;
 
             if !passed.insert((m, v)) {
                 return None;
@@ -3957,7 +3527,7 @@ impl<'a> Builder<'a> {
             SettingValue::String(text) => format!("\"{text}\""),
             SettingValue::Null => "NULL".to_string(),
             SettingValue::Other(value) => {
-                if self.simple(m, c, f).is_object_identifier()
+                if self.is_object_identifier(m, c, f)
                     && let Some(arcs) = self.arcs(value, module)
                 {
                     let arcs: Vec<String> = arcs.iter().map(u128::to_string).collect();

@@ -109,13 +109,15 @@ compiler does not support (parameterized classes, `TYPE-IDENTIFIER`,
 `EXCEPT`) is listed in `unresolved` with a reason. Not yet stable; it
 may change in a minor release.
 
-The compiler refuses objects or sets that are in themselves and two
+The compiler refuses objects or sets that are in themselves, two
 objects of a set, surely different, with surely the same `UNIQUE`
-value, and warns
+value, and a value that is surely not of its type, in a setting, a
+`DEFAULT`, a value assignment, a named number or a constraint, as `1.5`
+or `TRUE` for an `INTEGER`. It warns
 (`compile_to_asni_with_warnings`, or on stderr from `asnkitcc`) with
 the kinds `UnknownObjectClass`, `ObjectNotOfSyntax`, `UnknownType`,
-`SettingOfWrongKind`, `ValueNotOfType`, `MissingSetting` and
-`UnknownObject`, besides `RecursiveType`.
+`SettingOfWrongKind`, `MissingSetting` and `UnknownObject`, besides
+`RecursiveType`.
 
 ## Pragmas
 

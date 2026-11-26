@@ -920,6 +920,10 @@ fn convert_value(tokens: &ValueTokens, type_name: Option<&str>) -> Data {
     }
 
     match (type_name, &tokens.first) {
+        // TRUE is what it is, which the Python parser made a string of.
+        (Some("INTEGER"), Tok::Word(word)) if word == "TRUE" || word == "FALSE" => {
+            Data::Bool(word == "TRUE")
+        }
         (Some("INTEGER"), first) => convert_number(tok_data(first)),
         (Some("BOOLEAN"), Tok::Word(word)) if word == "TRUE" || word == "FALSE" => {
             Data::Bool(word == "TRUE")
@@ -3716,16 +3720,20 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
             if let Ok(object) = object(i) {
                 let assignment = RawValue {
                     name: name.clone(),
-                    type_name: class_name,
                     value: object,
                     location: offset_location(i, offset),
                     pragmas: Vec::new(),
-                    parameters,
                     actual_parameters: None,
+                    // A value in braces of a type, which is read again as
+                    // one once all is parsed, if no class has the name.
                     source: Source {
                         offset: Some(object_offset),
+                        type_: Some(Box::new(Type::new(Body::Referenced(class_name.clone())))),
+                        parameterized: parameters.is_some(),
                         ..Source::default()
                     },
+                    type_name: class_name,
+                    parameters,
                 };
 
                 assign_once(i, module, &name, offset)?;
@@ -3737,25 +3745,28 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
     }
 
     i.reset(&after_name);
-    let mut type_ = commit(parse_type(i))?;
+    let type_ = commit(parse_type(i))?;
     commit(lit(i, "::="))?;
     let value_offset = here(i);
     let braced = peek_char(i) == Some('{');
     let tokens = commit(value_tokens(i))?;
     let type_name = type_.type_name();
     let data = convert_value(&tokens, Some(&type_name));
+    let actual_parameters = type_.common.actual_parameters.clone();
     let assignment = RawValue {
         name: name.clone(),
         type_name,
         value: RawData::Data(data),
         location: offset_location(i, offset),
         pragmas: Vec::new(),
-        parameters,
-        actual_parameters: type_.common.actual_parameters.take(),
         source: Source {
             offset: braced.then_some(value_offset),
+            parameterized: parameters.is_some(),
+            type_: Some(Box::new(type_)),
             ..Source::default()
         },
+        parameters,
+        actual_parameters,
     };
 
     assign_once(i, module, &name, offset)?;

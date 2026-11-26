@@ -10,7 +10,7 @@
 
 use asnkit_compiler::information::InformationObjects;
 use asnkit_compiler::{
-    CompileOptions, Input, Warning, compile_to_asni_with_warnings, information_objects,
+    CompileOptions, Input, Warning, compile, compile_to_asni_with_warnings, information_objects,
 };
 
 fn module(body: &str) -> Input {
@@ -248,35 +248,38 @@ fn references_are_followed_however_many_there_are() {
     let input = module(&format!(
         "T0 ::= INTEGER (0..5)\n{types}v0 INTEGER ::= 3\n{values}\
          C ::= CLASS {{ &id T100 UNIQUE, &n INTEGER OPTIONAL }}\n\
-         a C ::= {{ &id \"text\" }}\nb C ::= {{ &id 1, &n v100 }}\n\
-         c C ::= {{ &id 2, &n w }}\nw INTEGER ::= x\nx INTEGER ::= w"
+         b C ::= {{ &id 1, &n v100 }}"
     ));
-    let (warnings, view) = compiled(input);
-    let told: Vec<(&str, &str)> = warnings
-        .iter()
-        .map(|warning| {
-            (
-                warning.kind.as_str(),
-                warning.message.split(", at line").next().unwrap(),
-            )
-        })
-        .collect();
+    let (warnings, view) = compiled(input.clone());
 
-    assert_eq!(
-        told,
-        [
-            (
-                "ValueNotOfType",
-                "Setting '&id' of object 'a' in module 'M' is \"text\", which is not a value of \
-                 INTEGER"
-            ),
-            (
-                "ValueNotOfType",
-                "Setting '&n' of object 'c' in module 'M' is 'w', which is defined by itself, \
-                 through 'x', and is not a value"
-            ),
-        ]
-    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    // A value that is not of the type at the end, and one defined by
+    // itself, which is no value, are refused.
+    for (more, expected) in [
+        (
+            "a C ::= { &id \"text\" }",
+            "Setting '&id' of object 'a' in module 'M' is \"text\", which is not a value of \
+             'T100' (INTEGER)",
+        ),
+        (
+            "c C ::= { &id 2, &n w }\nw INTEGER ::= x\nx INTEGER ::= w",
+            "Value 'w' in module 'M' is defined by itself, through 'x', and is not a value",
+        ),
+    ] {
+        let Input::String(text) = &input else {
+            unreachable!()
+        };
+        let input = Input::String(text.replace("\nEND\n", &format!("\n{more}\nEND\n")));
+        let error = std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(move || compile(&input).unwrap_err().message)
+            .unwrap()
+            .join()
+            .unwrap();
+
+        assert_eq!(error.split(", at line").next().unwrap(), expected);
+    }
 
     let b = view.object("M", "b").unwrap();
 

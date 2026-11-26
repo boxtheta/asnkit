@@ -95,8 +95,9 @@ asnkit writes it.
 valid ASN.1 but likely to cause trouble, as types that refer to
 themselves, and still write what they make. A type defined by itself
 alone, as `A ::= B` and `B ::= A`, is an error, and so are a type of
-which every value would hold another and a constraint that permits no
-value, as `INTEGER (5..1)`. See the
+which every value would hold another, a constraint that permits no
+value, as `INTEGER (5..1)`, and a value that is not of its type, as
+`INTEGER DEFAULT 1.5` or `x BOOLEAN ::= 1`. See the
 [README](https://github.com/boxtheta/asnkit#command-line) of the
 repository for the warnings. `schema` prints them too when it compiles
 ASN.1 files with `--any-defined-by`.

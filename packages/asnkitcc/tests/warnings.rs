@@ -73,7 +73,7 @@ fn quiet_leaves_out_what_is_not_read_and_tells_the_rest() {
         "Foo DEFINITIONS ::= BEGIN\n\
          C ::= CLASS { &id INTEGER UNIQUE }\n\
          a C ::= { &id 1 }\nS C ::= { a EXCEPT a }\n\
-         w C ::= { &id \"text\" }\n\
+         w C ::= { &id 2, &id 3 }\n\
          END\n",
     )
     .unwrap();
@@ -83,8 +83,8 @@ fn quiet_leaves_out_what_is_not_read_and_tells_the_rest() {
                     which are not supported; those members are not followed, and its UNIQUE \
                     fields are checked among its other objects only, in 'objects.asn' at line 4, \
                     column 1.\n";
-    let wrong = "warning: Setting '&id' of object 'w' in module 'Foo' is \"text\", which is not \
-                 a value of INTEGER, in 'objects.asn' at line 5, column 1.\n";
+    let wrong = "warning: Object 'w' in module 'Foo' gives field '&id' twice, in 'objects.asn' \
+                 at line 5, column 1.\n";
 
     fs::write(folder.join("none.toml"), "").unwrap();
 

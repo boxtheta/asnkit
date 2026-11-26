@@ -31,8 +31,8 @@ END
 ";
 
 /// Objects in objects, values of a SEQUENCE, a number for an unbounded
-/// INTEGER, a text for an INTEGER, objects with the fields of their
-/// class, a field given twice, sets in sets, and EXCEPT.
+/// INTEGER, objects with the fields of their class, a field given twice,
+/// sets in sets, and EXCEPT.
 const SETTINGS: &str = "
 M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
 ERR ::= CLASS { &Parameter OPTIONAL, &code INTEGER UNIQUE } WITH SYNTAX { [PARAMETER &Parameter] CODE &code }
@@ -43,7 +43,7 @@ op1 OP ::= { ARGUMENT BOOLEAN ERR e1 CODE 1 }
 op2 OP ::= { ARGUMENT BOOLEAN ERR { PARAMETER INTEGER CODE 1 } CODE 2 }
 op3 OP ::= { ARGUMENT BOOLEAN SEQ { a 1, b TRUE } CODE 3 }
 op4 OP ::= { ARGUMENT BOOLEAN CODE 70000 }
-op5 OP ::= { ARGUMENT BOOLEAN CODE \"x\" }
+op5 OP ::= { ARGUMENT BOOLEAN CODE 5 }
 op6 OP ::= { &Argument BOOLEAN, &code 1 }
 op7 OP ::= { &Argument BOOLEAN, &seq { a 1, b TRUE }, &code 1 }
 op8 OP ::= { ARGUMENT BOOLEAN CODE 1 }
@@ -317,7 +317,7 @@ fn two_objects_of_a_set_with_the_same_value_of_a_unique_field_are_an_error() {
     // A value that is not resolved is not compared.
     assert!(
         compile(&module(&format!(
-            "{class}a E ::= {{ CODE 1 }}\nS E ::= {{ a | {{ CODE nope }} }}"
+            "IMPORTS nope FROM Missing;\n{class}a E ::= {{ CODE 1 }}\nS E ::= {{ a | {{ CODE nope }} }}"
         )))
         .is_ok()
     );
@@ -335,11 +335,6 @@ fn objects_in_objects_and_sets_in_sets_are_resolved() {
     assert_eq!(
         told(&input),
         [
-            (
-                "ValueNotOfType",
-                "Setting '&code' of object 'op5' in module 'M' is \"x\", which is not a value \
-                 of INTEGER, at line 11, column 1."
-            ),
             (
                 "ObjectNotOfSyntax",
                 "Object 'op9' in module 'M' does not follow the syntax of its class 'OP', at \
@@ -413,15 +408,15 @@ fn objects_in_objects_and_sets_in_sets_are_resolved() {
         Some(&integer(70000))
     );
 
-    let op5 = object(&view, "op5");
-
-    assert!(matches!(
-        view.setting(op5, "&code"),
-        Some(Setting::Unresolved(_))
-    ));
+    // A text for an INTEGER is refused.
     assert_eq!(
-        reasons(&op5.unresolved),
-        ["setting '&code': it is \"x\", which is not a value of INTEGER"]
+        error_of(&string(&SETTINGS.replace(
+            "ARGUMENT BOOLEAN CODE 5 }",
+            "ARGUMENT BOOLEAN CODE \"x\" }"
+        )))
+        .message,
+        "Setting '&code' of object 'op5' in module 'M' is \"x\", which is not a value of \
+         INTEGER, at line 11, column 1."
     );
 
     // With the fields of the class, the same as with its syntax.
@@ -694,6 +689,14 @@ fn each_warning_tells_what_is_wrong() {
                    blue INTEGER ::= 3\nx INTEGER ::= 1\n";
     let warning_of = |body: &str| {
         let input = module(&format!("{classes}{body}"));
+
+        // A value that is not of its type is refused.
+        if let Err(error) = compile(&input) {
+            let message = error.message.split(", at line").next().unwrap().to_string();
+
+            return (error.kind, message);
+        }
+
         let mut told = told(&input);
 
         assert_eq!(told.len(), 1, "{body}: {told:?}");
@@ -708,7 +711,7 @@ fn each_warning_tells_what_is_wrong() {
         (
             "o C ::= { TYPE INTEGER FLAG 1 }",
             pair(
-                "ValueNotOfType",
+                "CompileError",
                 "Setting '&flag' of object 'o' in module 'M' is 1, which is not a value of \
                  BOOLEAN",
             ),
@@ -716,7 +719,7 @@ fn each_warning_tells_what_is_wrong() {
         (
             "o C ::= { TYPE INTEGER FLAG \"TRUE\" }",
             pair(
-                "ValueNotOfType",
+                "CompileError",
                 "Setting '&flag' of object 'o' in module 'M' is \"TRUE\", which is not a value \
                  of BOOLEAN",
             ),
@@ -724,23 +727,23 @@ fn each_warning_tells_what_is_wrong() {
         (
             "o C ::= { TYPE INTEGER COLOR blue }",
             pair(
-                "ValueNotOfType",
-                "Setting '&color' of object 'o' in module 'M' is 'blue' (3), which is not a \
-                 value of ENUMERATED",
+                "CompileError",
+                "Setting '&color' of object 'o' in module 'M' is 'blue' (3), which is a value of \
+                 INTEGER, not of 'Color' (ENUMERATED)",
             ),
         ),
         (
             "o C ::= { TYPE INTEGER COLOR yellow }",
             pair(
-                "ValueNotOfType",
+                "CompileError",
                 "Setting '&color' of object 'o' in module 'M' is 'yellow', which is not an item \
-                 of its type, ENUMERATED, and names no value",
+                 of 'Color' (ENUMERATED), and names no value",
             ),
         ),
         (
             "o C ::= { TYPE INTEGER NAME TRUE }",
             pair(
-                "ValueNotOfType",
+                "CompileError",
                 "Setting '&name' of object 'o' in module 'M' is TRUE, which is not a value of \
                  IA5String",
             ),
@@ -748,22 +751,22 @@ fn each_warning_tells_what_is_wrong() {
         (
             "o C ::= { TYPE INTEGER NULL 0 }",
             pair(
-                "ValueNotOfType",
+                "CompileError",
                 "Setting '&null' of object 'o' in module 'M' is 0, which is not a value of NULL",
             ),
         ),
         (
             "o C ::= { TYPE INTEGER N two }",
             pair(
-                "ValueNotOfType",
-                "Setting '&n' of object 'o' in module 'M' is 'two', which names no value of \
-                 INTEGER",
+                "CompileError",
+                "Setting '&n' of object 'o' in module 'M' is 'two', which is not a named number \
+                 of INTEGER, and names no value",
             ),
         ),
         (
             "o C ::= { TYPE INTEGER ERROR { CODE 11 } }",
             pair(
-                "ValueNotOfType",
+                "CompileError",
                 "Setting '&code' of the object of setting '&error' of object 'o' in module 'M' \
                  is 11, which the constraints of its type, INTEGER, do not permit",
             ),
@@ -952,6 +955,43 @@ fn values_are_followed_and_converted_by_the_types_of_their_fields() {
     assert_eq!(id.to_tree(), serde_json::json!([1, 2, 3]));
 }
 
+/// A value by reference is judged by the type of the value it names: a
+/// value of a type with named numbers, given by one of them, is a value
+/// of an INTEGER with none, which was told as no value of it.
+#[test]
+fn a_value_by_reference_is_judged_by_the_type_of_the_value_it_names() {
+    let input = module(
+        "C ::= CLASS { &id INTEGER UNIQUE, &n INTEGER OPTIONAL, &t T OPTIONAL }\n\
+         T ::= INTEGER { six(6) }\n\
+         vsix T ::= six\n\
+         n1 C ::= { &id 1, &n vsix }\n\
+         n2 C ::= { &id 2, &t six }\n\
+         n3 C ::= { &id 3, &t vsix }\n\
+         n4 C ::= { &id vsix }",
+    );
+
+    assert!(warnings_of(&input).is_empty(), "{:?}", warnings_of(&input));
+
+    let view = information_objects(&input).unwrap();
+
+    for (name, field) in [("n1", "&n"), ("n2", "&t"), ("n3", "&t"), ("n4", "&id")] {
+        let object = object(&view, name);
+
+        assert!(object.is_resolved(), "{name}: {:?}", object.unresolved);
+        assert_eq!(view.setting(object, field), Some(&integer(6)), "{name}");
+    }
+
+    // A value of another kind is not one, however it is named.
+    assert_eq!(
+        error_of(&module(
+            "C ::= CLASS { &id INTEGER }\nyes BOOLEAN ::= TRUE\no C ::= { &id yes }"
+        ))
+        .message,
+        "Setting '&id' of object 'o' in module 'M' is 'yes' (TRUE), which is a value of BOOLEAN, \
+         not of INTEGER, at line 4, column 1."
+    );
+}
+
 #[test]
 fn what_the_compiler_does_not_support_is_not_resolved_and_told_once() {
     let cases: Vec<(&str, &str, &[&str])> = vec![
@@ -969,11 +1009,6 @@ fn what_the_compiler_does_not_support_is_not_resolved_and_told_once() {
             "IMPORTS T FROM Elsewhere;\nC ::= CLASS { &T }\no C ::= { &T T }",
             "setting '&T': type 'T' is imported from module 'Elsewhere', which is not given",
             &["Setting '&T' of object 'o' in module 'M' is not read"],
-        ),
-        (
-            "C ::= CLASS { &id INTEGER }\no C ::= { &id { 1 2 } }",
-            "setting '&id': its value is not read",
-            &["Setting '&id' of object 'o' in module 'M' is not read"],
         ),
         // Parameterized classes and objects, and objects of them, whose
         // names may be dummy parameters (X.683 8).
@@ -1537,6 +1572,14 @@ fn settings_of_the_wrong_kind_and_fields_given_twice_are_told() {
                    v INTEGER ::= 5\nen E ::= { N 1 }\nES E ::= { en }\nn C ::= { ID 0 }\n";
     let warning_of = |body: &str| {
         let input = module(&format!("{classes}{body}"));
+
+        // A value that is not of its type is refused.
+        if let Err(error) = compile(&input) {
+            let message = error.message.split(", at line").next().unwrap().to_string();
+
+            return (error.kind, message);
+        }
+
         let mut told = told(&input);
 
         assert_eq!(told.len(), 1, "{body}: {told:?}");
@@ -1607,7 +1650,7 @@ fn settings_of_the_wrong_kind_and_fields_given_twice_are_told() {
         (
             "o C ::= { ID 1 OS 5 }",
             pair(
-                "ValueNotOfType",
+                "CompileError",
                 "Setting '&os' of object 'o' in module 'M' is 5, which is not a value of OCTET \
                  STRING",
             ),
@@ -1615,7 +1658,7 @@ fn settings_of_the_wrong_kind_and_fields_given_twice_are_told() {
         (
             "o C ::= { ID 1 OS \"abc\" }",
             pair(
-                "ValueNotOfType",
+                "CompileError",
                 "Setting '&os' of object 'o' in module 'M' is \"abc\", which is not a value of \
                  OCTET STRING",
             ),
@@ -1623,7 +1666,7 @@ fn settings_of_the_wrong_kind_and_fields_given_twice_are_told() {
         (
             "o C ::= { ID 1 BS TRUE }",
             pair(
-                "ValueNotOfType",
+                "CompileError",
                 "Setting '&bs' of object 'o' in module 'M' is TRUE, which is not a value of BIT \
                  STRING",
             ),
@@ -1631,14 +1674,15 @@ fn settings_of_the_wrong_kind_and_fields_given_twice_are_told() {
         (
             "o C ::= { ID 1 SQ 5 }",
             pair(
-                "ValueNotOfType",
-                "Setting '&sq' of object 'o' in module 'M' is 5, which is not a value of SEQUENCE",
+                "CompileError",
+                "Setting '&sq' of object 'o' in module 'M' is 5, which is not a value of 'Sq' \
+                 (SEQUENCE)",
             ),
         ),
         (
             "o C ::= { ID 1 OID \"1.2\" }",
             pair(
-                "ValueNotOfType",
+                "CompileError",
                 "Setting '&oid' of object 'o' in module 'M' is \"1.2\", which is not a value of \
                  OBJECT IDENTIFIER",
             ),
@@ -1646,8 +1690,25 @@ fn settings_of_the_wrong_kind_and_fields_given_twice_are_told() {
         (
             "o C ::= { ID 1 R TRUE }",
             pair(
-                "ValueNotOfType",
+                "CompileError",
                 "Setting '&r' of object 'o' in module 'M' is TRUE, which is not a value of REAL",
+            ),
+        ),
+        // What is in braces is read with the types in it.
+        (
+            "o C ::= { ID 1 SQ { a \"x\" } }",
+            pair(
+                "CompileError",
+                "Setting '&sq' of object 'o' in module 'M' is { a \"x\" }, which has \"x\" for \
+                 'a', which is not a value of INTEGER",
+            ),
+        ),
+        (
+            "o C ::= { ID { 1 2 } }",
+            pair(
+                "CompileError",
+                "Setting '&id' of object 'o' in module 'M' is { 1 2 }, which is not a value of \
+                 INTEGER",
             ),
         ),
     ] {
@@ -1663,9 +1724,9 @@ fn settings_of_the_wrong_kind_and_fields_given_twice_are_told() {
         ["it gives field '&id' twice"]
     );
 
-    // What is in braces is as written, and not checked.
+    // What is in braces is as written, once it is checked.
     let input = module(&format!(
-        "{classes}o C ::= {{ ID 1 OS 'FF'H BS {{ }} SQ {{ a \"x\" }} OID {{ 1 2 }} R 5 }}"
+        "{classes}o C ::= {{ ID 1 OS 'FF'H BS {{ }} SQ {{ a 1 }} OID {{ 1 2 }} R 5 }}"
     ));
 
     assert!(warnings_of(&input).is_empty(), "{:?}", warnings_of(&input));
@@ -1940,7 +2001,7 @@ fn what_is_not_read_is_told_once_for_each_assignment_and_each_module_not_given()
          b C ::= { ID e1.&id O { ID x.&id } }\n\
          All C ::= { a | b | { ID 2 TYPE INSTANCE OF X } }\n\
          Ex C ::= { All EXCEPT a }\n\
-         w C ::= { ID \"text\" }",
+         w C ::= { ID 3 O nope }",
     );
     let warnings = warnings_of(&input);
     let told: Vec<(&str, &str)> = warnings
@@ -1966,9 +2027,9 @@ fn what_is_not_read_is_told_once_for_each_assignment_and_each_module_not_given()
                  7, column 1. One more thing in it is not read, which is not told."
             ),
             (
-                "ValueNotOfType",
-                "Setting '&id' of object 'w' in module 'M' is \"text\", which is not a value of \
-                 INTEGER, at line 10, column 1."
+                "UnknownObject",
+                "Setting '&o' of object 'w' in module 'M' is 'nope', which names no object, at \
+                 line 10, column 1."
             ),
             (
                 "NotRead",

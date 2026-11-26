@@ -400,6 +400,22 @@ nothing on success but warnings. Its output is checked against the
 cases in `packages/asnkit-compiler/tests/golden`, recorded from the
 Python compiler it replaced.
 
+A value that is not of its type is an error, wherever it is written: a
+`DEFAULT` of a member, a value assignment, the number of a named number,
+a named bit or an item of an enumeration given by reference, a single
+value of a constraint, and a setting of an information object or a
+`DEFAULT` of a field of a class. It is never truncated or converted:
+`1.5`, `2.0` and `TRUE` are not values of an `INTEGER`, and a value by
+reference is one of the type of the value it names, as `r REAL ::= 2`
+is not an `INTEGER`. A value outside a constraint is an error where
+the constraint is told in full: single values, ranges and `SIZE`, of
+a root that is not extensible, of the type and of the types it refers
+to; `INTEGER (0..7, ...) DEFAULT 9` compiles. So is a constraint of a
+form its type can not have, as `IA5String (5)`, `BOOLEAN (SIZE (1))` or
+a range of an `IA5String`, and two named bits with the same number, or
+two named numbers, named bits or items with the same name. What the compiler can not follow is not judged: a dummy
+parameter, a type given actual parameters, a value it does not read.
+
 The compiler warns, on standard error, of what is likely to cause
 trouble, and still writes the file:
 
@@ -419,11 +435,6 @@ runtimes do not check table constraints:
 - `SettingOfWrongKind`: a setting that is not of the kind of its field,
   as `TYPE 5` where `TYPE &Type` is in the syntax of the class, or an
   object of another class than that of the field or the set.
-- `ValueNotOfType`: a value setting that is not a value of the type of
-  its field, as a text for an `INTEGER`, a number outside its
-  constraint, or a number for an `OCTET STRING`. Of a type that is not
-  a number, a text, a `BOOLEAN`, an `ENUMERATED` or `NULL`, only the form
-  of the value is checked: what is in braces is not.
 - `MissingSetting`: an object with no setting of a field that is not
   `OPTIONAL` and has no `DEFAULT`.
 - `UnknownObject`: a member of an object set, or an object setting,

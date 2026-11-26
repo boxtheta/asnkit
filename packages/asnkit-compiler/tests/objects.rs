@@ -889,13 +889,15 @@ fn a_value_setting_is_a_value_of_the_type_of_its_field() {
 
 #[test]
 fn a_real_number_is_never_an_integer() {
-    // CODE 1.5 is not a value of an INTEGER: it is kept as written, in the
-    // tree, in the view and in what is compiled, and is told.
-    let input = module(
-        "C ::= CLASS { &code INTEGER, &flag BOOLEAN DEFAULT TRUE } WITH SYNTAX { CODE &code [FLAG &flag] }\n\
-         a C ::= { CODE 1.5 }\nb C ::= { &code 1.5, &flag 1 }\n\
-         x INTEGER ::= 1.5\nT ::= SEQUENCE { m INTEGER DEFAULT 1.5 }\nR ::= REAL (1.5)",
-    );
+    // CODE 1.5 is not a value of an INTEGER: it is kept as written in the
+    // tree, and refused, as is any real number where an integer is, even
+    // one with no fraction.
+    let classes = "C ::= CLASS { &code INTEGER, &flag BOOLEAN DEFAULT TRUE } \
+                   WITH SYNTAX { CODE &code [FLAG &flag] }\n";
+    let input = module(&format!(
+        "{classes}a C ::= {{ CODE 1.5 }}\nb C ::= {{ &code 1.5, &flag 1 }}\n\
+         x INTEGER ::= 1.5\nR ::= REAL (1.5)"
+    ));
     let tree = parse(&input).unwrap();
 
     assert_eq!(setting(object(&tree, "Foo", "a"), "&code"), &json!(1.5));
@@ -906,42 +908,65 @@ fn a_real_number_is_never_an_integer() {
         json!(1.5)
     );
 
-    let warnings: Vec<String> = compile_to_asni_with_warnings(&input, &CompileOptions::default())
-        .unwrap()
-        .warnings
-        .into_iter()
-        .map(|warning| warning.message)
-        .collect();
-
-    assert_eq!(
-        warnings,
-        [
-            "Setting '&code' of object 'a' in module 'Foo' is a real number, which is not a value \
-             of INTEGER, at line 3, column 1.",
-            "Setting '&code' of object 'b' in module 'Foo' is a real number, which is not a value \
-             of INTEGER, at line 4, column 1.",
-            "Setting '&flag' of object 'b' in module 'Foo' is 1, which is not a value of BOOLEAN, \
-             at line 4, column 1.",
-        ]
-    );
-
-    let view = information_objects(&input).unwrap();
-
-    for name in ["a", "b"] {
-        assert!(matches!(
-            view.setting(view.object("Foo", name).unwrap(), "&code"),
-            Some(Setting::Unresolved(_))
-        ));
+    for (body, expected) in [
+        (
+            "a C ::= { CODE 1.5 }",
+            "Setting '&code' of object 'a' in module 'Foo' is 1.5, which is not a value of \
+             INTEGER, at line 3, column 1.",
+        ),
+        (
+            "b C ::= { &code 1, &flag 1 }",
+            "Setting '&flag' of object 'b' in module 'Foo' is 1, which is not a value of \
+             BOOLEAN, at line 3, column 1.",
+        ),
+        (
+            "x INTEGER ::= 1.5",
+            "Value 'x' in module 'Foo' is 1.5, which is not a value of INTEGER, at line 3, \
+             column 1.",
+        ),
+        (
+            "x INTEGER ::= 2.0",
+            "Value 'x' in module 'Foo' is 2.0, which is not a value of INTEGER, at line 3, \
+             column 1.",
+        ),
+        (
+            "T ::= SEQUENCE { m INTEGER DEFAULT 1.5e3 }",
+            "The default of 'T.m' in module 'Foo' is 1500.0, which is not a value of INTEGER, \
+             at line 3, column 18.",
+        ),
+        (
+            "T ::= SEQUENCE { m INTEGER DEFAULT -0.0 }",
+            "The default of 'T.m' in module 'Foo' is -0.0, which is not a value of INTEGER, at \
+             line 3, column 18.",
+        ),
+        (
+            "x INTEGER ::= 1.5\nT ::= ENUMERATED { a(x) }",
+            "The number of item 'a' of 'T' in module 'Foo' is 'x' (1.5), which is not a value of \
+             INTEGER, at line 4, column 1.",
+        ),
+    ] {
+        assert_eq!(
+            compile(&module(&format!("{classes}{body}")))
+                .unwrap_err()
+                .message,
+            expected,
+            "{body}"
+        );
     }
 
-    // What is compiled has the real numbers as they are written.
-    let compiled = compile(&input).unwrap().to_string();
-
-    assert!(compiled.contains("1.5"), "{compiled}");
+    // A value of a REAL is a real number, or an integer.
+    for body in [
+        "r REAL ::= 1.5",
+        "r REAL ::= 5",
+        "r REAL ::= 0",
+        "R ::= REAL (1.5)",
+    ] {
+        assert!(compile(&module(body)).is_ok(), "{body}");
+    }
 
     // And a bound that is a real number is an error, not an integer.
     assert_eq!(
-        compile(&module("x INTEGER ::= 1.5\nT ::= INTEGER (0..x)"))
+        compile(&module("r REAL ::= 1.5\nT ::= INTEGER (0..r)"))
             .unwrap_err()
             .message,
         "The bound 1.5 of a constraint is not an integer."

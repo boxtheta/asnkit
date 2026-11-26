@@ -42,10 +42,7 @@ security fixes.
   `UnknownType`, a type setting that names a type that does not exist;
   `SettingOfWrongKind`, a setting that is not of the kind of its field,
   as `TYPE 5` for a type field, or an object of another class;
-  `ValueNotOfType`, a value setting that is not a value of the type of
-  its field, as a text for an `INTEGER`, a number outside its
-  constraint, or a number for an `OCTET STRING`, of which only the form
-  is checked; `MissingSetting`, an object with no setting of a field
+  `MissingSetting`, an object with no setting of a field
   that is not `OPTIONAL` and has no `DEFAULT`; and `UnknownObject`, a
   name in an object set or an object setting that names nothing. An
   object that does not follow the syntax of its class is read again,
@@ -89,7 +86,7 @@ security fixes.
   before each word of the syntax that may come after it. Of the
   warnings of one limit, the first five are told, and then how many
   more there are. Values and types by reference are followed however
-  many there are, and a value defined by itself is a `ValueNotOfType`.
+  many there are.
 
 ### Changed
 
@@ -126,22 +123,88 @@ security fixes.
   otherwise follows the syntax of its class, is an `UnsupportedValue`.
   None of the `.asnst` files of the tests and the examples changes.
 - A real number is never made an integer: `1.5` for an `INTEGER`, in a
-  setting, a value assignment, a `DEFAULT` or a constraint, stays 1.5,
-  where the fraction was dropped. In a setting it is a
-  `ValueNotOfType`. As the bound of a constraint, as `INTEGER (1.5)`,
-  `SIZE (1.5)` or `(0..x)` where `x INTEGER ::= 1.5`, it is an error
-  that says so, where it was taken for 1; a `DEFAULT 1.5` of an
-  `INTEGER` member and `REAL (1.5)` are compiled as 1.5. No
-  specification of the tests and the examples has one.
+  setting, a value assignment, a `DEFAULT` or a constraint, stays 1.5
+  in the syntax tree, where the fraction was dropped, and is refused as
+  a value that is not of its type (see below). As the bound of a
+  constraint, as `INTEGER (1.5)`, `SIZE (1.5)` or `(0..x)` where
+  `x INTEGER ::= 1.5`, it is an error that says so, where it was taken
+  for 1; `REAL (1.5)` is compiled as 1.5. No specification of the tests
+  and the examples has one.
+- A value that is not of its type is an error, wherever it is written,
+  where it compiled: it was truncated, passed through to the `.asni`
+  file as it was, or dropped. The value, the type it is not of and its
+  place are told, as `The default of 'S.a' in module 'M' is 1.5, which
+  is not a value of INTEGER, at line 2, column 18.` What no longer
+  compiles:
+  - A `DEFAULT` of a member that is not a value of its type, through
+    any references, tags and constraints: `INTEGER DEFAULT TRUE`,
+    `INTEGER DEFAULT 1.5`, `INTEGER DEFAULT 2.0`, `INTEGER DEFAULT
+    1.5e3`, `INTEGER DEFAULT -0.0`, `BOOLEAN DEFAULT 1`, a text for a
+    `BOOLEAN`, a `REAL` or an `OCTET STRING`, a number for a `BIT
+    STRING`, an `ENUMERATED`, a `NULL`, an `OBJECT IDENTIFIER`, a string
+    type, a time type, a `SEQUENCE` or a `SEQUENCE OF`, `TRUE` for a
+    `REAL` or a string, an item that is not one of an `ENUMERATED`, a
+    named bit that is not one of a `BIT STRING`, a character that is not
+    one of a `NumericString`, a `PrintableString`, an `IA5String`, a
+    `VisibleString` or a `BMPString`, a member, an alternative or an
+    element of a value in braces that is not of its type, a member that
+    is not one of a `SEQUENCE`, a member that is needed and not given,
+    and a `REAL` in braces whose components are not integers or whose
+    base is neither 2 nor 10.
+  - A value assignment that is not of its type, as `x INTEGER ::= 1.5`
+    or `x BOOLEAN ::= 1`, as above, and a value defined by itself, as
+    `x INTEGER ::= y` and `y INTEGER ::= x`.
+  - A value by reference, anywhere, that is not of the type it is
+    written for, judged by the type of the value it names: `DEFAULT r`
+    of an `INTEGER` where `r BOOLEAN ::= TRUE` or `r REAL ::= 2`, and a
+    name that names no value.
+  - A value outside a constraint that is told in full, of a single
+    value, a range or a `SIZE` of a root that is not extensible, on the
+    type or a type it refers to, as `INTEGER (0..7) DEFAULT 9` or
+    `IA5String (SIZE (1..2)) DEFAULT "abc"`. `INTEGER (0..7, ...)
+    DEFAULT 9` compiles, as does a value outside a constraint the
+    compiler does not tell in full.
+  - The number of a named number, a named bit or an item of an
+    enumeration given by reference to a value that is not an
+    `INTEGER`, as `INTEGER { a(x) }` where `x INTEGER ::= 1.5` or
+    `x REAL ::= 2`, or that names no value, and a named bit of a
+    negative number (X.680 19.3, 20.2, 22.2).
+  - Two named bits with the same number, as `BIT STRING { a(1), b(1) }`,
+    two items of an enumeration with the same number given by
+    reference, and two named numbers, named bits or items with the same
+    name (X.680 19.5, 20.3, 22.4, 22.5).
+  - A constraint of a form its type can not have, which was dropped: a
+    single value that is not of the type, as `IA5String (5)`,
+    `BOOLEAN (1)` or `REAL (TRUE)`; a range of a type other than an
+    `INTEGER` or a `REAL`, as `IA5String ("a".."z")`; `SIZE` of a
+    `BOOLEAN`, an `ENUMERATED`, a `REAL`, a `NULL`, an `OBJECT
+    IDENTIFIER`, a `SEQUENCE`, a `SET` or a `CHOICE`, as
+    `BOOLEAN (SIZE (1))`; `FROM` and `PATTERN` of a
+    type that is not a string; `WITH COMPONENT` and `WITH COMPONENTS` of
+    a type that has no components; and a value in `FROM` that is not of
+    the string type, as `IA5String (FROM (1..5))` (X.680 51).
+  - A setting of an information object, or a `DEFAULT` of a field of a
+    class, that is not a value of the type of its field, as above, which
+    was the warning `ValueNotOfType`: the kind is no more. What is in
+    braces is checked as a `DEFAULT` is, where only its form was. A
+    value the compiler can not judge, as of a type given actual
+    parameters, is not resolved and told as a `NotRead`.
+
+  Every specification of the tests and the examples that compiled still
+  does, with the same `.asni` file. The syntax tree has `TRUE` and
+  `FALSE` written for an `INTEGER` as the booleans they are, where it
+  had the texts `"TRUE"` and `"FALSE"`.
 - `asnkit-compiler`: the syntax tree of the crate (`ast`) changes in
   ways that break code that makes its nodes:
   - `ObjectClassField` has `class_name`, `optional`, `unique` and
     `default`, and `kind()` tells what it is, a `FieldKind`.
   - `ObjectClassField`, `ObjectClassAssignment`, `ObjectAssignment`,
-    `ObjectSetAssignment` and `RawValue` have `source`, a `Source`:
-    where the parser found the node, which it reads again once all
-    modules are parsed. It has offsets only, is not part of the tree,
-    and two nodes that differ only in it are equal. A node made other
+    `ObjectSetAssignment`, `RawValue` and `ValueAssignment` have
+    `source`, a `Source`: where the parser found the node, which it
+    reads again once all modules are parsed, and, of a value
+    assignment, its type as written, which the tree has the name of
+    only. It is not part of the tree, and two nodes that differ only in
+    it are equal. A node made other
     than by the parser has `Source::default()`.
   - `ObjectClassAssignment`, `ObjectAssignment`, `ObjectSetAssignment`
     and `RawValue` have `parameters`, their dummy parameters, and the
@@ -165,6 +228,17 @@ security fixes.
 
 ### Fixed
 
+- `1.5` and the like, for an `INTEGER` in a value assignment or a
+  `DEFAULT`, went into the `.asni` file as it was written, once it was
+  no longer truncated, and the runtimes for Python and Rust could not
+  load or use the file: `x INTEGER ::= 1.5`, and `x` as the number of
+  an item of an `ENUMERATED`, of a named bit or of a named number. It
+  is an error, as any value that is not of its type is.
+- A setting of an information object by reference to a value of a type
+  with named numbers, given by one of them, as `&n vsix` where
+  `vsix T ::= six` and `T ::= INTEGER { six(6) }`, was told as no value
+  of the type of its field. A value by reference is judged by the type
+  of the value it names, and is 6.
 - A module with many assignments took time that grew with the square of
   their number to parse, as each name was compared with those before
   it to tell one assigned twice. A module of 100 000 objects is parsed
