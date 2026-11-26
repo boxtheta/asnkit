@@ -848,3 +848,89 @@ impl Compiler {
         }
     }
 }
+
+// ----------------------------------------------------------------------
+// What no runtime supports
+
+impl Compiler {
+    /// Fails at a `CHARACTER STRING`, in a type of the specification or
+    /// in a type in one, or in the type of a field of a class: valid ASN.1
+    /// (X.680 44), which none of the runtimes of asnkit supports, each of
+    /// which refuses a file that has one, used or not.
+    pub fn check_supported(&self) -> CompileResult<()> {
+        for module in &self.modules {
+            for assignment in &module.types {
+                self.supported(
+                    &assignment.type_,
+                    &assignment.name,
+                    &module.name,
+                    assignment.location,
+                )?;
+            }
+
+            for class in &module.object_classes {
+                for field in &class.fields {
+                    let path = format!("{}.{}", class.name, field.name);
+
+                    self.supported(&field.type_, &path, &module.name, field.location)?;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    fn supported(
+        &self,
+        type_: &Type,
+        path: &str,
+        module: &str,
+        location: Option<Location>,
+    ) -> CompileResult<()> {
+        match &type_.body {
+            Body::Builtin(name) if name == "CHARACTER STRING" => Err(format!(
+                "Type '{path}' in module '{module}' is a CHARACTER STRING, which none of the \
+                 runtimes of asnkit supports, a limit of asnkit and not of ASN.1: each refuses a \
+                 compiled specification that has one{}.",
+                self.place(location)
+            )),
+            Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+                for item in items {
+                    let members: Vec<&Member> = match item {
+                        MemberItem::Member(member) => vec![member],
+                        MemberItem::Group(group) => group
+                            .iter()
+                            .filter_map(|inner| match inner {
+                                MemberItem::Member(member) => Some(member),
+                                _ => None,
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+
+                    for member in members {
+                        self.supported(
+                            &member.type_,
+                            &format!("{path}.{}", member.name),
+                            module,
+                            member.location.or(location),
+                        )?;
+                    }
+                }
+
+                Ok(())
+            }
+            Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
+                self.supported(element, &format!("{path}[]"), module, location)
+            }
+            Body::AnyDefinedBy(_, choices) => {
+                for (_, choice) in choices {
+                    self.supported(choice, path, module, location)?;
+                }
+
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}

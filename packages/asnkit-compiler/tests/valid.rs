@@ -133,7 +133,7 @@ fn the_valid_modules_compile() {
     let cases = cases();
     let refused: Vec<(&str, &str)> = INVALID.iter().chain(&NOT_READ_YET).copied().collect();
 
-    assert_eq!(cases.len(), 84);
+    assert_eq!(cases.len(), 85);
 
     for (name, _) in &refused {
         assert!(cases.iter().any(|(case, _)| case == name), "{name}");

@@ -179,3 +179,10 @@ five INTEGER ::= 5
 Color ::= INTEGER { red(0), green(1) }
 id-x OBJECT IDENTIFIER ::= { 1 2 3 }
 END
+### octets-of-bits-and-items-after
+O ::= OCTET STRING
+o1 O ::= '101'B
+o2 O ::= 'ABC'H
+S ::= SEQUENCE { a OCTET STRING DEFAULT '101'B, b OCTET STRING DEFAULT 'ABC'H }
+E ::= ENUMERATED { a, b(0) }
+e E ::= a

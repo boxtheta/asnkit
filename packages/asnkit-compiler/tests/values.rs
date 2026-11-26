@@ -445,7 +445,6 @@ fn a_value_outside_a_constraint_told_in_full_is_an_error() {
     for body in [
         "S ::= SEQUENCE { a INTEGER (0..7, ...) DEFAULT 9 }",
         "T ::= INTEGER (0..7, ...)\nS ::= SEQUENCE { a T DEFAULT 9 }",
-        "T ::= INTEGER (0..7)\nS ::= SEQUENCE { a INTEGER (T) DEFAULT 9 }",
         "S ::= SEQUENCE { a IA5String (SIZE (1..2, ...)) DEFAULT \"abc\" }",
         "S ::= SEQUENCE { a IA5String (SIZE (1..2) | FROM (\"a\")) DEFAULT \"aaa\" }",
         "S ::= SEQUENCE { a TeletexString (SIZE (1)) DEFAULT \"ab\" }",
@@ -458,7 +457,7 @@ fn a_value_outside_a_constraint_told_in_full_is_an_error() {
 fn a_value_that_may_be_of_its_type_compiles() {
     for body in [
         // SIZE of the types that are strings.
-        "V ::= CHARACTER STRING (SIZE (1..4))\nW ::= ObjectDescriptor (SIZE (1..4))",
+        "W ::= ObjectDescriptor (SIZE (1..4))",
         // A real number of a REAL, and an integer, which is one too
         // (X.680 21.6).
         "r REAL ::= 1.5\ns REAL ::= 5\nt REAL ::= 0\nu REAL ::= -0.0\n\
@@ -1723,4 +1722,338 @@ fn two_quotes_in_a_string_are_one() {
 
     assert!(text.contains(r#""with \"quotes\"""#), "{text}");
     assert!(text.contains(r#""\"""#), "{text}");
+}
+
+/// The message of the warning of `body`, which compiles with one
+/// warning, without where it is.
+fn warning_of(body: &str) -> String {
+    let compiled = compile_to_asni_with_warnings(&module(body), &CompileOptions::default())
+        .unwrap_or_else(|error| panic!("{body}: {error}"));
+
+    assert_eq!(
+        compiled.warnings.len(),
+        1,
+        "{body}: {:?}",
+        compiled.warnings
+    );
+
+    let warning = &compiled.warnings[0];
+
+    assert_eq!(warning.kind, asnkit_compiler::NOT_READ, "{body}");
+
+    warning
+        .message
+        .split(", at line")
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+/// A value outside `EXCEPT` or `ALL EXCEPT` of a constraint, or outside a
+/// contained subtype, as the sets of values they are tell (X.680 51.3,
+/// 51.10), is not of its type. Each compiled.
+#[test]
+fn a_value_outside_exclusions_and_contained_subtypes_is_an_error() {
+    for (body, value) in [
+        ("S ::= SEQUENCE { a INTEGER (ALL EXCEPT 5) DEFAULT 5 }", "5"),
+        (
+            "S ::= SEQUENCE { a INTEGER (0..7 EXCEPT 5) DEFAULT 5 }",
+            "5",
+        ),
+        (
+            "S ::= SEQUENCE { a INTEGER (0..7 EXCEPT (2..5)) DEFAULT 3 }",
+            "3",
+        ),
+        (
+            "S ::= SEQUENCE { a INTEGER (ALL EXCEPT (MIN..0)) DEFAULT 0 }",
+            "0",
+        ),
+        (
+            "A ::= INTEGER (0..5)\nS ::= SEQUENCE { a INTEGER (A) DEFAULT 9 }",
+            "9",
+        ),
+        (
+            "A ::= IA5String (\"x\" | \"y\")\nS ::= SEQUENCE { a IA5String (A) DEFAULT \"z\" }",
+            "\"z\"",
+        ),
+    ] {
+        assert!(
+            error_of(body).starts_with(&format!(
+                "The default of 'S.a' in module 'M' is {value}, which the constraints of its type"
+            )),
+            "{body}"
+        );
+    }
+
+    assert!(
+        error_of("S ::= SEQUENCE { a IA5String (SIZE (1..5) EXCEPT SIZE (3)) DEFAULT \"abc\" }")
+            .contains("which has a size of 3")
+    );
+    compiles(
+        "A ::= INTEGER (0..5)\nS ::= SEQUENCE { a INTEGER (ALL EXCEPT 5) DEFAULT 4, \
+         b INTEGER (0..7 EXCEPT (2..5)) DEFAULT 6, c INTEGER (A) DEFAULT 5, \
+         d BOOLEAN (TRUE | FALSE EXCEPT TRUE) DEFAULT TRUE }",
+    );
+}
+
+/// A value of a SEQUENCE OF or a SET OF is held to `WITH COMPONENT`, and
+/// one of a SEQUENCE, a SET or a CHOICE to `WITH COMPONENTS`: the value
+/// constraint of each component given, and the presence of each, as
+/// written, and of a full specification, `ABSENT` for those that may be
+/// absent and are not named and `PRESENT` for those named with none
+/// (X.680 51.8.7 to 51.8.10). Such subtyping in a union is told as not
+/// read. Each compiled.
+#[test]
+fn a_value_is_held_to_the_inner_subtyping_of_its_type() {
+    let types = "L ::= SEQUENCE OF INTEGER\nT ::= SEQUENCE { b INTEGER, c BOOLEAN OPTIONAL }\n\
+                 C ::= CHOICE { b INTEGER, c BOOLEAN }\n";
+
+    for (body, expected) in [
+        (
+            "S ::= SEQUENCE { a L (WITH COMPONENT (0..3)) DEFAULT { 9 } }",
+            "The default of 'S.a' in module 'M' is { 9 }, which has 9, which the constraints of \
+             its type, INTEGER, do not permit by WITH COMPONENT",
+        ),
+        (
+            "S ::= SEQUENCE { a T (WITH COMPONENTS { b (0..3), c ABSENT }) DEFAULT { b 9 } }",
+            "The default of 'S.a' in module 'M' is { b 9 }, which has 9 for 'b', which the \
+             constraints of its type, INTEGER, do not permit by WITH COMPONENTS",
+        ),
+        (
+            "S ::= SEQUENCE { a T (WITH COMPONENTS { b (0..3), c ABSENT }) DEFAULT { b 1, c TRUE } }",
+            "The default of 'S.a' in module 'M' is { b 1, c TRUE }, which has 'c', which WITH \
+             COMPONENTS of the constraints of its type, 'T' (SEQUENCE), makes absent",
+        ),
+        (
+            "S ::= SEQUENCE { a T (WITH COMPONENTS { b }) DEFAULT { b 1, c TRUE } }",
+            "The default of 'S.a' in module 'M' is { b 1, c TRUE }, which has 'c', which WITH \
+             COMPONENTS of the constraints of its type, 'T' (SEQUENCE), makes absent",
+        ),
+        (
+            "S ::= SEQUENCE { a T (WITH COMPONENTS { b, c }) DEFAULT { b 1 } }",
+            "The default of 'S.a' in module 'M' is { b 1 }, which has no 'c', which WITH \
+             COMPONENTS of the constraints of its type, 'T' (SEQUENCE), makes present",
+        ),
+        (
+            "S ::= SEQUENCE { a C (WITH COMPONENTS { ..., c ABSENT }) DEFAULT c : TRUE }",
+            "The default of 'S.a' in module 'M' is c : TRUE, which has 'c', which WITH COMPONENTS \
+             of the constraints of its type, 'C' (CHOICE), makes absent",
+        ),
+    ] {
+        assert_eq!(error_of(&format!("{types}{body}")), expected, "{body}");
+    }
+
+    compiles(&format!(
+        "{types}S ::= SEQUENCE {{ a L (WITH COMPONENT (0..3)) DEFAULT {{ 1, 2 }}, \
+         b T (WITH COMPONENTS {{ b (0..3), c ABSENT }}) DEFAULT {{ b 1 }}, \
+         c T (WITH COMPONENTS {{ ..., b (0..3) }}) DEFAULT {{ b 1, c TRUE }}, \
+         d C (WITH COMPONENTS {{ ..., c ABSENT }}) DEFAULT b : 5 }}"
+    ));
+    assert_eq!(
+        warning_of(&format!(
+            "{types}S ::= SEQUENCE {{ a T (WITH COMPONENTS {{ b (0..3) }} | WITH COMPONENTS {{ b \
+             (5..6) }}) DEFAULT {{ b 9 }} }}"
+        )),
+        "The default of 'S.a' in module 'M' is not read: it is not checked against the WITH \
+         COMPONENTS of the constraints of its type, which the compiler does not read; it is not \
+         checked"
+    );
+}
+
+/// A string is held to the characters of the `FROM` of its constraints
+/// (X.680 51.7), and one of a type with `PATTERN` is told as not read
+/// against it; a bit string of a type with named bits has a size of one
+/// past its last bit that is one at least (22.6). Each compiled.
+#[test]
+fn a_string_is_held_to_from_and_a_bit_string_to_its_size() {
+    assert_eq!(
+        error_of("S ::= SEQUENCE { a IA5String (FROM (\"a\"..\"c\")) DEFAULT \"xyz\" }"),
+        "The default of 'S.a' in module 'M' is \"xyz\", which has 'x', which the FROM of the \
+         constraints of its type, IA5String, does not permit"
+    );
+    compiles(
+        "S ::= SEQUENCE { a IA5String (FROM (\"a\"..\"c\")) DEFAULT \"abc\", \
+         b IA5String (FROM (\"a\"..\"c\") | \"xyz\") DEFAULT \"xyz\" }",
+    );
+    assert_eq!(
+        warning_of("S ::= SEQUENCE { a IA5String (PATTERN \"a*\") DEFAULT \"xyz\" }"),
+        "The default of 'S.a' in module 'M' is not read: it is not checked against the PATTERN of \
+         the constraints of its type, which the compiler does not read; it is not checked"
+    );
+
+    for default in ["{ x }", "'1111111111'B", "'0040'H"] {
+        assert!(
+            error_of(&format!(
+                "S ::= SEQUENCE {{ a BIT STRING {{ x(9) }} (SIZE (4)) DEFAULT {default} }}"
+            ))
+            .contains("which has a size of 10 at least, to its last bit that is one"),
+            "{default}"
+        );
+    }
+
+    compiles(
+        "S ::= SEQUENCE { a BIT STRING { x(2) } (SIZE (4)) DEFAULT { x }, \
+         b BIT STRING { x(9) } (SIZE (4)) DEFAULT '1100000000'B, \
+         c BIT STRING { x(9) } (SIZE (4..MAX)) DEFAULT { x } }",
+    );
+}
+
+/// A value of a time type has its form: of UTCTime (X.680 47.3), of
+/// GeneralizedTime (46.3), of DATE, TIME-OF-DAY and DATE-TIME (38.4.1)
+/// and of DURATION (38.4.4). Each compiled.
+#[test]
+fn a_value_of_a_time_type_has_its_form() {
+    for (type_, value) in [
+        ("DATE", "13-13-13"),
+        ("DATE", "2000-13-01"),
+        ("UTCTime", "not a time"),
+        ("UTCTime", "0101010000"),
+        ("UTCTime", "0113010000Z"),
+        ("GeneralizedTime", "é"),
+        ("GeneralizedTime", "200101"),
+        ("GeneralizedTime", "2001010125"),
+        ("TIME-OF-DAY", "25:00:00"),
+        ("DATE-TIME", "2000-01-01 00:00:00"),
+        ("DURATION", "1S"),
+    ] {
+        let error = error_of(&format!(
+            "S ::= SEQUENCE {{ a {type_} DEFAULT \"{value}\" }}"
+        ));
+
+        assert!(
+            error.starts_with(&format!(
+                "The default of 'S.a' in module 'M' is \"{value}\", which is not a value of \
+                 {type_}: "
+            )),
+            "{error}"
+        );
+    }
+
+    compiles(
+        "S ::= SEQUENCE { a DATE DEFAULT \"2000-01-01\", b UTCTime DEFAULT \"0101010000Z\", \
+         c UTCTime DEFAULT \"010101000000+0100\", d GeneralizedTime DEFAULT \"20010101000000Z\", \
+         e GeneralizedTime DEFAULT \"2001010100\", f GeneralizedTime DEFAULT \
+         \"20010101000000.5+0130\", g TIME-OF-DAY DEFAULT \"09:00:00\", \
+         h DATE-TIME DEFAULT \"2000-01-01T00:00:00\", i DURATION DEFAULT \"P1Y2M3DT4H5M6.5S\" }\n\
+         D ::= DATE (\"2000-01-01\"..\"2020-12-31\")",
+    );
+}
+
+/// A value of an enumeration is a value of another only if they are the
+/// same enumeration, of the same items of the same numbers (X.680
+/// C.4.1); a value in braces of a restricted character string type is
+/// held to the characters of the type and to its constraints, as the
+/// string it is (41.8 to 41.14); and the elements of a SEQUENCE OF or a
+/// SET OF of a named type are named by its identifier, and only they
+/// (26.11, 26.12, 28.4, 28.5). Each compiled.
+#[test]
+fn values_of_enumerations_strings_in_braces_and_named_elements() {
+    assert_eq!(
+        error_of(
+            "E1 ::= ENUMERATED { a, b }\nE2 ::= ENUMERATED { a, c }\nv E2 ::= a\n\
+             S ::= SEQUENCE { e E1 DEFAULT v }"
+        ),
+        "The default of 'S.e' in module 'M' is 'v' (a), which is a value of 'E2' (ENUMERATED), \
+         not of 'E1' (ENUMERATED), another enumeration (X.680 C.4.1)"
+    );
+    compiles(
+        "E1 ::= ENUMERATED { a, b }\nE2 ::= ENUMERATED { a, b }\nE3 ::= E1 (a)\nv E2 ::= a\n\
+         w E3 ::= a\nS ::= SEQUENCE { e E1 DEFAULT v, f E1 DEFAULT w }",
+    );
+
+    for (type_, value, why) in [
+        (
+            "BMPString",
+            "{ 0, 1, 0, 0 }",
+            "which is not a character of BMPString",
+        ),
+        (
+            "BMPString (FROM (\"a\"))",
+            "{ 0, 0, 1, 0 }",
+            "which the FROM of the constraints of its type, BMPString, does not permit",
+        ),
+        (
+            "IA5String",
+            "{ 0, 0, 0, 200 }",
+            "which is not a character of IA5String",
+        ),
+        (
+            "PrintableString",
+            "{ 0, 0, 0, 33 }",
+            "which is not a character of PrintableString",
+        ),
+        (
+            "IA5String (SIZE (1))",
+            "{ \"ab\", { 4, 1 } }",
+            "which has a size of 3, which the constraints of its type, IA5String, do not permit",
+        ),
+    ] {
+        let error = error_of(&format!("S ::= SEQUENCE {{ a {type_} DEFAULT {value} }}"));
+
+        assert!(error.ends_with(why), "{type_} {value}: {error}");
+    }
+
+    compiles(
+        "S ::= SEQUENCE { a BMPString DEFAULT { 0, 0, 1, 0 }, b IA5String DEFAULT { 4, 1 }, \
+         c UniversalString DEFAULT { 0, 1, 0, 0 } }",
+    );
+
+    for (type_, value, why) in [
+        (
+            "SEQUENCE OF x INTEGER",
+            "{ y 1 }",
+            "names an element 'y', where the elements of SEQUENCE OF are named 'x' (X.680 26.12, \
+             28.5)",
+        ),
+        (
+            "SET OF x INTEGER",
+            "{ y 1 }",
+            "names an element 'y', where the elements of SET OF are named 'x' (X.680 26.12, 28.5)",
+        ),
+        (
+            "SEQUENCE OF x INTEGER",
+            "{ 1, 2 }",
+            "has elements without their name, where those of SEQUENCE OF are named 'x' (X.680 \
+             26.12, 28.5)",
+        ),
+        (
+            "SEQUENCE OF INTEGER",
+            "{ x 1 }",
+            "names an element 'x', where the elements of SEQUENCE OF have no name (X.680 26.11, \
+             28.4)",
+        ),
+    ] {
+        let error = error_of(&format!("S ::= SEQUENCE {{ a {type_} DEFAULT {value} }}"));
+
+        assert!(error.ends_with(why), "{type_} {value}: {error}");
+    }
+
+    compiles(
+        "S ::= SEQUENCE { a SEQUENCE OF x INTEGER DEFAULT { x 1, x 2 }, \
+         b SEQUENCE OF x INTEGER DEFAULT { } }",
+    );
+}
+
+/// What no runtime of asnkit takes is told when it is compiled for them:
+/// a default of `ANY`, which is not read, as a warning, and a `CHARACTER
+/// STRING`, which every runtime refuses a file that has, as an error. The
+/// nodes of `compile()`, which no runtime loads, still have it.
+#[test]
+fn what_no_runtime_takes_is_told() {
+    assert_eq!(
+        warning_of("S ::= SEQUENCE { a ANY DEFAULT 5, b INTEGER }"),
+        "The default of 'S.a' in module 'M' is not read: it is a value of ANY, which the compiler \
+         does not read, and of which the runtimes may not take it for one; it is not checked"
+    );
+
+    let input = module("S ::= SEQUENCE { a CHARACTER STRING, b INTEGER }");
+    let error = compile_to_asni_with_warnings(&input, &CompileOptions::default()).unwrap_err();
+
+    assert_eq!(
+        error.message,
+        "Type 'S.a' in module 'M' is a CHARACTER STRING, which none of the runtimes of asnkit \
+         supports, a limit of asnkit and not of ASN.1: each refuses a compiled specification that \
+         has one, at line 2, column 18."
+    );
+    assert!(compile(&input).is_ok());
 }

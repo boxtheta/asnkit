@@ -91,13 +91,13 @@ pub(crate) enum Kind<'a> {
     Sequence(&'a [MemberItem]),
     Set(&'a [MemberItem]),
     Choice(&'a [MemberItem]),
-    SequenceOf(&'a Type),
-    SetOf(&'a Type),
+    SequenceOf(&'a Type, Option<&'a str>),
+    SetOf(&'a Type, Option<&'a str>),
     /// `EXTERNAL`, `EMBEDDED PDV` or `CHARACTER STRING`, of which values
     /// are in braces and are not looked into.
     Structured(&'a str),
-    /// An open type or an `ANY`, which takes any value.
-    Open,
+    /// An open type or, if `true`, an `ANY`, which takes any value.
+    Open(bool),
 }
 
 impl Kind<'_> {
@@ -117,9 +117,9 @@ impl Kind<'_> {
             Kind::Sequence(_) => "SEQUENCE",
             Kind::Set(_) => "SET",
             Kind::Choice(_) => "CHOICE",
-            Kind::SequenceOf(_) => "SEQUENCE OF",
-            Kind::SetOf(_) => "SET OF",
-            Kind::Open => "an open type",
+            Kind::SequenceOf(..) => "SEQUENCE OF",
+            Kind::SetOf(..) => "SET OF",
+            Kind::Open(_) => "an open type",
         }
     }
 
@@ -130,7 +130,7 @@ impl Kind<'_> {
     fn family(&self) -> Option<&str> {
         match self {
             Kind::Text(_) | Kind::Time(_) => Some("string"),
-            Kind::Open => None,
+            Kind::Open(_) => None,
             Kind::Structured(name) => Some(name),
             other => Some(other.name()),
         }
@@ -141,7 +141,7 @@ impl Kind<'_> {
     fn is_sized(&self) -> bool {
         match self {
             Kind::BitString(named) => named.is_empty(),
-            Kind::OctetString | Kind::SequenceOf(_) | Kind::SetOf(_) => true,
+            Kind::OctetString | Kind::SequenceOf(..) | Kind::SetOf(..) => true,
             Kind::Text(name) => counts_characters(name),
             _ => false,
         }
@@ -196,7 +196,8 @@ fn builtin_kind(name: &str) -> Option<Kind<'_>> {
         "UTCTime" | "GeneralizedTime" | "DATE" | "TIME-OF-DAY" | "DATE-TIME" | "DURATION"
         | "TIME" | "ObjectDescriptor" => Kind::Time(name),
         "EXTERNAL" | "EMBEDDED PDV" | "CHARACTER STRING" => Kind::Structured(name),
-        "ANY" | "OpenType" => Kind::Open,
+        "ANY" => Kind::Open(true),
+        "OpenType" => Kind::Open(false),
         _ => return None,
     })
 }
@@ -289,6 +290,32 @@ impl Ints {
 
         Ints::normalised(ranges)
     }
+
+    /// The integers of `self` that are not of `other`.
+    fn difference(&self, other: &Ints) -> Ints {
+        // The integers that are not of `other`, between its ranges.
+        let mut outside = Vec::new();
+        let mut from: Option<Option<BigInt>> = Some(None);
+
+        for (lower, upper) in &other.0 {
+            if let (Some(start), Some(lower)) = (&from, lower) {
+                outside.push((start.clone(), Some(lower - 1)));
+            }
+
+            from = upper.as_ref().map(|upper| Some(upper + 1));
+        }
+
+        if let Some(start) = from {
+            outside.push((start, None));
+        }
+
+        self.intersection(&Ints::normalised(outside))
+    }
+}
+
+/// All the integers.
+fn all_ints() -> Ints {
+    Ints(vec![(None, None)])
 }
 
 /// A single value of a constraint, as a value of its type is compared
@@ -310,6 +337,13 @@ struct Sure {
     /// Of a REAL, the ranges of each constraint, of all of which a value
     /// is in one.
     reals: Vec<Reals>,
+    /// Of a restricted character string type, the characters its `FROM`
+    /// surely permits all those of, as ranges of code points.
+    alphabet: Option<Vec<(u32, u32)>>,
+    /// The forms of the constraints a value is not checked against, as
+    /// `PATTERN`, which a value that is otherwise of the type is told as
+    /// not read for.
+    unchecked: Vec<&'static str>,
 }
 
 /// Ranges of real numbers, of which a bound that is `None` is none, and
@@ -474,6 +508,10 @@ pub(crate) struct Chain<'a> {
     pub(crate) kind: Kind<'a>,
     module: usize,
     sure: Sure,
+    /// The inner subtyping of its constraints, `WITH COMPONENT` and `WITH
+    /// COMPONENTS`, that each value surely satisfies, with the module the
+    /// names in each are found in.
+    inner: Vec<(&'a Element, usize)>,
 }
 
 /// The arcs of an OBJECT IDENTIFIER from the root, as far as a check
@@ -941,9 +979,9 @@ impl<'a> Values<'a> {
             Body::Sequence(members) => Kind::Sequence(members),
             Body::Set(members) => Kind::Set(members),
             Body::Choice(members) => Kind::Choice(members),
-            Body::SequenceOf(element, _) => Kind::SequenceOf(element),
-            Body::SetOf(element, _) => Kind::SetOf(element),
-            Body::AnyDefinedBy(..) => Kind::Open,
+            Body::SequenceOf(element, name) => Kind::SequenceOf(element, name.as_deref()),
+            Body::SetOf(element, name) => Kind::SetOf(element, name.as_deref()),
+            Body::AnyDefinedBy(..) => Kind::Open(true),
         }))
     }
 
@@ -978,7 +1016,7 @@ impl<'a> Values<'a> {
                         Ok(Step::Next(&field.type_, m))
                     }
                     Some(field) if field.kind() == ast::FieldKind::Type => {
-                        Ok(Step::End(Kind::Open))
+                        Ok(Step::End(Kind::Open(false)))
                     }
                     _ => Err(Problem::Unfollowed(format!(
                         "its type, {name}, is not a field of values"
@@ -1043,6 +1081,7 @@ impl<'a> Values<'a> {
                         kind,
                         module,
                         sure: Sure::default(),
+                        inner: Vec::new(),
                     }));
                 }
                 Err(problem) => break Err(problem),
@@ -1085,14 +1124,27 @@ impl<'a> Values<'a> {
     fn constrained(
         &self,
         chain: &Rc<Chain<'a>>,
-        type_: &Type,
+        type_: &'a Type,
         module: usize,
         dummies: Dummies,
     ) -> Rc<Chain<'a>> {
         let Some(constraints) = &type_.common.constraints else {
             return chain.clone();
         };
+
+        self.narrowed(chain, constraints, module, dummies)
+    }
+
+    /// A chain with `constraints`, written in `module`, applied to it.
+    fn narrowed(
+        &self,
+        chain: &Rc<Chain<'a>>,
+        constraints: &'a [Constraint],
+        module: usize,
+        dummies: Dummies,
+    ) -> Rc<Chain<'a>> {
         let mut sure = chain.sure.clone();
+        let mut inner = chain.inner.clone();
 
         for constraint in constraints {
             // Of an extensible constraint, a value outside its root may
@@ -1110,7 +1162,9 @@ impl<'a> Values<'a> {
                 sure.ints = intersect(sure.ints, self.ints_of_set(root, named, module, dummies));
             }
 
-            if chain.kind.is_sized() {
+            // Of a bit string with named bits too, of which trailing zero
+            // bits may be added or taken away (X.680 22.6).
+            if chain.kind.is_sized() || matches!(chain.kind, Kind::BitString(_)) {
                 sure.sizes = intersect(sure.sizes, self.sizes_of_set(root, module, dummies));
             }
 
@@ -1123,7 +1177,7 @@ impl<'a> Values<'a> {
             if matches!(
                 chain.kind,
                 Kind::Boolean | Kind::Text(_) | Kind::Enumerated(_)
-            ) && let Some(singles) = self.singles_of_set(root, &chain.kind)
+            ) && let Some(singles) = self.singles_of_set(root, &chain.kind, module)
             {
                 sure.singles = Some(match sure.singles {
                     Some(before) => {
@@ -1134,10 +1188,26 @@ impl<'a> Values<'a> {
                     None => singles,
                 });
             }
+
+            if matches!(chain.kind, Kind::Text(_))
+                && let Some(alphabet) = alphabet_of_set(root)
+            {
+                let alphabet = merged(alphabet);
+
+                sure.alphabet = Some(match sure.alphabet {
+                    Some(before) => both(&before, &alphabet),
+                    None => alphabet,
+                });
+            }
+
+            // Inner subtyping that each value satisfies, and what is not
+            // checked.
+            inner_of_set(root, false, module, &mut inner, &mut sure.unchecked);
         }
 
         Rc::new(Chain {
             sure,
+            inner,
             ..(**chain).clone()
         })
     }
@@ -1146,7 +1216,7 @@ impl<'a> Values<'a> {
     /// `None` if that is not told.
     fn ints_of_set(
         &self,
-        set: &ElementSet,
+        set: &'a ElementSet,
         named: &[NamedNumber],
         module: usize,
         dummies: Dummies,
@@ -1166,7 +1236,21 @@ impl<'a> Values<'a> {
                 .iter()
                 .filter_map(|set| self.ints_of_set(set, named, module, dummies))
                 .reduce(|a, b| a.intersection(&b)),
-            ElementSet::Except(set, _) => self.ints_of_set(set, named, module, dummies),
+            // Of those of a set, those that its exclusions surely do not
+            // all leave out (X.680 51.10).
+            ElementSet::Except(set, exclusions) => {
+                let all = self.ints_of_set(set, named, module, dummies)?;
+
+                Some(
+                    match self.ints_exactly(exclusions, named, module, dummies) {
+                        Some(left_out) => all.difference(&left_out),
+                        None => all,
+                    },
+                )
+            }
+            ElementSet::All(exclusions) => {
+                Some(all_ints().difference(&self.ints_exactly(exclusions, named, module, dummies)?))
+            }
             ElementSet::Element(Element::Value(Value::Range(lower, upper))) => {
                 let lower = self.bound(lower, true, named, module, dummies)?;
                 let upper = self.bound(upper, false, named, module, dummies)?;
@@ -1176,6 +1260,54 @@ impl<'a> Values<'a> {
             ElementSet::Element(Element::Value(value)) => {
                 Some(Ints::one(self.integer(value, named, module, dummies)?))
             }
+            // Those that the constraints of the type permit (51.3).
+            ElementSet::Element(Element::ContainedSubtype { type_, .. }) => {
+                let chain = self.chain(type_, module, dummies).ok()?;
+
+                match chain.kind {
+                    Kind::Integer(_) => chain.sure.ints.clone(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The integers of a set, if they are told in full: single values and
+    /// ranges, and their unions, intersections and exclusions.
+    fn ints_exactly(
+        &self,
+        set: &'a ElementSet,
+        named: &[NamedNumber],
+        module: usize,
+        dummies: Dummies,
+    ) -> Option<Ints> {
+        let exactly = |set: &'a ElementSet| self.ints_exactly(set, named, module, dummies);
+
+        match set {
+            ElementSet::Union(sets) => {
+                let mut ranges = Vec::new();
+
+                for set in sets {
+                    ranges.extend(exactly(set)?.0);
+                }
+
+                Some(Ints::normalised(ranges))
+            }
+            ElementSet::Intersection(sets) => {
+                let mut all = all_ints();
+
+                for set in sets {
+                    all = all.intersection(&exactly(set)?);
+                }
+
+                Some(all)
+            }
+            ElementSet::Except(set, exclusions) => {
+                Some(exactly(set)?.difference(&exactly(exclusions)?))
+            }
+            ElementSet::All(exclusions) => Some(all_ints().difference(&exactly(exclusions)?)),
+            ElementSet::Element(Element::Value(_)) => self.ints_of_set(set, named, module, dummies),
             _ => None,
         }
     }
@@ -1348,7 +1480,7 @@ impl<'a> Values<'a> {
     }
 
     /// The sizes a set of a constraint surely has all values of within.
-    fn sizes_of_set(&self, set: &ElementSet, module: usize, dummies: Dummies) -> Option<Ints> {
+    fn sizes_of_set(&self, set: &'a ElementSet, module: usize, dummies: Dummies) -> Option<Ints> {
         match set {
             ElementSet::Union(sets) => {
                 let mut ranges = Vec::new();
@@ -1363,7 +1495,18 @@ impl<'a> Values<'a> {
                 .iter()
                 .filter_map(|set| self.sizes_of_set(set, module, dummies))
                 .reduce(|a, b| a.intersection(&b)),
-            ElementSet::Except(set, _) => self.sizes_of_set(set, module, dummies),
+            ElementSet::Except(set, exclusions) => {
+                let all = self.sizes_of_set(set, module, dummies)?;
+
+                Some(match self.sizes_exactly(exclusions, module, dummies) {
+                    Some(left_out) => all.difference(&left_out),
+                    None => all,
+                })
+            }
+            ElementSet::All(exclusions) => Some(
+                Ints(vec![(Some(BigInt::ZERO), None)])
+                    .difference(&self.sizes_exactly(exclusions, module, dummies)?),
+            ),
             ElementSet::Element(Element::Size(constraint)) => match constraint.as_ref() {
                 Constraint::ElementSetSpecs {
                     root,
@@ -1372,27 +1515,75 @@ impl<'a> Values<'a> {
                 } => self.ints_of_set(root, &[], module, dummies),
                 _ => None,
             },
+            ElementSet::Element(Element::ContainedSubtype { type_, .. }) => self
+                .chain(type_, module, dummies)
+                .ok()
+                .and_then(|chain| chain.sure.sizes.clone()),
+            _ => None,
+        }
+    }
+
+    /// The sizes of a set, if it is `SIZE` told in full, or unions of them.
+    fn sizes_exactly(&self, set: &'a ElementSet, module: usize, dummies: Dummies) -> Option<Ints> {
+        match set {
+            ElementSet::Union(sets) => {
+                let mut ranges = Vec::new();
+
+                for set in sets {
+                    ranges.extend(self.sizes_exactly(set, module, dummies)?.0);
+                }
+
+                Some(Ints::normalised(ranges))
+            }
+            ElementSet::Element(Element::Size(constraint)) => match constraint.as_ref() {
+                Constraint::ElementSetSpecs {
+                    root,
+                    extensible: false,
+                    ..
+                } => self.ints_exactly(root, &[], module, dummies),
+                _ => None,
+            },
             _ => None,
         }
     }
 
     /// The single values a set of a constraint has, if it is only single
     /// values that are told in full.
-    fn singles_of_set(&self, set: &ElementSet, kind: &Kind) -> Option<Vec<Single>> {
+    fn singles_of_set(
+        &self,
+        set: &'a ElementSet,
+        kind: &Kind,
+        module: usize,
+    ) -> Option<Vec<Single>> {
         match set {
             ElementSet::Union(sets) => {
                 let mut singles = Vec::new();
 
                 for set in sets {
-                    singles.extend(self.singles_of_set(set, kind)?);
+                    singles.extend(self.singles_of_set(set, kind, module)?);
                 }
 
                 Some(singles)
             }
-            ElementSet::Intersection(sets) => {
-                sets.iter().find_map(|set| self.singles_of_set(set, kind))
+            ElementSet::Intersection(sets) => sets
+                .iter()
+                .find_map(|set| self.singles_of_set(set, kind, module)),
+            ElementSet::Except(set, exclusions) => {
+                let all = self.singles_of_set(set, kind, module)?;
+
+                // Those of the exclusions, if they are single values.
+                Some(match self.singles_of_set(exclusions, kind, module) {
+                    Some(left_out) => all.into_iter().filter(|s| !left_out.contains(s)).collect(),
+                    None => all,
+                })
             }
-            ElementSet::Except(set, _) => self.singles_of_set(set, kind),
+            ElementSet::Element(Element::ContainedSubtype { type_, .. }) => {
+                let chain = self.chain(type_, module, None).ok()?;
+
+                (std::mem::discriminant(&chain.kind) == std::mem::discriminant(kind))
+                    .then(|| chain.sure.singles.clone())
+                    .flatten()
+            }
             ElementSet::Element(Element::Value(value)) => match (kind, value) {
                 (Kind::Boolean, Value::Bool(value)) => Some(vec![Single::Boolean(*value)]),
                 (Kind::Text(_), Value::Str(text)) => Some(vec![Single::Text(text.clone())]),
@@ -1453,7 +1644,7 @@ impl<'a> Values<'a> {
         let named = |name: &str| match governing.map(|(chain, _)| chain.kind) {
             Some(Kind::Enumerated(items)) => has_item(items, name),
             Some(Kind::Integer(named)) => named.iter().any(|n| n.name == name),
-            Some(Kind::Open) => true,
+            Some(Kind::Open(_)) => true,
             _ => false,
         };
 
@@ -1670,7 +1861,7 @@ impl<'a> Values<'a> {
 
             // A value that names another, but for a name of its type.
             if let Value::Identifier(name) = &assignment.value
-                && !matches!(chain.kind, Kind::Open)
+                && !matches!(chain.kind, Kind::Open(_))
                 && !matches!(chain.kind, Kind::Enumerated(items) if has_item(items, name))
                 && !matches!(chain.kind, Kind::Integer(named) if named.iter().any(|n| &n.name == name))
             {
@@ -1800,6 +1991,21 @@ impl<'a> Values<'a> {
             ));
         }
 
+        // A value of an enumeration is one of another only if they are
+        // the same enumeration, of the same items of the same numbers
+        // (X.680 C.4.1).
+        if let (Kind::Enumerated(from_items), Kind::Enumerated(to_items)) = (from.kind, to.kind)
+            && !std::ptr::eq(from_items, to_items)
+            && from_items != to_items
+        {
+            return Err(Problem::NotOfType(
+                describe(),
+                format!(
+                    "is a value of {from_what}, not of {to_what}, another enumeration (X.680 C.4.1)"
+                ),
+            ));
+        }
+
         self.permitted(typed, to, to_what)
     }
 
@@ -1821,10 +2027,20 @@ impl<'a> Values<'a> {
                 format!("is not a value of {what}"),
             ))
         };
-        let other = || Ok(Typed::Other(value.clone()));
 
         let typed = match (chain.kind, value) {
-            (Kind::Open, _) => return other(),
+            // What the runtimes make of it is not told either: of an ANY,
+            // a value is an encoding.
+            // Of an ANY, a value is an encoding, of which the runtimes do
+            // not take one written so, and which is not read: it is told.
+            (Kind::Open(true), _) => {
+                return Err(Problem::Unresolved(
+                    "it is a value of ANY, which the compiler does not read, and of which the \
+                     runtimes may not take it for one"
+                        .to_string(),
+                ));
+            }
+            (Kind::Open(false), _) => return Ok(Typed::Other(value.clone())),
             (Kind::Null, Value::UnsupportedValue | Value::Null) => Typed::Null,
             (
                 _,
@@ -1919,11 +2135,22 @@ impl<'a> Values<'a> {
             (Kind::Text(_), Value::Str(text)) => Typed::Text(text.clone()),
             // A quadruple, a tuple or a list of characters (X.680 41.8).
             (Kind::Text(name), Value::List(items)) => {
-                self.characters(value, items, name, module, what, dummies)?;
+                // The string it is, where it is known, is checked as one.
+                match self.characters(value, items, name, module, what, dummies)? {
+                    Some(text) => Typed::Text(text),
+                    None => Typed::Other(value.clone()),
+                }
+            }
+            (Kind::Time(name), Value::Str(text)) => {
+                if let Some(why) = time_written_wrong(name, text) {
+                    return Err(Problem::NotOfType(
+                        notation(value),
+                        format!("is not a value of {what}: {why}"),
+                    ));
+                }
 
                 Typed::Other(value.clone())
             }
-            (Kind::Time(_), Value::Str(_)) => Typed::Other(value.clone()),
             // The useful time types and ObjectDescriptor are character
             // strings (X.680 46.3, 47.3, 48.3), of which a list in braces
             // is not looked into.
@@ -1986,7 +2213,22 @@ impl<'a> Values<'a> {
 
                 Typed::Other(value.clone())
             }
-            (Kind::SequenceOf(element) | Kind::SetOf(element), Value::List(items)) => {
+            (
+                Kind::SequenceOf(element, identifier) | Kind::SetOf(element, identifier),
+                Value::List(items),
+            ) => {
+                // Of named elements, each is given with its name (X.680
+                // 26.12, 28.5).
+                if let (Some(identifier), Some(_)) = (identifier, items.first()) {
+                    return Err(Problem::NotOfType(
+                        notation(value),
+                        format!(
+                            "has elements without their name, where those of {what} are named \
+                             '{identifier}' (X.680 26.12, 28.5)"
+                        ),
+                    ));
+                }
+
                 for item in items {
                     self.element(value, item, module, (element, chain.module), dummies)?;
                 }
@@ -1994,7 +2236,30 @@ impl<'a> Values<'a> {
                 Typed::Other(value.clone())
             }
             // `{ name value, ... }` of elements that are named.
-            (Kind::SequenceOf(element) | Kind::SetOf(element), Value::SequenceValue(items)) => {
+            (
+                Kind::SequenceOf(element, identifier) | Kind::SetOf(element, identifier),
+                Value::SequenceValue(items),
+            ) => {
+                // Each named by the identifier of the element, if it has
+                // one (X.680 26.12, 28.5).
+                for (name, _) in items {
+                    if identifier != Some(name.as_str()) {
+                        return Err(Problem::NotOfType(
+                            notation(value),
+                            match identifier {
+                                Some(identifier) => format!(
+                                    "names an element '{name}', where the elements of {what} are \
+                                     named '{identifier}' (X.680 26.12, 28.5)"
+                                ),
+                                None => format!(
+                                    "names an element '{name}', where the elements of {what} have \
+                                     no name (X.680 26.11, 28.4)"
+                                ),
+                            },
+                        ));
+                    }
+                }
+
                 for (_, item) in items {
                     self.element(value, item, module, (element, chain.module), dummies)?;
                 }
@@ -2004,6 +2269,7 @@ impl<'a> Values<'a> {
             _ => return not_of_type(),
         };
 
+        self.inner_subtyping(value, module, chain, what, dummies)?;
         self.permitted(typed, chain, what)
     }
 
@@ -2191,7 +2457,7 @@ impl<'a> Values<'a> {
                                 .map(|arcs| arcs.as_ref().clone());
                         }
                         Kind::RelativeOid if !named => arcs = None,
-                        Kind::Open => arcs = None,
+                        Kind::Open(_) => arcs = None,
                         other => {
                             return wrong(format!(
                                 "has '{name}', which is a value of {}, not the number of an arc, of \
@@ -2395,8 +2661,23 @@ impl<'a> Values<'a> {
         module: usize,
         what: &str,
         dummies: Dummies,
-    ) -> Result<(), Problem> {
+    ) -> Result<Option<String>, Problem> {
         let wrong = |why: String| Err(Problem::NotOfType(notation(value), why));
+        // The character of a quadruple or a tuple (X.680 41.12, 41.14).
+        let character = |numbers: &[BigInt]| -> Option<char> {
+            let code = match numbers {
+                [group, plane, row, cell] => {
+                    let [group, plane, row, cell] =
+                        [group, plane, row, cell].map(|n| u32::try_from(n).unwrap_or(0));
+
+                    (group << 24) | (plane << 16) | (row << 8) | cell
+                }
+                [column, row] => u32::try_from(column).ok()? * 16 + u32::try_from(row).ok()?,
+                _ => return None,
+            };
+
+            char::from_u32(code)
+        };
         let numbers = |items: &[Value]| -> Option<Vec<BigInt>> {
             items
                 .iter()
@@ -2438,16 +2719,31 @@ impl<'a> Values<'a> {
 
         // Of numbers alone, a quadruple or a tuple itself.
         if let Some(numbers) = numbers(items) {
-            return cell(&numbers).or_else(|why| wrong(format!("is not {why}")));
+            return match cell(&numbers) {
+                Ok(()) => Ok(character(&numbers).map(String::from)),
+                Err(why) => wrong(format!("is not {why}")),
+            };
         }
+
+        // The string, as long as each item is known.
+        let mut text = Some(String::new());
 
         for item in items {
             match item {
-                Value::Str(_) => {}
+                Value::Str(part) => {
+                    if let Some(text) = text.as_mut() {
+                        text.push_str(part);
+                    }
+                }
                 Value::List(inner) => match numbers(inner) {
                     Some(numbers) => {
                         if let Err(why) = cell(&numbers) {
                             return wrong(format!("has {}, which is not {why}", notation(item)));
+                        }
+
+                        match (text.as_mut(), character(&numbers)) {
+                            (Some(text), Some(c)) => text.push(c),
+                            _ => text = None,
                         }
                     }
                     None => {
@@ -2458,6 +2754,8 @@ impl<'a> Values<'a> {
                     }
                 },
                 Value::Identifier(reference) => {
+                    text = None;
+
                     let found = match self.find_value(reference, module, None, dummies) {
                         Ok(found) => found,
                         Err(Problem::NotOfType(..)) => {
@@ -2470,7 +2768,7 @@ impl<'a> Values<'a> {
                         .and_then(|type_| self.kind_of(type_, found.0));
 
                     if let Some((kind, _)) = kind
-                        && !matches!(kind, Kind::Text(_) | Kind::Time(_) | Kind::Open)
+                        && !matches!(kind, Kind::Text(_) | Kind::Time(_) | Kind::Open(_))
                     {
                         return wrong(format!(
                             "has '{reference}', which is a value of {}, not of {what}",
@@ -2487,7 +2785,7 @@ impl<'a> Values<'a> {
             }
         }
 
-        Ok(())
+        Ok(text)
     }
 
     /// The members of a SEQUENCE, a SET or a CHOICE, with each whether it
@@ -2785,10 +3083,10 @@ impl<'a> Values<'a> {
             (Typed::Other(Value::HexString(digits)), Kind::OctetString) => {
                 Some(BigInt::from(digits.len().div_ceil(2)))
             }
-            (Typed::Other(Value::List(items)), Kind::SequenceOf(_) | Kind::SetOf(_)) => {
+            (Typed::Other(Value::List(items)), Kind::SequenceOf(..) | Kind::SetOf(..)) => {
                 Some(BigInt::from(items.len()))
             }
-            (Typed::Other(Value::SequenceValue(items)), Kind::SequenceOf(_) | Kind::SetOf(_)) => {
+            (Typed::Other(Value::SequenceValue(items)), Kind::SequenceOf(..) | Kind::SetOf(..)) => {
                 Some(BigInt::from(items.len()))
             }
             _ => None,
@@ -2842,7 +3140,209 @@ impl<'a> Values<'a> {
             }
         }
 
+        // The characters of its FROM (X.680 51.7), of ranges in order.
+        if let (Typed::Text(text), Some(alphabet)) = (&typed, &sure.alphabet)
+            && let Some(c) = text.chars().find(|c| {
+                let code = *c as u32;
+                let at = alphabet.partition_point(|(_, upper)| *upper < code);
+
+                alphabet.get(at).is_none_or(|(lower, _)| *lower > code)
+            })
+        {
+            return Err(Problem::NotOfType(
+                describe_typed(&typed),
+                format!(
+                    "has '{c}', which the FROM of the constraints of its type, {what}, does not permit"
+                ),
+            ));
+        }
+
+        // A bit string of a type with named bits has a size of one past
+        // its last bit that is one at least, and may have more, of zero
+        // bits, to have a size its constraints permit (X.680 22.6).
+        if let (Kind::BitString(named), Some(sizes)) = (chain.kind, &sure.sizes)
+            && !named.is_empty()
+        {
+            let least = match &typed {
+                Typed::Other(Value::List(names)) => names
+                    .iter()
+                    .filter_map(|name| match name {
+                        Value::Identifier(name) => named.iter().find(|bit| &bit.name == name),
+                        _ => None,
+                    })
+                    .filter_map(|bit| match &bit.number {
+                        Value::Number(number) => integer_of(number),
+                        _ => None,
+                    })
+                    .max()
+                    .map(|last| last + 1),
+                Typed::Other(Value::BinaryString(bits)) => {
+                    Some(BigInt::from(bits.rfind('1').map_or(0, |last| last + 1)))
+                }
+                Typed::Other(Value::HexString(digits)) => {
+                    let bits: String = digits
+                        .chars()
+                        .filter_map(|digit| digit.to_digit(16))
+                        .map(|digit| format!("{digit:04b}"))
+                        .collect();
+
+                    Some(BigInt::from(bits.rfind('1').map_or(0, |last| last + 1)))
+                }
+                _ => None,
+            };
+
+            if let Some(least) = least {
+                let fits = sizes
+                    .0
+                    .iter()
+                    .any(|(_, upper)| upper.as_ref().is_none_or(|upper| *upper >= least));
+
+                if !fits {
+                    return Err(Problem::NotOfType(
+                        describe_typed(&typed),
+                        format!(
+                            "has a size of {least} at least, to its last bit that is one, which \
+                             the constraints of its type, {what}, do not permit"
+                        ),
+                    ));
+                }
+            }
+        }
+
+        // What it is not checked against.
+        if !sure.unchecked.is_empty() {
+            return Err(Problem::Unresolved(format!(
+                "it is not checked against the {} of the constraints of its type, which the \
+                 compiler does not read",
+                sure.unchecked.join(" and ")
+            )));
+        }
+
         Ok(typed)
+    }
+
+    /// Checks the elements of a value of a SEQUENCE OF or a SET OF, or the
+    /// components of a value of a SEQUENCE, a SET or a CHOICE, against the
+    /// inner subtyping of the constraints of its type, `chain` (X.680
+    /// 51.8): each element against `WITH COMPONENT`; each component given
+    /// against its constraint in `WITH COMPONENTS`, and each given or not
+    /// as its presence says, which is `ABSENT` for one that may be absent
+    /// and is not named in a full specification, and `PRESENT` for one
+    /// that is named there with none (51.8.7, 51.8.10).
+    fn inner_subtyping(
+        &self,
+        value: &Value,
+        module: usize,
+        chain: &Chain<'a>,
+        what: &str,
+        dummies: Dummies,
+    ) -> Result<(), Problem> {
+        let wrong = |why: String| Err(Problem::NotOfType(notation(value), why));
+
+        for (element, at) in &chain.inner {
+            match (element, chain.kind, value) {
+                (
+                    Element::InnerType(constraint),
+                    Kind::SequenceOf(type_, _) | Kind::SetOf(type_, _),
+                    Value::List(_) | Value::SequenceValue(_),
+                ) => {
+                    let items: Vec<&Value> = match value {
+                        Value::List(items) => items.iter().collect(),
+                        Value::SequenceValue(items) => items.iter().map(|(_, item)| item).collect(),
+                        _ => Vec::new(),
+                    };
+                    let base = self.chain(type_, chain.module, dummies)?;
+                    let narrowed =
+                        self.narrowed(&base, std::slice::from_ref(constraint), *at, dummies);
+                    let of = type_description(type_, &base.kind);
+
+                    for item in items {
+                        if let Err(Problem::NotOfType(inner, why)) = self
+                            .deeper(|| self.follow(item, module, Some((&narrowed, &of)), dummies))
+                        {
+                            return wrong(elided(format!(
+                                "has {inner}, which {why} by WITH COMPONENT"
+                            )));
+                        }
+                    }
+                }
+                (
+                    Element::InnerTypes {
+                        partial,
+                        components,
+                    },
+                    Kind::Sequence(items) | Kind::Set(items) | Kind::Choice(items),
+                    Value::SequenceValue(_) | Value::NamedValue(..) | Value::List(_),
+                ) => {
+                    let Some(members) = self.members(items, chain.module) else {
+                        return Ok(());
+                    };
+                    let given: Vec<(&str, &Value)> = match value {
+                        Value::SequenceValue(given) => given
+                            .iter()
+                            .map(|(name, item)| (name.as_str(), item))
+                            .collect(),
+                        Value::NamedValue(name, item) => vec![(name.as_str(), item.as_ref())],
+                        _ => Vec::new(),
+                    };
+                    let is_choice = matches!(chain.kind, Kind::Choice(_));
+
+                    for (member, _, member_module) in &members {
+                        let named = components.iter().find(|c| c.name == member.name);
+                        let found = given.iter().find(|(name, _)| *name == member.name);
+                        let may_be_absent = member.optional || is_choice;
+                        let presence = match named.and_then(|c| c.presence.as_deref()) {
+                            Some(presence) => Some(presence),
+                            None if !partial && named.is_some() && member.optional => {
+                                Some("PRESENT")
+                            }
+                            None if !partial && named.is_none() && may_be_absent => Some("ABSENT"),
+                            None => None,
+                        };
+
+                        match (presence, found) {
+                            (Some("ABSENT"), Some(_)) => {
+                                return wrong(format!(
+                                    "has '{}', which WITH COMPONENTS of the constraints of its \
+                                     type, {what}, makes absent",
+                                    member.name
+                                ));
+                            }
+                            (Some("PRESENT"), None) => {
+                                return wrong(format!(
+                                    "has no '{}', which WITH COMPONENTS of the constraints of its \
+                                     type, {what}, makes present",
+                                    member.name
+                                ));
+                            }
+                            _ => {}
+                        }
+
+                        let (Some(named), Some((_, item))) = (named, found) else {
+                            continue;
+                        };
+                        let Some(constraints) = &named.constraints else {
+                            continue;
+                        };
+                        let base = self.chain(&member.type_, *member_module, dummies)?;
+                        let narrowed = self.narrowed(&base, constraints, *at, dummies);
+                        let of = type_description(&member.type_, &base.kind);
+
+                        if let Err(Problem::NotOfType(inner, why)) = self
+                            .deeper(|| self.follow(item, module, Some((&narrowed, &of)), dummies))
+                        {
+                            return wrong(elided(format!(
+                                "has {inner} for '{}', which {why} by WITH COMPONENTS",
+                                member.name
+                            )));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        Ok(())
     }
 
     /// The type of a value assignment, of an assignment that is not
@@ -2997,6 +3497,272 @@ fn reals_of_set(set: &ElementSet) -> Option<Reals> {
         }
         _ => None,
     }
+}
+
+/// Ranges of code points in order, none of which overlap or touch.
+fn merged(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    ranges.sort_unstable();
+
+    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
+
+    for (lower, upper) in ranges {
+        match merged.last_mut() {
+            Some((_, last)) if lower <= last.saturating_add(1) => *last = (*last).max(upper),
+            _ => merged.push((lower, upper)),
+        }
+    }
+
+    merged
+}
+
+/// The code points of both, of ranges in order, in a pass over each.
+fn both(a: &[(u32, u32)], b: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let mut ranges = Vec::new();
+    let (mut i, mut j) = (0, 0);
+
+    while i < a.len() && j < b.len() {
+        let (lower, upper) = (a[i].0.max(b[j].0), a[i].1.min(b[j].1));
+
+        if lower <= upper {
+            ranges.push((lower, upper));
+        }
+
+        if a[i].1 < b[j].1 {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+
+    ranges
+}
+
+/// The characters the `FROM` of a set of a constraint surely permits all
+/// those of, as ranges of code points, if it tells them: of a `FROM` of
+/// strings and ranges of characters, alone or with others it is in an
+/// intersection with (X.680 51.7).
+fn alphabet_of_set(set: &ElementSet) -> Option<Vec<(u32, u32)>> {
+    fn characters(set: &ElementSet) -> Option<Vec<(u32, u32)>> {
+        match set {
+            ElementSet::Union(sets) => {
+                let mut all = Vec::new();
+
+                for set in sets {
+                    all.extend(characters(set)?);
+                }
+
+                Some(all)
+            }
+            ElementSet::Intersection(sets) => sets.iter().find_map(characters),
+            ElementSet::Except(set, _) => characters(set),
+            ElementSet::Element(Element::Value(Value::Str(text))) => {
+                Some(text.chars().map(|c| (c as u32, c as u32)).collect())
+            }
+            ElementSet::Element(Element::Value(Value::Range(lower, upper))) => {
+                let one = |value: &Value| match value {
+                    Value::Str(text) if text.chars().count() == 1 => {
+                        text.chars().next().map(|c| c as u32)
+                    }
+                    _ => None,
+                };
+
+                Some(vec![(one(lower)?, one(upper)?)])
+            }
+            _ => None,
+        }
+    }
+
+    match set {
+        ElementSet::Union(sets) => {
+            let mut all = Vec::new();
+
+            for set in sets {
+                all.extend(alphabet_of_set(set)?);
+            }
+
+            Some(all)
+        }
+        ElementSet::Intersection(sets) => sets.iter().find_map(alphabet_of_set),
+        ElementSet::Except(set, _) => alphabet_of_set(set),
+        ElementSet::Element(Element::PermittedAlphabet(constraint)) => match constraint.as_ref() {
+            Constraint::ElementSetSpecs {
+                root,
+                extensible: false,
+                ..
+            } => characters(root),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Of a set of a constraint, the inner subtyping each value surely
+/// satisfies, `WITH COMPONENT` and `WITH COMPONENTS` alone or in an
+/// intersection, into `inner`, with the module `module` its names are
+/// found in; and into `unchecked` the forms a value is not checked
+/// against: such subtyping in a union or an exclusion, of which a value
+/// satisfies one or another, and `PATTERN`.
+fn inner_of_set<'a>(
+    set: &'a ElementSet,
+    in_union: bool,
+    module: usize,
+    inner: &mut Vec<(&'a Element, usize)>,
+    unchecked: &mut Vec<&'static str>,
+) {
+    let mut note = |form: &'static str| {
+        if !unchecked.contains(&form) {
+            unchecked.push(form);
+        }
+    };
+
+    match set {
+        ElementSet::Union(sets) => {
+            for set in sets {
+                inner_of_set(set, true, module, inner, unchecked);
+            }
+        }
+        ElementSet::Intersection(sets) => {
+            for set in sets {
+                inner_of_set(set, in_union, module, inner, unchecked);
+            }
+        }
+        ElementSet::Except(set, exclusions) => {
+            inner_of_set(set, in_union, module, inner, unchecked);
+            inner_of_set(exclusions, true, module, inner, unchecked);
+        }
+        ElementSet::All(exclusions) => inner_of_set(exclusions, true, module, inner, unchecked),
+        ElementSet::Element(element) => match element {
+            Element::InnerType(_) if in_union => note("WITH COMPONENT"),
+            Element::InnerTypes { .. } if in_union => note("WITH COMPONENTS"),
+            Element::InnerType(_) | Element::InnerTypes { .. } => inner.push((element, module)),
+            Element::Pattern(_) => note("PATTERN"),
+            _ => {}
+        },
+    }
+}
+
+/// Why a text is surely not a value of the time type `name`, or `None`
+/// if it may be one: of UTCTime, `YYMMDDhhmm`, seconds or none, and `Z`
+/// or an offset of `hhmm` (X.680 47.3); of GeneralizedTime, a date of
+/// `YYYYMMDD`, an hour, and minutes and seconds or none, a fraction or
+/// none, and `Z`, an offset or none (46.3, ISO 8601); of DATE,
+/// TIME-OF-DAY and DATE-TIME, `YYYY-MM-DD`, `hh:mm:ss` and both with a
+/// `T` between (38.4.1); of DURATION, `P` and the numbers of its parts
+/// (38.4.4). Of TIME, which has many forms, and of ObjectDescriptor,
+/// none is told.
+fn time_written_wrong(name: &str, text: &str) -> Option<&'static str> {
+    fn number(digits: &str, low: u32, high: u32) -> bool {
+        digits.len() == 2 && digits.bytes().all(|b| b.is_ascii_digit()) && {
+            let value: u32 = digits.parse().unwrap_or(u32::MAX);
+
+            (low..=high).contains(&value)
+        }
+    }
+
+    fn date(text: &str) -> bool {
+        text.len() == 8
+            && text[..4].bytes().all(|b| b.is_ascii_digit())
+            && number(&text[4..6], 1, 12)
+            && number(&text[6..8], 1, 31)
+    }
+
+    // Of an hour, minutes and seconds, as many pairs as there are, an hour
+    // of 24 and a second of 60 too (ISO 8601).
+    fn clock(text: &str) -> bool {
+        text.len().is_multiple_of(2)
+            && (2..=6).contains(&text.len())
+            && text.is_char_boundary(text.len())
+            && number(&text[..2], 0, 24)
+            && (text.len() < 4 || number(&text[2..4], 0, 59))
+            && (text.len() < 6 || number(&text[4..6], 0, 60))
+    }
+
+    // `Z`, or a sign and hh or hhmm.
+    fn zone(text: &str) -> bool {
+        text == "Z"
+            || (text.starts_with(['+', '-'])
+                && matches!(text.len(), 3 | 5)
+                && text.is_ascii()
+                && number(&text[1..3], 0, 23)
+                && (text.len() == 3 || number(&text[3..5], 0, 59)))
+    }
+
+    if !text.is_ascii() {
+        return Some("it has a character that is none of its notation");
+    }
+
+    let ok = match name {
+        "UTCTime" => {
+            let (body, offset) = match text.find(['Z', '+', '-']) {
+                Some(at) => text.split_at(at),
+                None => return Some("it has no Z or offset, which UTCTime has (X.680 47.3)"),
+            };
+
+            matches!(body.len(), 10 | 12)
+                && number(&body[..2], 0, 99)
+                && number(&body[2..4], 1, 12)
+                && number(&body[4..6], 1, 31)
+                && clock(&body[6..])
+                && (offset == "Z" || (offset.len() == 5 && zone(offset)))
+        }
+        "GeneralizedTime" => {
+            let (body, offset) = match text.find(['Z', '+', '-']) {
+                Some(at) => text.split_at(at),
+                None => (text, ""),
+            };
+            let (whole, fraction) = match body.find(['.', ',']) {
+                Some(at) => (&body[..at], &body[at + 1..]),
+                None => (body, "0"),
+            };
+
+            whole.len() >= 10
+                && date(&whole[..8])
+                && clock(&whole[8..])
+                && !fraction.is_empty()
+                && fraction.bytes().all(|b| b.is_ascii_digit())
+                && (offset.is_empty() || zone(offset))
+        }
+        "DATE" => {
+            text.len() == 10
+                && &text[4..5] == "-"
+                && &text[7..8] == "-"
+                && date(&format!("{}{}{}", &text[..4], &text[5..7], &text[8..]))
+        }
+        "TIME-OF-DAY" => {
+            text.len() == 8
+                && &text[2..3] == ":"
+                && &text[5..6] == ":"
+                && clock(&format!("{}{}{}", &text[..2], &text[3..5], &text[6..]))
+        }
+        "DATE-TIME" => match text.split_once('T') {
+            Some((day, time)) => {
+                time_written_wrong("DATE", day).is_none()
+                    && time_written_wrong("TIME-OF-DAY", time).is_none()
+            }
+            None => false,
+        },
+        "DURATION" => {
+            text.len() > 1
+                && text.starts_with('P')
+                && text[1..]
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || b"YMWDTHS.,".contains(&b))
+                && text[1..].bytes().any(|b| b.is_ascii_digit())
+        }
+        _ => true,
+    };
+
+    (!ok).then_some(match name {
+        "UTCTime" => "it is not of the form YYMMDDhhmm[ss] and Z or an offset (X.680 47.3)",
+        "GeneralizedTime" => {
+            "it is not of the form YYYYMMDDhh[mm[ss]], a fraction or none, and Z, an offset or \
+             none (X.680 46.3)"
+        }
+        "DATE" => "it is not a date of the form YYYY-MM-DD (X.680 38.4.1)",
+        "TIME-OF-DAY" => "it is not a time of the form hh:mm:ss (X.680 38.4.1)",
+        "DATE-TIME" => "it is not of the form YYYY-MM-DDThh:mm:ss (X.680 38.4.1)",
+        _ => "it is not a duration of the form P and its parts (X.680 38.4.4)",
+    })
 }
 
 /// Whether a real number is in one of the ranges, or `None` if it is too
@@ -3266,15 +4032,15 @@ pub(crate) fn permits(kind: &Kind, form: Form) -> Option<bool> {
         Kind::Sequence(_) | Kind::Set(_) | Kind::Choice(_) => {
             (true, true, false, false, false, true, false)
         }
-        Kind::SequenceOf(_) | Kind::SetOf(_) => (true, true, false, true, false, true, false),
+        Kind::SequenceOf(..) | Kind::SetOf(..) => (true, true, false, true, false, true, false),
         Kind::Structured("CHARACTER STRING") => (true, false, false, true, false, true, false),
         // EXTERNAL and EMBEDDED PDV.
         Kind::Structured(_) => (true, false, false, false, false, true, false),
         // A type constraint alone (51.6), which is read as a contained
         // subtype.
-        Kind::Open => return None,
+        Kind::Open(_) => return None,
     };
-    let of_one = matches!(kind, Kind::SequenceOf(_) | Kind::SetOf(_));
+    let of_one = matches!(kind, Kind::SequenceOf(..) | Kind::SetOf(..));
 
     Some(match form {
         SingleValue => single,
@@ -4054,7 +4820,7 @@ impl<'a> Values<'a> {
         // field are not held to the row of the object class field type.
         if self.is_of_class_field(type_, at.scope) {
             if let Ok(chain) = self.chain(type_, at.scope, dummies)
-                && matches!(chain.kind, Kind::Open)
+                && matches!(chain.kind, Kind::Open(_))
             {
                 for constraint in constraints {
                     if let Constraint::ElementSetSpecs {
@@ -4084,6 +4850,7 @@ impl<'a> Values<'a> {
             kind: chain.kind,
             module: chain.module,
             sure: Sure::default(),
+            inner: Vec::new(),
         };
         let what = type_description(type_, &chain.kind);
 
@@ -4228,6 +4995,7 @@ impl<'a> Values<'a> {
                             kind: Kind::Integer(&[]),
                             module: parent.module,
                             sure: Sure::default(),
+                            inner: Vec::new(),
                         };
 
                         for set in std::iter::once(root).chain(additions) {

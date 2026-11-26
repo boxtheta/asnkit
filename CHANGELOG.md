@@ -251,6 +251,39 @@ security fixes.
     extension addition and not one before it that is neither (25.15),
     as `{ a 1, c 3 }` of `SEQUENCE { a INTEGER, ..., b INTEGER, c
     INTEGER }`. Each compiled.
+  - A value outside an `EXCEPT` or an `ALL EXCEPT` of a constraint, or
+    outside a contained subtype, as `INTEGER (ALL EXCEPT 5) DEFAULT 5`,
+    `INTEGER (0..7 EXCEPT 5) DEFAULT 5` or `INTEGER (A) DEFAULT 9` where
+    `A ::= INTEGER (0..5)` (X.680 51.3, 51.10); a value of a type with
+    `WITH COMPONENT` or `WITH COMPONENTS` that does not satisfy it, by
+    the constraint of an element or a component, or by the presence of a
+    component, with that implied by a full specification (51.8.7 to
+    51.8.10); a string with a character outside the `FROM` of its type
+    (51.7); a value of a `BIT STRING` with named bits with a bit that is
+    one beyond its `SIZE`, as `BIT STRING { x(9) } (SIZE (4)) DEFAULT { x
+    }` (22.6); a value of `UTCTime`, `GeneralizedTime`, `DATE`,
+    `TIME-OF-DAY`, `DATE-TIME` or `DURATION` that is not of its form, as
+    `DATE DEFAULT "13-13-13"` (38.4, 46.3, 47.3); a value of an
+    `ENUMERATED` used for another one that has other items or numbers
+    (C.4.1); a value in braces of a restricted character string type, of
+    quadruples, tuples and strings, of a character the type does not
+    have or outside its constraints, as `BMPString DEFAULT { 0, 1, 0, 0
+    }` (41.8 to 41.14); and a value of a `SEQUENCE OF` or a `SET OF` of a
+    named type with an element of another name, or without a name, as
+    `SEQUENCE OF x INTEGER DEFAULT { y 1 }`, and one of a type without a
+    name with named elements (26.11, 26.12, 28.4, 28.5). Each compiled.
+    A value of a type with `PATTERN`, or with inner subtyping in a union
+    of constraints, which is not checked against them, is told as a
+    `NotRead`, and so is a value of `ANY`, of which the runtimes may not
+    take one written so. `tests/valid` had one value of a `SEQUENCE OF x
+    INTEGER` without names, which is given them.
+  - A `CHARACTER STRING`, when what is compiled is an `.asni` file, as
+    with `compile_to_asni()` and `asnkitcc compile`: none of the
+    runtimes supports it, and each refused the whole file it was in,
+    used or not. It is valid ASN.1, and this is a limit of asnkit: the
+    nodes of `compile()` and the syntax tree still have it.
+    `tests/files/x680.asn`, the examples of X.680, has one, and is no
+    longer compiled to an `.asni` file, which no runtime loaded.
   - An actual parameter given for a dummy value that is not a value of
     its governor, or of the type given for it if it is a dummy, as `Q
     {9}` where `Q {INTEGER (0..5):d} ::= ...` (X.683 9.2, 9.3), which
@@ -485,7 +518,8 @@ security fixes.
   `Value 'a' not found in module 'M'`. It is the item, before a value of
   the module of the same name (X.680 20.10, 20.11), and a name that is
   neither is an error that says so. `tests/files/x680.asn`, the examples
-  of X.680, compiles, which it did not.
+  of X.680, is read and checked, which it was not, and compiled but to
+  an `.asni` file, as it has a `CHARACTER STRING` (see above).
 - Two quotes in a string, as `"with ""quotes"""`, are one quote of it
   (X.680 12.14.1). The string ended at the first of them, and the
   specification was refused.
