@@ -21,21 +21,20 @@ security fixes.
   setting may be `Module.Type`. `.asnst` is at version 1.2.
 - `asnkit-compiler`: `information_objects()`, and the types of the
   module `information`, give the classes, the objects and the object
-  sets of a specification resolved: the settings of each object with
-  the defaults of its class, types and objects found through imports,
-  values by reference followed and converted by the types of their
-  fields, and each set flattened, the sets in it opened and each
-  object once. A default is held once, by its class: `setting()` gives
-  the setting an object gives, or the default it takes, `settings()`
-  all of them, and `takes_default()` tells which. Each object and each
-  set is held once, in `objects` and
-  `object_sets`, and named by an `ObjectId` or an `ObjectSetId` where it
-  is used, in a setting, a set or a default. What could not be
+  sets of a specification resolved: the settings of each object, types
+  and objects found through imports, values by reference followed and
+  converted by the types of their fields, and each set flattened, the
+  sets in it opened and each object once. A default is held once, by
+  its class: `setting()` gives the setting an object gives, or the
+  default it takes, `settings()` all of them, and `takes_default()`
+  tells which. Each object and each set is held once, in `objects` and
+  `object_sets`, and named by an `ObjectId` or an `ObjectSetId` where
+  it is used, in a setting, a set or a default. What could not be
   resolved is told for each object and set, with a reason and a place;
   an object or a set with one in it that is not resolved tells so in a
-  line that names it. They are not yet stable, and may change
-  in a minor release until the packages for RPC that use them are
-  stable.
+  line that names it. `comparison_steps()` tells the steps the check of
+  `UNIQUE` values took. They are not yet stable, and may change in a
+  minor release until the packages for RPC that use them are stable.
 - Warnings of information objects that are wrong, which compiled in
   silence: `UnknownObjectClass`, an object or a set of a class that is
   not defined or imported; `ObjectNotOfSyntax`, an object that does not
@@ -71,16 +70,15 @@ security fixes.
   objects in objects are followed, and types compared, 64 levels deep;
   types, values and objects are read nested 64 levels deep; the object
   sets of a specification have 1 048 576 objects in all, with those of
-  the sets in them; and objects of a set with the same value of a
-  `UNIQUE` field are compared for 16 777 216 steps in all, a step for
-  each pair of objects, each setting and each type compared and each
-  reference to a type followed; and a setting in a form the compiler
-  does not read, which it skips, is tried to end at 16 places in an
-  object, before each word of the syntax that may come after it. Of
-  the warnings of one limit, the first
-  five are told, and then how many more there are. Values and types by
-  reference are followed however many there are, and a value defined by
-  itself is a `ValueNotOfType`.
+  the sets in them; objects of a set with the same value of a `UNIQUE`
+  field are compared for 16 777 216 steps in all, a step for each pair
+  of objects, each setting and each type compared and each reference
+  to a type followed; and a setting in a form the compiler does not
+  read, which it skips, is tried to end at 16 places in an object,
+  before each word of the syntax that may come after it. Of the
+  warnings of one limit, the first five are told, and then how many
+  more there are. Values and types by reference are followed however
+  many there are, and a value defined by itself is a `ValueNotOfType`.
 
 ### Changed
 
