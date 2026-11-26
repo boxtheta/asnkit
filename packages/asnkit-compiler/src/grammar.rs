@@ -39,6 +39,13 @@ pub struct State {
     /// object, in a default of a field of a class or of a member, and in a
     /// value assignment. Elsewhere, as in a constraint, it is not yet.
     spanning_strings: bool,
+    /// The place of the module being parsed.
+    pub(crate) module: usize,
+    /// The enumerations with an item numbered by reference, which are
+    /// numbered again once all is parsed.
+    pub(crate) enumerations: Vec<Enumeration>,
+    /// The dummy parameters of the assignment being parsed.
+    dummies: Vec<String>,
 }
 
 /// How deep types, constraints and values may be in one another. The
@@ -1443,95 +1450,247 @@ fn enumerated_type(i: &mut Input) -> R<Type> {
     commit(lit(i, "}"))?;
 
     let line = i.state.line_of(begin);
-    let duplicated = |number: &Data| {
-        format!(
-            "Duplicated ENUMERATED number {} at line {}.",
-            match number {
-                Data::Int(digits) => digits.clone(),
-                Data::Word(word) => word.clone(),
-                other => format!("{other:?}"),
-            },
-            line
-        )
+    let written = |items: &[(String, Option<Data>)]| -> Vec<Written> {
+        items
+            .iter()
+            .map(|(_, explicit)| match explicit {
+                None => Written::Identifier,
+                Some(Data::Int(digits)) => Written::Number(digits.parse().unwrap()),
+                Some(Data::Word(name)) => Written::Reference(name.clone()),
+                Some(other) => Written::Reference(format!("{other:?}")),
+            })
+            .collect()
     };
+    let (root_written, additional_written) = (written(&root), written(&additional));
+    let references: Vec<&String> = root_written
+        .iter()
+        .chain(&additional_written)
+        .filter_map(|item| match item {
+            Written::Reference(name) => Some(name),
+            _ => None,
+        })
+        .collect();
 
-    let mut number: i64 = 0;
-    let mut values: Vec<EnumItem> = Vec::new();
-    let mut used: Vec<Data> = Vec::new();
-
-    for (_, explicit) in &root {
-        if let Some(explicit) = explicit {
-            if used.contains(explicit) {
-                return conversion_error(i, duplicated(explicit));
-            }
-
-            used.push(explicit.clone());
+    // The same value named twice is the same number twice.
+    for (at, name) in references.iter().enumerate() {
+        if references[..at].contains(name) {
+            return conversion_error(
+                i,
+                format!("Duplicated ENUMERATED number {name} at line {line}."),
+            );
         }
     }
 
-    for (name, explicit) in &root {
-        let item = match explicit {
-            Some(explicit) => explicit.clone(),
-            None => {
-                while used.contains(&crate::data::int(number)) {
-                    number += 1;
-                }
+    // A number by reference is not known yet: the items are numbered
+    // without it, and again once all is parsed (`objects::finish()`).
+    let given = |items: &[Written]| -> Vec<Given> { items.iter().map(Written::given).collect() };
+    let numbers = match enumeration_numbers(&given(&root_written), &given(&additional_written)) {
+        Ok(numbers) => numbers,
+        Err(Misnumbered::Twice(number)) => {
+            return conversion_error(
+                i,
+                format!("Duplicated ENUMERATED number {number} at line {line}."),
+            );
+        }
+        Err(Misnumbered::NotAscending(number, before)) => {
+            return conversion_error(
+                i,
+                format!(
+                    "ENUMERATED number {number} at line {line} is not greater than {before}, \
+                         which is before it after the extension marker."
+                ),
+            );
+        }
+    };
 
-                used.push(crate::data::int(number));
-                number += 1;
+    let mut values: Vec<EnumItem> = Vec::new();
+    let items = root
+        .iter()
+        .zip(&root_written)
+        .chain(additional.iter().zip(&additional_written));
 
-                crate::data::int(number - 1)
-            }
-        };
+    for (index, ((name, _), item)) in items.enumerate() {
+        if index == root.len() && has_extension {
+            values.push(EnumItem::ExtensionMarker);
+        }
 
         values.push(EnumItem::Number(NamedNumber {
             name: name.clone(),
-            number: crate::data::number_from_data(&item),
+            number: match (item, &numbers[index]) {
+                (Written::Reference(reference), _) => Value::Identifier(reference.clone()),
+                (_, Some(number)) => Value::Number(number.to_string().parse().unwrap()),
+                (_, None) => unreachable!(),
+            },
         }));
     }
 
-    if has_extension {
+    if has_extension && additional.is_empty() {
         values.push(EnumItem::ExtensionMarker);
+    }
 
-        for (_, explicit) in &additional {
-            if let Some(explicit) = explicit {
-                if used.contains(explicit) {
-                    return conversion_error(i, duplicated(explicit));
-                }
+    // A dummy parameter is a number only once it is given one.
+    let dummies = references.iter().any(|name| i.state.dummies.contains(name));
 
-                used.push(explicit.clone());
-            }
-        }
-
-        for (name, explicit) in &additional {
-            let item = match explicit {
-                Some(explicit) => {
-                    if let Data::Int(digits) = explicit {
-                        number = digits.parse().unwrap_or(number);
-                    }
-
-                    explicit.clone()
-                }
-                None => {
-                    if used.contains(&crate::data::int(number)) {
-                        return conversion_error(i, duplicated(&crate::data::int(number)));
-                    }
-
-                    used.push(crate::data::int(number));
-
-                    crate::data::int(number)
-                }
-            };
-
-            values.push(EnumItem::Number(NamedNumber {
-                name: name.clone(),
-                number: crate::data::number_from_data(&item),
-            }));
-            number += 1;
-        }
+    if !references.is_empty() && !dummies {
+        i.state.enumerations.push(Enumeration {
+            module: i.state.module,
+            names: root
+                .iter()
+                .chain(&additional)
+                .map(|(name, _)| name.clone())
+                .collect(),
+            root: root_written,
+            additional: additional_written,
+            numbers,
+        });
     }
 
     Ok(Type::new(Body::Enumerated(values)))
+}
+
+/// How the number of an item of an enumeration is written.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Written {
+    /// None: an identifier alone.
+    Identifier,
+    Number(num_bigint::BigInt),
+    /// A value by reference.
+    Reference(String),
+}
+
+impl Written {
+    fn given(&self) -> Given {
+        match self {
+            Written::Identifier => Given::Identifier,
+            Written::Number(number) => Given::Number(number.clone()),
+            Written::Reference(_) => Given::Unknown,
+        }
+    }
+}
+
+/// An enumeration with an item numbered by reference, as the parser read
+/// it, to be numbered again once the values it names are known.
+#[derive(Debug, Clone)]
+pub(crate) struct Enumeration {
+    /// The module it is written in, by its place.
+    pub(crate) module: usize,
+    /// The names of its items, the root first.
+    pub(crate) names: Vec<String>,
+    pub(crate) root: Vec<Written>,
+    pub(crate) additional: Vec<Written>,
+    /// The numbers the parser gave its items, without those by
+    /// reference, which are `None`.
+    pub(crate) numbers: Vec<Option<num_bigint::BigInt>>,
+}
+
+/// The number of an item of an enumeration, as far as it is known.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Given {
+    /// None is written: it is given one.
+    Identifier,
+    Number(num_bigint::BigInt),
+    /// By reference to a value that is not known.
+    Unknown,
+}
+
+/// Why the items of an enumeration can not be numbered.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Misnumbered {
+    /// Two items have this number (X.680 20.2, 20.5).
+    Twice(num_bigint::BigInt),
+    /// An item after the extension marker has a number that is not
+    /// greater than that of one before it there (X.680 20.4).
+    NotAscending(num_bigint::BigInt, num_bigint::BigInt),
+}
+
+/// The numbers of the items of an enumeration, those of the root, then
+/// those after the extension marker (X.680 20): an item of the root that
+/// has none takes, in order, the smallest number from 0 that no item of
+/// the root is written with (20.3); one after the marker the smallest
+/// that no item of the root has and that is greater than those of the
+/// items before it after the marker (20.6). Each number is that of one
+/// item (20.2, 20.5), and after the marker each is greater than those
+/// before it there (20.4). An item of which the number is not known has
+/// none, and is not counted.
+pub(crate) fn enumeration_numbers(
+    root: &[Given],
+    additional: &[Given],
+) -> Result<Vec<Option<num_bigint::BigInt>>, Misnumbered> {
+    use num_bigint::BigInt;
+    use std::collections::HashSet;
+
+    let mut written: HashSet<BigInt> = HashSet::new();
+
+    for item in root {
+        if let Given::Number(number) = item
+            && !written.insert(number.clone())
+        {
+            return Err(Misnumbered::Twice(number.clone()));
+        }
+    }
+
+    let mut numbers = Vec::with_capacity(root.len() + additional.len());
+    let mut next = BigInt::ZERO;
+
+    for item in root {
+        numbers.push(match item {
+            Given::Identifier => {
+                while written.contains(&next) {
+                    next += 1;
+                }
+
+                let number = next.clone();
+
+                next += 1;
+
+                Some(number)
+            }
+            Given::Number(number) => Some(number.clone()),
+            Given::Unknown => None,
+        });
+    }
+
+    let of_root: HashSet<BigInt> = numbers.iter().flatten().cloned().collect();
+    let mut last: Option<BigInt> = None;
+
+    for item in additional {
+        let number = match item {
+            Given::Identifier => {
+                let mut number = last.as_ref().map_or(BigInt::ZERO, |last| last + 1);
+
+                while of_root.contains(&number) {
+                    number += 1;
+                }
+
+                number
+            }
+            Given::Number(number) => {
+                if of_root.contains(number) {
+                    return Err(Misnumbered::Twice(number.clone()));
+                }
+
+                if let Some(last) = &last
+                    && number <= last
+                {
+                    return Err(match number == last {
+                        true => Misnumbered::Twice(number.clone()),
+                        false => Misnumbered::NotAscending(number.clone(), last.clone()),
+                    });
+                }
+
+                number.clone()
+            }
+            Given::Unknown => {
+                numbers.push(None);
+                continue;
+            }
+        };
+
+        last = Some(number.clone());
+        numbers.push(Some(number));
+    }
+
+    Ok(numbers)
 }
 
 /// Tries a parser, and gives `None` and does not move if it does not
@@ -3649,6 +3808,15 @@ fn object_set(i: &mut Input) -> R<Vec<Value>> {
     commit(object_set_members(i))
 }
 
+/// The names of dummy parameters, which a value by reference may be.
+fn dummies_of(parameters: &Option<Vec<Parameter>>) -> Vec<String> {
+    parameters
+        .iter()
+        .flatten()
+        .map(|parameter| parameter.name.clone())
+        .collect()
+}
+
 fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
     ws(i);
     let checkpoint = i.checkpoint();
@@ -3656,6 +3824,8 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
     if peek_char(i).is_some_and(|c| c.is_ascii_uppercase()) {
         let (name, offset) = type_reference(i)?;
         let parameters = parameter_list(i)?;
+
+        i.state.dummies = dummies_of(&parameters);
 
         if lit(i, "::=").is_err() {
             // An object set: Name CLASS ::= { ... }, or of a class given
@@ -3739,6 +3909,8 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
 
     let (name, offset) = value_reference(i)?;
     let parameters = parameter_list(i)?;
+
+    i.state.dummies = dummies_of(&parameters);
 
     // An object: name CLASS ::= { ... }
     let after_name = i.checkpoint();
@@ -4015,6 +4187,8 @@ pub fn parse_modules(i: &mut Input) -> R<Vec<Module>> {
         }
 
         let (name, offset) = commit(module_reference_at(i))?;
+
+        i.state.module = modules.len();
 
         if modules.iter().any(|module: &Module| module.name == name) {
             return conversion_error_at(i, format!("Module '{name}' is defined twice"), offset);

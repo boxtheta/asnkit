@@ -508,3 +508,160 @@ fn what_the_compiler_can_not_follow_is_not_judged() {
         assert!(compile(&module(body)).is_ok(), "{body}");
     }
 }
+
+/// The numbers of the items of the enumeration `T` of `body`, as the
+/// syntax tree has them, in order, with `...` for the extension marker.
+fn items_of(body: &str) -> Vec<String> {
+    let tree = asnkit_compiler::parse(&module(body)).unwrap();
+    let types = tree["modules"][0]["types"].as_array().unwrap();
+    let t = types.iter().find(|t| t["name"] == "T").unwrap();
+
+    t["type"]["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| match item["kind"].as_str().unwrap() {
+            "ExtensionMarker" => "...".to_string(),
+            _ => match &item["number"] {
+                serde_json::Value::Number(number) => format!("{}({number})", item["name"]),
+                other => format!("{}({})", item["name"], other["name"]),
+            },
+        })
+        .map(|item| item.replace('"', ""))
+        .collect()
+}
+
+/// The items of an enumeration that have no number take, in the root,
+/// the smallest numbers from 0 that no item of the root is written with
+/// (X.680 20.3), and after the extension marker the smallest that no
+/// item of the root has and that is greater than those before it there
+/// (20.6), however the numbers of the others are written. Those by
+/// reference were not counted, as the parser numbered the items before
+/// it knew the values: `ENUMERATED { a(zero), b }` had two items of 0.
+#[test]
+fn the_items_of_an_enumeration_are_numbered_with_the_numbers_by_reference() {
+    let values = "zero INTEGER ::= zero2\nzero2 INTEGER ::= 0\none INTEGER ::= 1\n\
+                  three INTEGER ::= 3\nfive INTEGER ::= 5\n";
+
+    for (body, expected) in [
+        // The examples of X.680 20.5 and 20.6 that are valid.
+        (
+            "T ::= ENUMERATED { a, b(3), ..., c(1) }",
+            "a(0) b(3) ... c(1)",
+        ),
+        ("T ::= ENUMERATED { a, b, ..., c(2) }", "a(0) b(1) ... c(2)"),
+        ("T ::= ENUMERATED { a, b, ..., c }", "a(0) b(1) ... c(2)"),
+        (
+            "T ::= ENUMERATED { a, b, c(0), ..., d }",
+            "a(1) b(2) c(0) ... d(3)",
+        ),
+        (
+            "T ::= ENUMERATED { a, b, ..., c(3), d }",
+            "a(0) b(1) ... c(3) d(4)",
+        ),
+        (
+            "T ::= ENUMERATED { a, z(25), ..., d }",
+            "a(0) z(25) ... d(1)",
+        ),
+        // An item after the marker skips the numbers of the root, where
+        // it was refused as taking one of them.
+        (
+            "T ::= ENUMERATED { a, b(2), ..., c, d }",
+            "a(0) b(2) ... c(1) d(3)",
+        ),
+        // By reference, through a value that names another.
+        ("T ::= ENUMERATED { a(zero), b }", "a(zero) b(1)"),
+        ("T ::= ENUMERATED { a, b(one), c }", "a(0) b(one) c(2)"),
+        (
+            "T ::= ENUMERATED { a, b(one), ..., c, d(five), e }",
+            "a(0) b(one) ... c(2) d(five) e(6)",
+        ),
+        (
+            "T ::= ENUMERATED { a, ..., b(three), c }",
+            "a(0) ... b(three) c(4)",
+        ),
+    ] {
+        let body = format!("{values}{body}");
+
+        assert_eq!(items_of(&body).join(" "), expected, "{body}");
+        compiles(&body);
+    }
+
+    // What is compiled has the numbers, of values that name others too,
+    // where it had the name of the value the first named, which a runtime
+    // can not load.
+    let compiled = compile(&module(&format!(
+        "{values}T ::= ENUMERATED {{ a(zero), b }}\nU ::= INTEGER {{ z(zero) }}"
+    )))
+    .unwrap()
+    .to_string();
+
+    assert!(
+        compiled.contains(r#"[7,"a",0],[7,"b",1]"#) && compiled.contains(r#"[7,"z",0]"#),
+        "{compiled}"
+    );
+
+    // Of a value of another module, and in a type in a type.
+    let input = Input::String(
+        "M DEFINITIONS ::= BEGIN\nIMPORTS zero FROM N;\n\
+         T ::= SEQUENCE { f ENUMERATED { x(zero), y } }\nEND\n\
+         N DEFINITIONS ::= BEGIN\nzero INTEGER ::= 0\nEND\n"
+            .to_string(),
+    );
+    let tree = asnkit_compiler::parse(&input).unwrap();
+
+    assert_eq!(
+        tree["modules"][0]["types"][0]["type"]["members"][0]["type"]["values"][1]["number"],
+        1
+    );
+    assert!(compile(&input).is_ok());
+}
+
+/// No two items of an enumeration have the same number (X.680 20.2,
+/// 20.5), however each is written, and after the extension marker each
+/// is greater than those before it there (20.4).
+#[test]
+fn items_of_an_enumeration_with_the_same_number_or_out_of_order_are_an_error() {
+    let values = "zero INTEGER ::= 0\nthree INTEGER ::= 3\nfive INTEGER ::= 5\n";
+
+    for (body, expected) in [
+        // The examples of X.680 20.5 that are not valid.
+        (
+            "T ::= ENUMERATED { a, b, ..., c(0) }",
+            "Duplicated ENUMERATED number 0 at line 5.",
+        ),
+        (
+            "T ::= ENUMERATED { a, b, ..., c, d(2) }",
+            "Duplicated ENUMERATED number 2 at line 5.",
+        ),
+        (
+            "T ::= ENUMERATED { a, ..., c(5), d(3) }",
+            "ENUMERATED number 3 at line 5 is not greater than 5, which is before it after the \
+             extension marker.",
+        ),
+    ] {
+        let error = compile(&module(&format!("{values}{body}"))).unwrap_err();
+
+        assert_eq!(error.message, expected, "{body}");
+    }
+
+    for (body, expected) in [
+        (
+            "T ::= ENUMERATED { a(zero), b(0) }",
+            "Type 'T' in module 'M' has the number 0 for two items, 'a' and 'b', where each has \
+             a number of its own",
+        ),
+        (
+            "T ::= ENUMERATED { a, b, ..., c, d(zero) }",
+            "Type 'T' in module 'M' has the number 0 for two items, 'a' and 'd', where each has \
+             a number of its own",
+        ),
+        (
+            "T ::= ENUMERATED { a, ..., c(five), d(three) }",
+            "Type 'T' in module 'M' has the number 3 for item 'd' after the extension marker, \
+             which is not greater than 5 of 'c' before it there",
+        ),
+    ] {
+        assert_eq!(error_of(&format!("{values}{body}")), expected, "{body}");
+    }
+}

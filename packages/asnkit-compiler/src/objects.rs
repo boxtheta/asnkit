@@ -14,7 +14,10 @@ use crate::grammar::{
     ClassReads, Classes, Input, Reader, bare_reference, braced_text, conversion_error_at, read_at,
     read_object, read_object_set, read_setting, read_text, value_set_field,
 };
+use crate::grammar::{Enumeration, Given, Written, enumeration_numbers};
 use crate::lookup::{Lookup, Section};
+use crate::values::{Typed, Values};
+use num_bigint::BigInt;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use winnow::ModalResult;
@@ -469,6 +472,9 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
     read_defaults(i, &mut specification);
 
     for index in 0..count {
+        // What is read again is of this module.
+        i.state.module = index;
+
         // The members of the object sets.
         let sets = specification.modules[index].object_sets.clone();
         let mut converted_sets = Vec::new();
@@ -636,5 +642,272 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
         specification.modules[index].types = types;
     }
 
+    let enumerations = std::mem::take(&mut i.state.enumerations);
+
+    renumber_enumerations(&enumerations, &mut specification.modules);
+
     Ok(specification.modules)
+}
+
+/// The numbers of an enumeration, of the items written with one, in
+/// place of those the parser gave them.
+type Renumbered<'e> = (&'e Enumeration, Vec<Option<BigInt>>);
+
+/// Numbers again the enumerations with an item numbered by reference,
+/// now that the values are known: the parser numbered the items without
+/// those, which took the numbers of items numbered by reference, as in
+/// `ENUMERATED { a(zero), b }`. One that can not be numbered, as with a
+/// reference to a value that is not found or two items with the same
+/// number, is left as the parser numbered it, for the compiler to tell.
+fn renumber_enumerations(enumerations: &[Enumeration], modules: &mut [Module]) {
+    if enumerations.is_empty() {
+        return;
+    }
+
+    let renumbered: Vec<Renumbered> = {
+        let values = Values::new(modules);
+
+        enumerations
+            .iter()
+            .filter_map(|enumeration| {
+                let given = |items: &[Written]| -> Vec<Given> {
+                    items
+                        .iter()
+                        .map(|item| match item {
+                            Written::Reference(name) => {
+                                match values.referred(name, enumeration.module, None) {
+                                    Ok(Typed::Integer(number)) => Given::Number(number),
+                                    _ => Given::Unknown,
+                                }
+                            }
+                            Written::Identifier => Given::Identifier,
+                            Written::Number(number) => Given::Number(number.clone()),
+                        })
+                        .collect()
+                };
+                let numbers =
+                    enumeration_numbers(&given(&enumeration.root), &given(&enumeration.additional))
+                        .ok()?;
+                let written = enumeration.root.iter().chain(&enumeration.additional);
+                // Those by reference stay names.
+                let numbers: Vec<Option<BigInt>> = numbers
+                    .into_iter()
+                    .zip(written)
+                    .map(|(number, item)| match item {
+                        Written::Reference(_) => None,
+                        _ => number,
+                    })
+                    .collect();
+
+                (numbers != enumeration.numbers).then_some((enumeration, numbers))
+            })
+            .collect()
+    };
+
+    if renumbered.is_empty() {
+        return;
+    }
+
+    for (m, module) in modules.iter_mut().enumerate() {
+        let renumbered: Vec<&Renumbered> = renumbered
+            .iter()
+            .filter(|(enumeration, _)| enumeration.module == m)
+            .collect();
+
+        if renumbered.is_empty() {
+            continue;
+        }
+
+        let renumber = |type_: &mut Type| renumber_type(type_, &renumbered);
+
+        for assignment in module.types.iter_mut() {
+            renumber(&mut assignment.type_);
+        }
+
+        for assignment in module.values.iter_mut() {
+            if let Some(type_) = assignment.source.type_.as_deref_mut() {
+                renumber(type_);
+            }
+
+            renumber_value(&mut assignment.value, &renumbered);
+        }
+
+        for class in module.object_classes.iter_mut() {
+            for field in class.fields.iter_mut() {
+                renumber(&mut field.type_);
+
+                if let Some(default) = field.default.as_mut() {
+                    renumber_value(default, &renumbered);
+                }
+            }
+        }
+
+        for object in module.objects.iter_mut() {
+            renumber_value(&mut object.object, &renumbered);
+        }
+
+        for set in module.object_sets.iter_mut() {
+            for member in set.members.iter_mut() {
+                renumber_value(member, &renumbered);
+            }
+        }
+    }
+}
+
+/// An enumeration that is one of `renumbered`, as the parser numbered it,
+/// numbered again, and the types in a type.
+fn renumber_type(type_: &mut Type, renumbered: &[&Renumbered]) {
+    if let Body::Enumerated(items) = &mut type_.body {
+        let numbers: Vec<&mut NamedNumber> = items
+            .iter_mut()
+            .filter_map(|item| match item {
+                EnumItem::Number(number) => Some(number),
+                EnumItem::ExtensionMarker => None,
+            })
+            .collect();
+        let is = |enumeration: &Enumeration| {
+            numbers.len() == enumeration.names.len()
+                && numbers
+                    .iter()
+                    .zip(&enumeration.names)
+                    .all(|(n, name)| n.name == *name)
+                && numbers.iter().zip(&enumeration.numbers).all(|(n, number)| {
+                    match (&n.number, number) {
+                        (Value::Number(n), Some(number)) => n.to_string() == number.to_string(),
+                        (Value::Identifier(_), None) => true,
+                        _ => false,
+                    }
+                })
+        };
+
+        if let Some((_, new)) = renumbered.iter().find(|(enumeration, _)| is(enumeration)) {
+            for (number, new) in numbers.into_iter().zip(new) {
+                if let Some(new) = new {
+                    number.number = Value::Number(new.to_string().parse().unwrap());
+                }
+            }
+        }
+    }
+
+    match &mut type_.body {
+        Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+            renumber_members(items, renumbered)
+        }
+        Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
+            renumber_type(element, renumbered)
+        }
+        Body::AnyDefinedBy(_, choices) => {
+            for (_, choice) in choices.iter_mut() {
+                renumber_type(choice, renumbered);
+            }
+        }
+        _ => {}
+    }
+
+    let common = &mut type_.common;
+
+    for values in [
+        &mut common.actual_parameters,
+        &mut common.restricted_to,
+        &mut common.size,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for value in values.iter_mut() {
+            renumber_value(value, renumbered);
+        }
+    }
+
+    for constraint in common.constraints.iter_mut().flatten() {
+        renumber_constraint(constraint, renumbered);
+    }
+}
+
+fn renumber_members(items: &mut [MemberItem], renumbered: &[&Renumbered]) {
+    for item in items {
+        match item {
+            MemberItem::Member(member) => {
+                renumber_type(&mut member.type_, renumbered);
+
+                if let Some(default) = member.default.as_mut() {
+                    renumber_value(default, renumbered);
+                }
+            }
+            MemberItem::Group(group) => renumber_members(group, renumbered),
+            _ => {}
+        }
+    }
+}
+
+fn renumber_constraint(constraint: &mut Constraint, renumbered: &[&Renumbered]) {
+    fn renumber_set(set: &mut ElementSet, renumbered: &[&Renumbered]) {
+        match set {
+            ElementSet::Union(sets) | ElementSet::Intersection(sets) => sets
+                .iter_mut()
+                .for_each(|inner| renumber_set(inner, renumbered)),
+            ElementSet::Except(a, b) => {
+                renumber_set(a, renumbered);
+                renumber_set(b, renumbered);
+            }
+            ElementSet::All(inner) => renumber_set(inner, renumbered),
+            ElementSet::Element(element) => match element {
+                Element::Value(value) | Element::Pattern(value) => {
+                    renumber_value(value, renumbered)
+                }
+                Element::ContainedSubtype { type_, .. } => renumber_type(type_, renumbered),
+                Element::Size(inner)
+                | Element::PermittedAlphabet(inner)
+                | Element::InnerType(inner) => renumber_constraint(inner, renumbered),
+                Element::InnerTypes { components, .. } => {
+                    for component in components.iter_mut() {
+                        for inner in component.constraints.iter_mut().flatten() {
+                            renumber_constraint(inner, renumbered);
+                        }
+                    }
+                }
+            },
+        }
+    }
+
+    match constraint {
+        Constraint::ElementSetSpecs {
+            root, additions, ..
+        } => {
+            renumber_set(root, renumbered);
+
+            if let Some(additions) = additions {
+                renumber_set(additions, renumbered);
+            }
+        }
+        Constraint::Contents {
+            type_: Some(type_), ..
+        } => renumber_type(type_, renumbered),
+        _ => {}
+    }
+}
+
+fn renumber_value(value: &mut Value, renumbered: &[&Renumbered]) {
+    match value {
+        Value::Type(type_) => renumber_type(type_, renumbered),
+        Value::List(items) | Value::ObjectSet(items) => items
+            .iter_mut()
+            .for_each(|item| renumber_value(item, renumbered)),
+        Value::NamedValue(_, inner) | Value::Excluded(inner) => renumber_value(inner, renumbered),
+        Value::Range(lower, upper) => {
+            renumber_value(lower, renumbered);
+            renumber_value(upper, renumbered);
+        }
+        Value::SequenceValue(members) => {
+            for (_, inner) in members.iter_mut() {
+                renumber_value(inner, renumbered);
+            }
+        }
+        Value::Object(fields) => {
+            for field in fields.iter_mut() {
+                renumber_value(&mut field.setting, renumbered);
+            }
+        }
+        _ => {}
+    }
 }

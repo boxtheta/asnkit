@@ -38,10 +38,6 @@ pub enum Where {
     PermittedAlphabet,
 }
 
-pub fn int(value: i64) -> Data {
-    Data::Int(value.to_string())
-}
-
 /// `int()` of Python, for a string of digits with a sign.
 fn parse_int(text: &str) -> Option<String> {
     let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
@@ -185,23 +181,6 @@ pub fn value_from_data(
                 }
             }
         }
-    }
-}
-
-/// `_number_from_data()`: a number of a tag or a named number, which is
-/// an identifier if given by reference.
-pub fn number_from_data(data: &Data) -> Value {
-    match data {
-        Data::Word(text) => {
-            if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
-                Value::Number(parse_int(text).unwrap().parse::<Number>().unwrap())
-            } else {
-                Value::Identifier(text.clone())
-            }
-        }
-        Data::Int(digits) => Value::Number(digits.parse::<Number>().unwrap()),
-        Data::Float(value) => float_value(*value),
-        other => value_from_data(other, Where::Value, None, false),
     }
 }
 

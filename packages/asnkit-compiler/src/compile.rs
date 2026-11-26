@@ -1205,11 +1205,28 @@ impl Compiler {
             return Ok(value.clone());
         };
 
-        match self.lookup_value(name, module) {
-            Ok(found) => Ok(found),
-            Err(error) if is_strict => Err(error),
-            Err(_) => Ok(value.clone()),
+        let (mut m, mut v) = match self.lookup(Section::Values, name, module) {
+            Ok(found) => found,
+            Err(error) if is_strict => return Err(error),
+            Err(_) => return Ok(value.clone()),
+        };
+        let values: usize = self.modules.iter().map(|module| module.values.len()).sum();
+
+        // A value that names another is followed to its end, each once: a
+        // value defined by itself stays a name, which is told as such
+        // once the values are checked.
+        for _ in 0..values {
+            let Value::Identifier(next) = &self.modules[m].values[v].value else {
+                break;
+            };
+
+            match self.lookup(Section::Values, next, m) {
+                Ok(found) => (m, v) = found,
+                Err(_) => break,
+            }
         }
+
+        Ok(self.modules[m].values[v].value.clone())
     }
 
     fn resolve_constraint(

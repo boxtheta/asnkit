@@ -840,7 +840,12 @@ impl<'a> Values<'a> {
 
     /// The value a value reference, seen from `module`, names, as a value
     /// of its own type.
-    fn referred(&self, name: &str, module: usize, dummies: Dummies) -> Result<Typed, Problem> {
+    pub(crate) fn referred(
+        &self,
+        name: &str,
+        module: usize,
+        dummies: Dummies,
+    ) -> Result<Typed, Problem> {
         let value = Value::Identifier(name.to_string());
 
         self.follow(&value, module, None, dummies)
@@ -1869,8 +1874,17 @@ impl<'a> Values<'a> {
         };
         let is_bit = matches!(type_.body, Body::BitString(_));
         let subject = format!("'{}' in module '{}'", at.path, self.modules[at.module].name);
-        // Each number told, with whether it is given by reference.
-        let mut told: Vec<(&str, BigInt, bool)> = Vec::new();
+        // Each number told, which is that of each item before it, but
+        // those not known.
+        let mut told: Vec<(&str, BigInt, usize)> = Vec::new();
+        // How many items are in the root of an enumeration.
+        let root = match &type_.body {
+            Body::Enumerated(items) => items
+                .iter()
+                .position(|item| matches!(item, EnumItem::ExtensionMarker))
+                .unwrap_or(items.len()),
+            _ => numbers.len(),
+        };
 
         for (index, number) in numbers.iter().enumerate() {
             if numbers[..index].iter().any(|n| n.name == number.name) {
@@ -1880,13 +1894,13 @@ impl<'a> Values<'a> {
                 ));
             }
 
-            let (value, by_reference) = match &number.number {
+            let value = match &number.number {
                 Value::Number(value) => match integer_of(value) {
-                    Some(value) => (value, false),
+                    Some(value) => value,
                     None => continue,
                 },
                 Value::Identifier(name) => match self.referred(name, at.module, dummies) {
-                    Ok(Typed::Integer(value)) => (value, true),
+                    Ok(Typed::Integer(value)) => value,
                     Ok(other) => {
                         return Err(format!(
                             "The number of {what} '{}' of {subject} is '{name}' ({}), which is \
@@ -1914,18 +1928,7 @@ impl<'a> Values<'a> {
                 ));
             }
 
-            // The numbers the parser gave the items of an enumeration
-            // that have none can not be told from those written, and
-            // were given without those by reference.
-            let clash = told.iter().find(|(_, other, other_by_reference)| {
-                *other == value
-                    && match type_.body {
-                        Body::Enumerated(_) => by_reference && *other_by_reference,
-                        _ => true,
-                    }
-            });
-
-            if let Some((other, _, _)) = clash {
+            if let Some((other, ..)) = told.iter().find(|(_, other, _)| *other == value) {
                 return Err(format!(
                     "Type {subject} has the number {value} for two {what}s, '{other}' and '{}', \
                      where each has a number of its own",
@@ -1933,7 +1936,23 @@ impl<'a> Values<'a> {
                 ));
             }
 
-            told.push((&number.name, value, by_reference));
+            // After the extension marker, each is greater than those
+            // before it there (X.680 20.4).
+            if index >= root
+                && let Some((other, before, _)) = told
+                    .iter()
+                    .filter(|(.., at)| *at >= root)
+                    .max_by(|(_, a, _), (_, b, _)| a.cmp(b))
+                && value < *before
+            {
+                return Err(format!(
+                    "Type {subject} has the number {value} for {what} '{}' after the extension \
+                     marker, which is not greater than {before} of '{other}' before it there",
+                    number.name
+                ));
+            }
+
+            told.push((&number.name, value, index));
         }
 
         Ok(())

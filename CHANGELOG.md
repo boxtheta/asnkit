@@ -235,6 +235,27 @@ security fixes.
 
 ### Fixed
 
+- The items of an `ENUMERATED` without a number are numbered as X.680
+  20.3 and 20.6 say, with the numbers given by reference counted, in
+  the syntax tree and in what is compiled: the parser numbered them
+  without those, which it did not know, so `ENUMERATED { a(zero), b }`
+  with `zero INTEGER ::= 0` had two items of 0, and `b` is now 1. The
+  value named is followed through other modules and values that name
+  others. An item after the extension marker takes the smallest number
+  that no item of the root has and that is greater than those before
+  it there, where it was given the next number after the root, and the
+  specification was refused if an item of the root had it, as
+  `ENUMERATED { a, b(2), ..., c, d }`, of which `d` is 3. The encodings
+  of such types change. Two items with the same number, written or by
+  reference, are an error, and so is an item after the extension marker
+  with a number not greater than one before it there (X.680 20.2, 20.4,
+  20.5), as `ENUMERATED { a, ..., c(5), d(3) }`, which compiled. No
+  specification of the tests and the examples has an enumeration whose
+  numbers change.
+- A number of an item, a named number or a named bit given by reference
+  to a value that names another, as `b(r)` where `r INTEGER ::= s`, was
+  compiled as the name `s`, and the runtimes could not load the file.
+  It is the number the way ends at.
 - A value of a type behind many references, in an information object,
   had the references followed again for each value read, each compared
   with those before it, in time that grew with the number of values and
