@@ -466,6 +466,11 @@ fn quoted_string(i: &mut Input) -> R<String> {
 
     loop {
         match i.next_token() {
+            // Two quotes are one quote of the string (X.680 12.14.1).
+            Some('"') if peek_char(i) == Some('"') => {
+                i.next_token();
+                out.push('"');
+            }
             Some('"') => return Ok(out),
             // The spaces around a line break, and the break, are not of
             // the string (X.680 12.14).

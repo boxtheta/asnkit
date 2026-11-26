@@ -1127,3 +1127,18 @@ fn an_error_of_a_bound_or_a_tag_tells_its_place() {
         );
     }
 }
+
+/// Two quotes in a string are one quote of it (X.680 12.14.1): the
+/// string ended at the first, and the specification was refused.
+#[test]
+fn two_quotes_in_a_string_are_one() {
+    let compiled = compile(&module(
+        "s IA5String ::= \"with \"\"quotes\"\"\"\nT ::= SEQUENCE { a IA5String DEFAULT \"\"\"\", \
+         b IA5String DEFAULT s, c IA5String DEFAULT \"\" }",
+    ))
+    .unwrap();
+    let text = compiled.to_string();
+
+    assert!(text.contains(r#""with \"quotes\"""#), "{text}");
+    assert!(text.contains(r#""\"""#), "{text}");
+}

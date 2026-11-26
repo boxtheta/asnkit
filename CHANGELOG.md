@@ -337,6 +337,9 @@ security fixes.
   the module of the same name (X.680 20.10, 20.11), and a name that is
   neither is an error that says so. `tests/files/x680.asn`, the examples
   of X.680, compiles, which it did not.
+- Two quotes in a string, as `"with ""quotes"""`, are one quote of it
+  (X.680 12.14.1). The string ended at the first of them, and the
+  specification was refused.
 - A real number with an exponent and no decimal point, as `1e5` or
   `2E-3`, which X.680 12.9 permits, was a syntax error wherever it was
   written. It is read as the real number it is, as `1.0e5` was, and so
