@@ -660,6 +660,23 @@ pub enum MemberItem {
 pub struct Type {
     pub body: Body,
     pub common: Common,
+    /// The enumeration the parser read, if the type is one with an item
+    /// numbered by reference, to be numbered again once all is parsed.
+    pub(crate) numbering: Numbering,
+}
+
+/// What the parser read of an enumeration with an item numbered by
+/// reference, which this node, and every copy of it, is: the items are
+/// numbered again by it, and by nothing else that looks the same. It is
+/// not part of the tree, and two nodes that differ only in it are equal.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Numbering(pub(crate) Option<std::sync::Arc<crate::grammar::Enumeration>>);
+
+impl PartialEq for Numbering {
+    /// Always: how a node was numbered does not tell it from another.
+    fn eq(&self, _: &Numbering) -> bool {
+        true
+    }
 }
 
 impl Type {
@@ -683,6 +700,7 @@ impl Type {
         Type {
             body,
             common: Common::default(),
+            numbering: Numbering::default(),
         }
     }
 

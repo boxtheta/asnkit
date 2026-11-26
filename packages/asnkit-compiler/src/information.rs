@@ -2977,7 +2977,7 @@ impl<'a> Builder<'a> {
     fn reads_as_object(&self, text: &str, (m, c): (usize, usize)) -> Option<Limit> {
         let class = &self.modules[m].object_classes[c];
         let mut reader = Reader::new(self);
-        let read = read_text(&format!("{{{text}}}"), |i| {
+        let read = read_text(&format!("{{{text}}}"), m, |i| {
             read_object(i, &mut reader, m, class)
         });
 

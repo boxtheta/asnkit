@@ -345,10 +345,11 @@ fn convert_object(
     class: &str,
     text: &str,
 ) -> Option<Vec<ObjectField>> {
+    let written = module;
     let (module, class) = specification.class(module, class)?;
     let mut reader = Reader::new(specification);
 
-    read_text(&format!("{{{text}}}"), |i| {
+    read_text(&format!("{{{text}}}"), written, |i| {
         read_object(i, &mut reader, module, class)
     })
 }
@@ -662,163 +663,160 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
         specification.modules[index].types = types;
     }
 
-    let enumerations = std::mem::take(&mut i.state.enumerations);
-
-    renumber_enumerations(&enumerations, &mut specification.modules);
+    renumber_enumerations(&mut specification.modules);
 
     Ok(specification.modules)
 }
 
-/// The numbers of an enumeration, of the items written with one, in
-/// place of those the parser gave them.
-type Renumbered<'e> = (&'e Enumeration, Vec<Option<BigInt>>);
+/// The numbers of the enumerations, by the record the parser left on
+/// each (`Type::numbering`), of the items written with one, in place of
+/// those the parser gave them; `None` where they stay as they are.
+type Renumbered = HashMap<*const Enumeration, Option<Vec<Option<BigInt>>>>;
 
 /// Numbers again the enumerations with an item numbered by reference,
 /// now that the values are known: the parser numbered the items without
 /// those, which took the numbers of items numbered by reference, as in
-/// `ENUMERATED { a(zero), b }`. One that can not be numbered, as with a
-/// reference to a value that is not found or two items with the same
-/// number, is left as the parser numbered it, for the compiler to tell.
-fn renumber_enumerations(enumerations: &[Enumeration], modules: &mut [Module]) {
-    if enumerations.is_empty() {
+/// `ENUMERATED { a(zero), b }`. Each is numbered by what the parser
+/// read of it, which the node and its copies hold, and the values it
+/// names are looked up in the module it is written in. One that can not
+/// be numbered, as with a reference to a value that is not found or two
+/// items with the same number, is left as the parser numbered it, for
+/// the compiler to tell.
+fn renumber_enumerations(modules: &mut [Module]) {
+    let mut found: Vec<std::sync::Arc<Enumeration>> = Vec::new();
+
+    for module in modules.iter_mut() {
+        walk_module(module, &mut |type_| {
+            if let Some(enumeration) = &type_.numbering.0 {
+                found.push(enumeration.clone());
+            }
+        });
+    }
+
+    if found.is_empty() {
         return;
     }
 
-    let renumbered: Vec<Renumbered> = {
+    let mut renumbered: Renumbered = HashMap::new();
+
+    {
         let values = Values::new(modules);
 
-        enumerations
-            .iter()
-            .filter_map(|enumeration| {
-                let given = |items: &[Written]| -> Vec<Given> {
-                    items
-                        .iter()
-                        .map(|item| match item {
-                            Written::Reference(name) => {
-                                match values.referred(name, enumeration.module, None) {
-                                    Ok(Typed::Integer(number)) => Given::Number(number),
-                                    _ => Given::Unknown,
-                                }
-                            }
-                            Written::Identifier => Given::Identifier,
-                            Written::Number(number) => Given::Number(number.clone()),
-                        })
-                        .collect()
-                };
-                let numbers =
-                    enumeration_numbers(&given(&enumeration.root), &given(&enumeration.additional))
-                        .ok()?;
-                let written = enumeration.root.iter().chain(&enumeration.additional);
-                // Those by reference stay names.
-                let numbers: Vec<Option<BigInt>> = numbers
-                    .into_iter()
-                    .zip(written)
-                    .map(|(number, item)| match item {
-                        Written::Reference(_) => None,
-                        _ => number,
-                    })
-                    .collect();
+        for enumeration in &found {
+            renumbered
+                .entry(std::sync::Arc::as_ptr(enumeration))
+                .or_insert_with(|| numbers_of(&values, enumeration));
+        }
+    }
 
-                (numbers != enumeration.numbers).then_some((enumeration, numbers))
+    for module in modules.iter_mut() {
+        walk_module(module, &mut |type_| renumber_type(type_, &renumbered));
+    }
+}
+
+/// The numbers of `enumeration`, of the items written with one, or
+/// `None` if they are those the parser gave or can not be told.
+fn numbers_of(values: &Values, enumeration: &Enumeration) -> Option<Vec<Option<BigInt>>> {
+    let given = |items: &[Written]| -> Vec<Given> {
+        items
+            .iter()
+            .map(|item| match item {
+                Written::Reference(name) => match values.referred(name, enumeration.module, None) {
+                    Ok(Typed::Integer(number)) => Given::Number(number),
+                    _ => Given::Unknown,
+                },
+                Written::Identifier => Given::Identifier,
+                Written::Number(number) => Given::Number(number.clone()),
             })
             .collect()
     };
+    let numbers =
+        enumeration_numbers(&given(&enumeration.root), &given(&enumeration.additional)).ok()?;
+    let written = enumeration.root.iter().chain(&enumeration.additional);
+    // Those by reference stay names.
+    let numbers: Vec<Option<BigInt>> = numbers
+        .into_iter()
+        .zip(written)
+        .map(|(number, item)| match item {
+            Written::Reference(_) => None,
+            _ => number,
+        })
+        .collect();
 
-    if renumbered.is_empty() {
-        return;
+    (numbers != enumeration.numbers).then_some(numbers)
+}
+
+/// Calls `visit` with every type of `module`, and every type in one, in
+/// its types, values, classes, objects and object sets.
+fn walk_module(module: &mut Module, visit: &mut dyn FnMut(&mut Type)) {
+    for assignment in module.types.iter_mut() {
+        walk_type(&mut assignment.type_, visit);
     }
 
-    for (m, module) in modules.iter_mut().enumerate() {
-        let renumbered: Vec<&Renumbered> = renumbered
-            .iter()
-            .filter(|(enumeration, _)| enumeration.module == m)
-            .collect();
-
-        if renumbered.is_empty() {
-            continue;
+    for assignment in module.values.iter_mut() {
+        if let Some(type_) = assignment.source.type_.as_deref_mut() {
+            walk_type(type_, visit);
         }
 
-        let renumber = |type_: &mut Type| renumber_type(type_, &renumbered);
+        walk_value(&mut assignment.value, visit);
+    }
 
-        for assignment in module.types.iter_mut() {
-            renumber(&mut assignment.type_);
-        }
+    for class in module.object_classes.iter_mut() {
+        for field in class.fields.iter_mut() {
+            walk_type(&mut field.type_, visit);
 
-        for assignment in module.values.iter_mut() {
-            if let Some(type_) = assignment.source.type_.as_deref_mut() {
-                renumber(type_);
-            }
-
-            renumber_value(&mut assignment.value, &renumbered);
-        }
-
-        for class in module.object_classes.iter_mut() {
-            for field in class.fields.iter_mut() {
-                renumber(&mut field.type_);
-
-                if let Some(default) = field.default.as_mut() {
-                    renumber_value(default, &renumbered);
-                }
+            if let Some(default) = field.default.as_mut() {
+                walk_value(default, visit);
             }
         }
+    }
 
-        for object in module.objects.iter_mut() {
-            renumber_value(&mut object.object, &renumbered);
+    for object in module.objects.iter_mut() {
+        walk_value(&mut object.object, visit);
+    }
+
+    for set in module.object_sets.iter_mut() {
+        for member in set.members.iter_mut() {
+            walk_value(member, visit);
         }
+    }
+}
 
-        for set in module.object_sets.iter_mut() {
-            for member in set.members.iter_mut() {
-                renumber_value(member, &renumbered);
+/// An enumeration numbered again as `renumbered` has it.
+fn renumber_type(type_: &mut Type, renumbered: &Renumbered) {
+    let Some(enumeration) = &type_.numbering.0 else {
+        return;
+    };
+    let Some(Some(new)) = renumbered.get(&std::sync::Arc::as_ptr(enumeration)) else {
+        return;
+    };
+
+    if let Body::Enumerated(items) = &mut type_.body {
+        let numbers = items.iter_mut().filter_map(|item| match item {
+            EnumItem::Number(number) => Some(number),
+            EnumItem::ExtensionMarker => None,
+        });
+
+        for (number, new) in numbers.zip(new) {
+            if let Some(new) = new {
+                number.number = Value::Number(new.to_string().parse().unwrap());
             }
         }
     }
 }
 
-/// An enumeration that is one of `renumbered`, as the parser numbered it,
-/// numbered again, and the types in a type.
-fn renumber_type(type_: &mut Type, renumbered: &[&Renumbered]) {
-    if let Body::Enumerated(items) = &mut type_.body {
-        let numbers: Vec<&mut NamedNumber> = items
-            .iter_mut()
-            .filter_map(|item| match item {
-                EnumItem::Number(number) => Some(number),
-                EnumItem::ExtensionMarker => None,
-            })
-            .collect();
-        let is = |enumeration: &Enumeration| {
-            numbers.len() == enumeration.names.len()
-                && numbers
-                    .iter()
-                    .zip(&enumeration.names)
-                    .all(|(n, name)| n.name == *name)
-                && numbers.iter().zip(&enumeration.numbers).all(|(n, number)| {
-                    match (&n.number, number) {
-                        (Value::Number(n), Some(number)) => n.to_string() == number.to_string(),
-                        (Value::Identifier(_), None) => true,
-                        _ => false,
-                    }
-                })
-        };
-
-        if let Some((_, new)) = renumbered.iter().find(|(enumeration, _)| is(enumeration)) {
-            for (number, new) in numbers.into_iter().zip(new) {
-                if let Some(new) = new {
-                    number.number = Value::Number(new.to_string().parse().unwrap());
-                }
-            }
-        }
-    }
+/// Calls `visit` with `type_`, and then with each type in it.
+fn walk_type(type_: &mut Type, visit: &mut dyn FnMut(&mut Type)) {
+    visit(type_);
 
     match &mut type_.body {
         Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
-            renumber_members(items, renumbered)
+            walk_members(items, visit)
         }
-        Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
-            renumber_type(element, renumbered)
-        }
+        Body::SequenceOf(element, _) | Body::SetOf(element, _) => walk_type(element, visit),
         Body::AnyDefinedBy(_, choices) => {
             for (_, choice) in choices.iter_mut() {
-                renumber_type(choice, renumbered);
+                walk_type(choice, visit);
             }
         }
         _ => {}
@@ -835,54 +833,52 @@ fn renumber_type(type_: &mut Type, renumbered: &[&Renumbered]) {
     .flatten()
     {
         for value in values.iter_mut() {
-            renumber_value(value, renumbered);
+            walk_value(value, visit);
         }
     }
 
     for constraint in common.constraints.iter_mut().flatten() {
-        renumber_constraint(constraint, renumbered);
+        walk_constraint(constraint, visit);
     }
 }
 
-fn renumber_members(items: &mut [MemberItem], renumbered: &[&Renumbered]) {
+fn walk_members(items: &mut [MemberItem], visit: &mut dyn FnMut(&mut Type)) {
     for item in items {
         match item {
             MemberItem::Member(member) => {
-                renumber_type(&mut member.type_, renumbered);
+                walk_type(&mut member.type_, visit);
 
                 if let Some(default) = member.default.as_mut() {
-                    renumber_value(default, renumbered);
+                    walk_value(default, visit);
                 }
             }
-            MemberItem::Group(group) => renumber_members(group, renumbered),
+            MemberItem::Group(group) => walk_members(group, visit),
             _ => {}
         }
     }
 }
 
-fn renumber_constraint(constraint: &mut Constraint, renumbered: &[&Renumbered]) {
-    fn renumber_set(set: &mut ElementSet, renumbered: &[&Renumbered]) {
+fn walk_constraint(constraint: &mut Constraint, visit: &mut dyn FnMut(&mut Type)) {
+    fn walk_set(set: &mut ElementSet, visit: &mut dyn FnMut(&mut Type)) {
         match set {
-            ElementSet::Union(sets) | ElementSet::Intersection(sets) => sets
-                .iter_mut()
-                .for_each(|inner| renumber_set(inner, renumbered)),
-            ElementSet::Except(a, b) => {
-                renumber_set(a, renumbered);
-                renumber_set(b, renumbered);
+            ElementSet::Union(sets) | ElementSet::Intersection(sets) => {
+                sets.iter_mut().for_each(|inner| walk_set(inner, visit))
             }
-            ElementSet::All(inner) => renumber_set(inner, renumbered),
+            ElementSet::Except(a, b) => {
+                walk_set(a, visit);
+                walk_set(b, visit);
+            }
+            ElementSet::All(inner) => walk_set(inner, visit),
             ElementSet::Element(element) => match element {
-                Element::Value(value) | Element::Pattern(value) => {
-                    renumber_value(value, renumbered)
-                }
-                Element::ContainedSubtype { type_, .. } => renumber_type(type_, renumbered),
+                Element::Value(value) | Element::Pattern(value) => walk_value(value, visit),
+                Element::ContainedSubtype { type_, .. } => walk_type(type_, visit),
                 Element::Size(inner)
                 | Element::PermittedAlphabet(inner)
-                | Element::InnerType(inner) => renumber_constraint(inner, renumbered),
+                | Element::InnerType(inner) => walk_constraint(inner, visit),
                 Element::InnerTypes { components, .. } => {
                     for component in components.iter_mut() {
                         for inner in component.constraints.iter_mut().flatten() {
-                            renumber_constraint(inner, renumbered);
+                            walk_constraint(inner, visit);
                         }
                     }
                 }
@@ -894,38 +890,38 @@ fn renumber_constraint(constraint: &mut Constraint, renumbered: &[&Renumbered]) 
         Constraint::ElementSetSpecs {
             root, additions, ..
         } => {
-            renumber_set(root, renumbered);
+            walk_set(root, visit);
 
             if let Some(additions) = additions {
-                renumber_set(additions, renumbered);
+                walk_set(additions, visit);
             }
         }
         Constraint::Contents {
             type_: Some(type_), ..
-        } => renumber_type(type_, renumbered),
+        } => walk_type(type_, visit),
         _ => {}
     }
 }
 
-fn renumber_value(value: &mut Value, renumbered: &[&Renumbered]) {
+fn walk_value(value: &mut Value, visit: &mut dyn FnMut(&mut Type)) {
     match value {
-        Value::Type(type_) => renumber_type(type_, renumbered),
-        Value::List(items) | Value::ObjectSet(items) => items
-            .iter_mut()
-            .for_each(|item| renumber_value(item, renumbered)),
-        Value::NamedValue(_, inner) | Value::Excluded(inner) => renumber_value(inner, renumbered),
+        Value::Type(type_) => walk_type(type_, visit),
+        Value::List(items) | Value::ObjectSet(items) => {
+            items.iter_mut().for_each(|item| walk_value(item, visit))
+        }
+        Value::NamedValue(_, inner) | Value::Excluded(inner) => walk_value(inner, visit),
         Value::Range(lower, upper) => {
-            renumber_value(lower, renumbered);
-            renumber_value(upper, renumbered);
+            walk_value(lower, visit);
+            walk_value(upper, visit);
         }
         Value::SequenceValue(members) => {
             for (_, inner) in members.iter_mut() {
-                renumber_value(inner, renumbered);
+                walk_value(inner, visit);
             }
         }
         Value::Object(fields) => {
             for field in fields.iter_mut() {
-                renumber_value(&mut field.setting, renumbered);
+                walk_value(&mut field.setting, visit);
             }
         }
         _ => {}

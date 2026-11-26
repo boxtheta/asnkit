@@ -41,9 +41,6 @@ pub struct State {
     spanning_strings: bool,
     /// The place of the module being parsed.
     pub(crate) module: usize,
-    /// The enumerations with an item numbered by reference, which are
-    /// numbered again once all is parsed.
-    pub(crate) enumerations: Vec<Enumeration>,
     /// The dummy parameters of the assignment being parsed.
     dummies: Vec<String>,
     /// Whether what is read is read again once all is parsed, where how
@@ -1593,22 +1590,18 @@ fn enumerated_type(i: &mut Input) -> R<Type> {
 
     // A dummy parameter is a number only once it is given one.
     let dummies = references.iter().any(|name| i.state.dummies.contains(name));
+    let mut type_ = Type::new(Body::Enumerated(values));
 
     if !references.is_empty() && !dummies {
-        i.state.enumerations.push(Enumeration {
+        type_.numbering = Numbering(Some(std::sync::Arc::new(Enumeration {
             module: i.state.module,
-            names: root
-                .iter()
-                .chain(&additional)
-                .map(|(name, _)| name.clone())
-                .collect(),
             root: root_written,
             additional: additional_written,
             numbers,
-        });
+        })));
     }
 
-    Ok(Type::new(Body::Enumerated(values)))
+    Ok(type_)
 }
 
 /// How the number of an item of an enumeration is written.
@@ -1632,13 +1625,12 @@ impl Written {
 }
 
 /// An enumeration with an item numbered by reference, as the parser read
-/// it, to be numbered again once the values it names are known.
+/// it, to be numbered again once the values it names are known. The type
+/// it is read as holds it (`Type::numbering`).
 #[derive(Debug, Clone)]
 pub(crate) struct Enumeration {
     /// The module it is written in, by its place.
     pub(crate) module: usize,
-    /// The names of its items, the root first.
-    pub(crate) names: Vec<String>,
     pub(crate) root: Vec<Written>,
     pub(crate) additional: Vec<Written>,
     /// The numbers the parser gave its items, without those by
@@ -4520,12 +4512,18 @@ pub(crate) fn read_at<T>(
 }
 
 /// Reads with `read` all of `text`, which is not where it was parsed:
-/// an object given as an actual parameter, as found then.
-pub(crate) fn read_text<T>(text: &str, read: impl FnOnce(&mut Input) -> R<T>) -> Option<T> {
+/// an object given as an actual parameter, as found then, written in
+/// `module`.
+pub(crate) fn read_text<T>(
+    text: &str,
+    module: usize,
+    read: impl FnOnce(&mut Input) -> R<T>,
+) -> Option<T> {
     let mut input: Input = Stateful {
         input: LocatingSlice::new(text),
         state: State {
             text: Some(Rc::from(text)),
+            module,
             ..State::default()
         },
     };

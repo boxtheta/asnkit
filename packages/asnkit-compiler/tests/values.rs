@@ -627,6 +627,120 @@ fn the_items_of_an_enumeration_are_numbered_with_the_numbers_by_reference() {
     assert!(compile(&input).is_ok());
 }
 
+/// Each enumeration is numbered by itself, whatever others look like:
+/// one with the same items, numbered by reference to other values, was
+/// given the numbers of the first of its shape, in silence, as
+/// `ENUMERATED { a, c(five) }` the numbers of `ENUMERATED { a, c(zero) }`,
+/// and refused when they made two items of one number.
+#[test]
+fn an_enumeration_is_numbered_by_itself_and_not_by_one_of_its_shape() {
+    // The values named, by their names: 0, 1 and 5 in turn, in M and N.
+    let number = |k: usize| [0, 1, 5][k % 3];
+    let mut m = String::from(
+        "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nIMPORTS w0, w1, w2, w3, w4, w5 FROM N;\n\
+         C ::= CLASS { &e ENUMERATED { a, c(v0) }, &T OPTIONAL }\n",
+    );
+    let mut n = String::from("N DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n");
+    let count = 30;
+
+    for k in 0..count {
+        m += &format!("v{k} INTEGER ::= {}\n", number(k));
+    }
+
+    for k in 0..6 {
+        n += &format!(
+            "w{k} INTEGER ::= {}\nN{k} ::= ENUMERATED {{ a, c(w{k}) }}\n",
+            number(k)
+        );
+    }
+
+    // Each form a type is written in, with an enumeration of the same
+    // items named by a value of its own.
+    let forms = [
+        "T{k} ::= ENUMERATED { a, c(V) }",
+        "S{k} ::= SEQUENCE { s ENUMERATED { a, c(V) } DEFAULT a,\n\
+         o SEQUENCE OF ENUMERATED { a, c(V) } }",
+        "x{k} ENUMERATED { a, c(V) } ::= a",
+        "K{k} ::= CLASS { &e ENUMERATED { a, c(V) } }",
+        "o{k} C ::= { &e a, &T ENUMERATED { a, c(V) } }",
+        "Os{k} C ::= { { &e a, &T ENUMERATED { a, c(V) } } }",
+        "P{k} {X} ::= SEQUENCE { p ENUMERATED { a, c(V) }, x X }",
+        "I{k} ::= P{k} {BOOLEAN}",
+    ];
+
+    for k in 0..count {
+        for (f, form) in forms.iter().enumerate() {
+            // Values of M and of N, each named once in each form.
+            let reference = match (k + f) % 5 {
+                4 => format!("w{}", (k + f) % 6),
+                _ => format!("v{}", (k * 7 + f) % count),
+            };
+            m += &form.replace("{k}", &k.to_string()).replace("V", &reference);
+            m.push('\n');
+        }
+    }
+
+    let input = Input::String(format!("{m}END\n{n}END\n"));
+    let value = |name: &str| -> i64 {
+        let k: usize = name[1..].parse().unwrap();
+
+        number(k)
+    };
+
+    // The syntax tree: an item `a` is 1 where `c` names 0, and 0 where it
+    // names another.
+    let tree = asnkit_compiler::parse(&input).unwrap();
+    let mut found = 0;
+    let mut stack = vec![&tree];
+
+    while let Some(node) = stack.pop() {
+        match node {
+            serde_json::Value::Array(items) => stack.extend(items),
+            serde_json::Value::Object(fields) => {
+                if fields.get("kind").and_then(|kind| kind.as_str()) == Some("EnumeratedType") {
+                    let items = fields["values"].as_array().unwrap();
+                    let c = items[1]["number"]["name"].as_str().unwrap();
+                    let a = items[0]["number"].as_i64().unwrap();
+
+                    assert_eq!(
+                        a,
+                        i64::from(value(c) == 0),
+                        "a of an enumeration with c({c})"
+                    );
+                    found += 1;
+                }
+
+                stack.extend(fields.values());
+            }
+            _ => {}
+        }
+    }
+
+    // Every one written is in the tree, but in the types of value
+    // assignments, which it has the names of only: of `C`, of `N`, two of
+    // `S{k}`, and one of each other form but `x{k}` and `I{k}`.
+    assert_eq!(found, 1 + 6 + count * (forms.len() - 1), "{tree}");
+
+    // What is compiled: no two items of one number, and each `a` as above.
+    let compiled = compile_to_asni_with_warnings(&input, &CompileOptions::default())
+        .unwrap_or_else(|error| panic!("{error}"));
+    let json = compile(&input).unwrap().to_string();
+    let pattern = r#"[7,"a","#;
+    let mut compiled_found = 0;
+
+    for (at, _) in json.match_indices(pattern) {
+        let rest = &json[at + pattern.len()..];
+        let (a, rest) = rest.split_once("],[7,\"c\",").unwrap();
+        let c = rest.split(']').next().unwrap();
+
+        assert_eq!(a, if c == "0" { "1" } else { "0" }, "a({a}) with c({c})");
+        compiled_found += 1;
+    }
+
+    assert!(compiled_found >= 6 + 3 * count, "{compiled_found}: {json}");
+    assert!(compiled.warnings.is_empty(), "{:?}", compiled.warnings);
+}
+
 /// No two items of an enumeration have the same number (X.680 20.2,
 /// 20.5), however each is written, and after the extension marker each
 /// is greater than those before it there (20.4).
