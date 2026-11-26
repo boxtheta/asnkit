@@ -104,8 +104,10 @@ they compile ASN.1 files.
 
 A warning of the kind `NotRead` tells of what is valid ASN.1 in an
 information object, an object set or a class that the compiler does
-not read, as a parameterized object or `EXCEPT` in an object set, and
-what is therefore not checked. It is not a fault of the specification.
+not read, as a parameterized object or `EXCEPT` in an object set, or
+of a value it can not check against its type, as one imported from a
+module that is not given, and what is therefore not checked. It is not
+a fault of the specification.
 `--quiet` leaves these out, with `compile`, `generate`, `schema` and
 `convert`; errors, and the other warnings, are still printed:
 

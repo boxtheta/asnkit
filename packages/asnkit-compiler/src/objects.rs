@@ -518,6 +518,9 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
 
         for raw in raw_values {
             let mut data = raw.value;
+            // The value in braces as written, once it is known not to be
+            // an object.
+            let mut written = None;
 
             // An object in braces is read again with its class.
             let read = raw.source.offset.and_then(|offset| {
@@ -560,6 +563,7 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
                     }
 
                     data = RawData::Data(convert_value_text(&text));
+                    written = Some(text);
                 }
             }
 
@@ -638,6 +642,7 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
                     source: Source {
                         type_: raw.source.type_,
                         parameterized: raw.source.parameterized,
+                        written: raw.source.written.or(written),
                         ..Source::default()
                     },
                 });

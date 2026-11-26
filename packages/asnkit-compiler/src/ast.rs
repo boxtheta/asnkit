@@ -211,6 +211,9 @@ pub struct Source {
     /// Whether a value assignment is parameterized, which the syntax
     /// tree does not tell.
     pub(crate) parameterized: bool,
+    /// The value of a value assignment or of a `DEFAULT` of a member, as
+    /// it is written, of which the tree may have an `UnsupportedValue`.
+    pub(crate) written: Option<String>,
 }
 
 impl PartialEq for Source {
@@ -771,6 +774,8 @@ pub struct Member {
     pub raw_default: Option<(crate::data::Data, String)>,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
+    /// What the parser found of it that the tree does not have.
+    pub source: Source,
 }
 
 impl MemberItem {

@@ -81,6 +81,7 @@ use crate::compile::{Compiler, capitalize, cycles};
 use crate::grammar::{ClassReads, Classes, DEPTH, Reader, STOPS_TRIED, read_object, read_text};
 use crate::lookup::{Found, Section};
 use crate::values::{Kind, Problem, Typed, VALUE_DEPTH, Values, notation};
+use num_bigint::BigInt;
 use serde_json::Value as Json;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -1119,8 +1120,9 @@ fn has_names(tree: &Json) -> bool {
 
 /// The arcs of the OBJECT IDENTIFIERs that X.660 names, under the root
 /// and under its first two arcs (X.680 32.3).
-fn named_arc(above: &[u128], name: &str) -> Option<u128> {
-    let number = match (above, name) {
+fn named_arc(above: &[BigInt], name: &str) -> Option<BigInt> {
+    let above: Option<Vec<u8>> = above.iter().map(|arc| u8::try_from(arc).ok()).collect();
+    let number = match (above?.as_slice(), name) {
         ([], "itu-t" | "ccitt") => 0,
         ([], "iso") => 1,
         ([], "joint-iso-itu-t" | "joint-iso-ccitt") => 2,
@@ -1136,7 +1138,7 @@ fn named_arc(above: &[u128], name: &str) -> Option<u128> {
         _ => return None,
     };
 
-    Some(number)
+    Some(BigInt::from(number))
 }
 
 /// A type with no more than a name, and the name of a module for it.
@@ -2727,7 +2729,7 @@ impl<'a> Builder<'a> {
                         "{subject} is {value}, which {why}{}.",
                         self.place_text(context.location)
                     )),
-                    Err(Problem::Unresolved(why)) => {
+                    Err(Problem::Unresolved(why) | Problem::Unfollowed(why)) => {
                         skipped(self, problems, &why, None, why.clone())
                     }
                     Err(Problem::Imported(why, from)) => {
@@ -3509,9 +3511,14 @@ impl<'a> Builder<'a> {
     /// in `module`, with the values it names followed, however many, or
     /// `None` if a name in it is not found or a value is defined by
     /// itself.
-    fn arcs(&self, value: &ast::Value, module: usize) -> Option<Vec<u128>> {
+    fn arcs(&self, value: &ast::Value, module: usize) -> Option<Vec<BigInt>> {
         let arc = |value: &ast::Value| match value {
-            ast::Value::Number(number) => number.as_u64().map(u128::from),
+            // Of any size: a UUID is one arc (X.667).
+            ast::Value::Number(number) => number
+                .to_string()
+                .parse::<BigInt>()
+                .ok()
+                .filter(|arc| *arc >= BigInt::ZERO),
             _ => None,
         };
         // The components after a value by reference that begins a value
@@ -3593,7 +3600,7 @@ impl<'a> Builder<'a> {
                 if self.is_object_identifier(m, c, f)
                     && let Some(arcs) = self.arcs(value, module)
                 {
-                    let arcs: Vec<String> = arcs.iter().map(u128::to_string).collect();
+                    let arcs: Vec<String> = arcs.iter().map(BigInt::to_string).collect();
 
                     return format!("{{ {} }}", arcs.join(" "));
                 }

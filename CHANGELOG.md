@@ -68,7 +68,10 @@ security fixes.
   fields of a set. It is told once for each assignment, with how many
   more there are in it, and once for each module not given that names
   are imported from; what has such an object or set in it is not told
-  of again. `asnkit_compiler::NOT_READ` is its kind.
+  of again. It is told, too, of a value in a value assignment, a
+  `DEFAULT` or a constraint that the compiler can not check against its
+  type, as one imported from a module that is not given, which was not
+  told. `asnkit_compiler::NOT_READ` is its kind.
 - `asnkitcc --quiet`, with `compile`, `generate`, `schema` and
   `convert`, leaves out the warnings of `NotRead`; errors and the other
   warnings are still printed. The library gives all the warnings.
@@ -215,6 +218,44 @@ security fixes.
     braces is checked as a `DEFAULT` is, where only its form was. A
     value the compiler can not judge, as of a type given actual
     parameters, is not resolved and told as a `NotRead`.
+  - A value of a type given actual parameters, checked as the type is
+    with them, and told with the place of the instantiation, as
+    `P {T} ::= SEQUENCE { a T DEFAULT 5 }` and `X ::= P {BOOLEAN}`, or
+    `x Q {7} ::= 99` where `Q {INTEGER:max} ::= INTEGER (0..max)`. Such a
+    value was not checked.
+  - What the parser does not read, and passes on as an
+    `UnsupportedValue`, where what is written tells it is not of its
+    type: `INTEGER DEFAULT NULL`, and an `OBJECT IDENTIFIER` with a
+    component that is not a number of an arc, as `{ 1 -2 }` or
+    `{ 1 2.5 }`, or with none, as `{ }` (X.680 32.3).
+  - An `OBJECT IDENTIFIER` with a name in it that names no value of
+    the module or its imports and is not a name of an arc of X.660, as
+    `{ 1 2 nothing }` or `{ nowhere 2 }`, or that names a value that is
+    not an `INTEGER` or an `OBJECT IDENTIFIER` where it may be one, or a
+    negative number (X.680 32.3 to 32.7). Such a value was taken for
+    one not resolved, and compiled.
+  - A value in braces of a restricted character string type, a list of
+    strings, quadruples, tuples and values of the type, which was not
+    looked into: an element that is none of them, a quadruple with a
+    group of 128 or more or a plane, a row or a cell of 256 or more, a
+    tuple of a column greater than 7 or a row greater than 15, and a
+    tuple of a type other than `IA5String` (X.680 41.8, 41.11 to 41.14).
+  - A `REAL` in braces with a component by a name that names no value,
+    and a `REAL` outside a range of numbers that is told in full, as
+    `REAL (0..1) DEFAULT 5` or `REAL (0<..1) DEFAULT 0`.
+  - A bound of a range of an `INTEGER`, or of a `SIZE`, by reference to
+    a value that is not an `INTEGER`, as `INTEGER (0..r)` or `SIZE (r)`
+    where `r REAL ::= 2`, which was taken for the integer 2.
+  - A value of a `SEQUENCE` or a `SET` that gives a member twice, as
+    `{ x 1, x 2 }`, which was taken as `{ x 2 }`, and a value of a
+    `SEQUENCE` that gives its members in an order other than that of the
+    type (X.680 25.20, 27.9). The syntax tree keeps every element of a
+    `SEQUENCE OF` in braces given by name, of which it kept the last of
+    each name: `tests/files/x680.asn` has two, whose `.asnst` changes.
+  - The number of a named bit beyond 2^64 - 1 and that of an item of an
+    enumeration outside -2^63 to 2^63 - 1, which the runtimes do not
+    hold: the runtime for Rust dropped such a named bit and refused such
+    an item. The error names the limit.
 
   Every specification of the tests and the examples that compiled still
   does, with the same `.asni` file, but for `tests/files/all_types.asn`,
@@ -307,6 +348,10 @@ security fixes.
   or in a set, that the compiler does not read with its class, as one
   with a setting of `INSTANCE OF`, was left as its text, and nothing was
   told. It is a `NotRead`, once for each type assignment.
+- Two objects of a set with a `UNIQUE` field of an `OBJECT IDENTIFIER`
+  with an arc beyond 2^64 - 1, as an arc of a UUID (X.667) under
+  `{ 2 25 }`, were never taken for the same value, and the set compiled
+  with two objects of one value. Arcs are compared whole.
 - `asnkitcc convert`, and `asnkitcc schema` without `--any-defined-by`,
   compiled ASN.1 files and left out the warnings of the compiler. They
   print them as `compile` does.

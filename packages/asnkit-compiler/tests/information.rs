@@ -1386,8 +1386,32 @@ fn values_of_a_unique_field_are_the_same_only_if_surely_so() {
          of field '&id', which is UNIQUE, at line 6, column 1."
     );
 
-    // A value that is not resolved is no ground for an error.
-    assert!(compile(&oids("{ nowhere 2 }")).is_ok());
+    // Arcs of any size are compared whole, as a UUID one (X.667), which
+    // was not compared, and two objects with the same value were taken.
+    let uuid = |id: &str| {
+        module(&format!(
+            "C ::= CLASS {{ &id OBJECT IDENTIFIER UNIQUE, &Type }} WITH SYNTAX {{ ID &id TYPE &Type }}\n\
+             a C ::= {{ ID {{ 2 25 329800735698586629295641978511506172918 }} TYPE INTEGER }}\n\
+             b C ::= {{ ID {{ 2 25 {id} }} TYPE BOOLEAN }}\nS C ::= {{ a | b }}"
+        ))
+    };
+
+    assert!(
+        error_of(&uuid("329800735698586629295641978511506172918"))
+            .message
+            .starts_with(
+                "Object set 'S' in module 'M' has objects 'a' and 'b' with the same value"
+            )
+    );
+    assert!(compile(&uuid("329800735698586629295641978511506172919")).is_ok());
+
+    // A first arc that names nothing is not one of an OBJECT IDENTIFIER
+    // (X.680 32.7), and is no longer taken for a value not resolved.
+    assert!(
+        error_of(&oids("{ nowhere 2 }"))
+            .message
+            .starts_with("Value 'id-base' in module 'B' is { nowhere 2 }, which has 'nowhere'")
+    );
 }
 
 #[test]

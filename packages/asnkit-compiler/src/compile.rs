@@ -147,6 +147,10 @@ pub struct Compiler {
     /// no type can use and the compiler leaves out: the module of the
     /// class, its name, and the name of the field, with what it is.
     pub dropped_fields: Vec<(usize, String, String, FieldKind)>,
+    /// The modules once parameterized types are what they are with their
+    /// actual parameters, before the rest of the work of resolving, in
+    /// which the values in them are checked.
+    pub instantiated: Option<Vec<Module>>,
 }
 
 /// Where an assignment is found: the module and its place among the
@@ -883,6 +887,27 @@ impl Compiler {
 
 /// `type_descriptor.update(actual)`: what the actual type has replaces
 /// what the type has.
+/// Whether a type, or a type in it, is given actual parameters.
+pub(crate) fn has_actual_parameters(type_: &Type) -> bool {
+    if type_.common.actual_parameters.is_some() {
+        return true;
+    }
+
+    match &type_.body {
+        Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+            items.iter().any(|item| match item {
+                MemberItem::Member(member) => has_actual_parameters(&member.type_),
+                MemberItem::Group(group) => group.iter().any(|item| {
+                    matches!(item, MemberItem::Member(member) if has_actual_parameters(&member.type_))
+                }),
+                _ => false,
+            })
+        }
+        Body::SequenceOf(element, _) | Body::SetOf(element, _) => has_actual_parameters(element),
+        _ => false,
+    }
+}
+
 fn update(type_: &mut Type, actual: &Type) {
     type_.body = actual.body.clone();
     let from = &actual.common;
@@ -1673,12 +1698,54 @@ impl Compiler {
             self.pre_process_defaults(module);
         }
 
+        // Whether a type is given actual parameters, of which what it is
+        // with them is checked.
+        let instances = self.modules.iter().any(|module| {
+            module
+                .types
+                .iter()
+                .any(|assignment| has_actual_parameters(&assignment.type_))
+        });
+
         for module in 0..self.modules.len() {
             self.parameterization_step_1(module)?;
         }
 
+        // The types of value assignments given actual parameters, as types
+        // are given them, while the parameterized types are there.
+        let mut value_types = Vec::new();
+
+        for (module, assignments) in self.modules.iter().enumerate() {
+            for (value, assignment) in assignments.values.iter().enumerate() {
+                let Some(type_) = assignment.source.type_.as_deref() else {
+                    continue;
+                };
+
+                if has_actual_parameters(type_) {
+                    let mut given = type_.clone();
+
+                    if self
+                        .parameterization_step_1_type(&mut given, &assignment.name, module, 0)
+                        .is_ok()
+                    {
+                        value_types.push((module, value, given));
+                    }
+                }
+            }
+        }
+
         for module in 0..self.modules.len() {
             self.parameterization_step_2(module);
+        }
+
+        if instances || !value_types.is_empty() {
+            let mut instantiated = self.modules.clone();
+
+            for (module, value, type_) in value_types {
+                instantiated[module].values[value].source.type_ = Some(Box::new(type_));
+            }
+
+            self.instantiated = Some(instantiated);
         }
 
         self.check_definitions()?;
@@ -1787,6 +1854,7 @@ mod tests {
             modules: tree.modules,
             files: None,
             dropped_fields: Vec::new(),
+            instantiated: None,
         };
 
         compiler.resolve().unwrap();

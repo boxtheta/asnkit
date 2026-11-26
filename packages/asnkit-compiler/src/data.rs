@@ -454,16 +454,10 @@ impl TextParser {
         self.take_symbol('}')?;
 
         if !items.is_empty() && names.len() == items.len() {
-            let mut members: Vec<(String, Data)> = Vec::new();
-
-            for (name, value) in names.into_iter().zip(items) {
-                match members.iter_mut().find(|(n, _)| *n == name) {
-                    Some(existing) => existing.1 = value,
-                    None => members.push((name, value)),
-                }
-            }
-
-            Ok(Data::Dict(members))
+            // A name given twice is kept twice: of a SEQUENCE, it is not a
+            // value of it, which the check of values tells, and the
+            // elements of a SEQUENCE OF a named type have the same name.
+            Ok(Data::Dict(names.into_iter().zip(items).collect()))
         } else if !names.is_empty() {
             Err(TextError)
         } else {

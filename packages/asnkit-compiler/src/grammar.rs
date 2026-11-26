@@ -1976,6 +1976,7 @@ fn member(i: &mut Input) -> R<Member> {
     let mut optional = false;
     let mut default = None;
     let mut raw_default = None;
+    let mut written = None;
 
     if kw(i, "OPTIONAL").is_ok() {
         optional = true;
@@ -1990,6 +1991,7 @@ fn member(i: &mut Input) -> R<Member> {
             false,
         ));
         raw_default = Some((data, type_name));
+        written = Some(tokens.text.clone());
     }
 
     Ok(Member {
@@ -2000,6 +2002,10 @@ fn member(i: &mut Input) -> R<Member> {
         raw_default,
         location: offset_location(i, offset),
         pragmas: Vec::new(),
+        source: Source {
+            written,
+            ..Source::default()
+        },
     })
 }
 
@@ -4030,6 +4036,7 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
         source: Source {
             offset: braced.then_some(value_offset),
             parameterized: parameters.is_some(),
+            written: Some(tokens.text.clone()),
             type_: Some(Box::new(type_)),
             ..Source::default()
         },

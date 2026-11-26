@@ -503,6 +503,7 @@ fn compile_all_here(
         modules: tree.modules,
         files,
         dropped_fields: Vec::new(),
+        instantiated: None,
     };
 
     compiler.resolve().map_err(compile_error)?;
@@ -514,6 +515,17 @@ fn compile_all_here(
     let value_warnings = values::Values::new(&parsed)
         .check(compiler.files.as_deref())
         .map_err(compile_error)?;
+
+    // And what the types given actual parameters are with them, which
+    // the type assignments that give them are told in.
+    if let Some(instantiated) = &compiler.instantiated {
+        values::Values::new(instantiated)
+            .check_instances(
+                compiler.files.as_deref(),
+                &values::instances(&parsed, compiler.files.as_deref()),
+            )
+            .map_err(compile_error)?;
+    }
 
     let mut warnings = compiler.warnings();
 

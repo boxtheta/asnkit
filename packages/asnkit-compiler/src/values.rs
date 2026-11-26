@@ -43,8 +43,12 @@ pub(crate) enum Problem {
     /// told after it, as `is not a value of INTEGER`.
     NotOfType(String, String),
     /// The compiler does not read it, or what it is of, for the reason
-    /// told.
+    /// told: it is valid, and not checked, which is told as a `NotRead`.
     Unresolved(String),
+    /// The compiler does not follow what it is of here, for the reason
+    /// told, as a dummy parameter, which is checked once it is given one,
+    /// or a name that is not found, which is an error of its own.
+    Unfollowed(String),
     /// A name in it, or in its type, is imported from the module told,
     /// which is not given; the reason is told first.
     Imported(String, String),
@@ -303,6 +307,41 @@ struct Sure {
     ints: Option<Ints>,
     sizes: Option<Ints>,
     singles: Option<Vec<Single>>,
+    /// Of a REAL, the ranges of each constraint, of all of which a value
+    /// is in one.
+    reals: Vec<Reals>,
+}
+
+/// Ranges of real numbers, of which a bound that is `None` is none, and
+/// one that is `true` is open.
+type Reals = Vec<(Option<(f64, bool)>, Option<(f64, bool)>)>;
+
+/// A real number as written, if it is told by itself: a number, an
+/// infinity, or the mantissa, base and exponent of a SEQUENCE.
+fn real_of(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(number) => number.as_f64(),
+        Value::PlusInfinity => Some(f64::INFINITY),
+        Value::MinusInfinity => Some(f64::NEG_INFINITY),
+        Value::SequenceValue(members) => {
+            let member = |name: &str| {
+                members
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .and_then(|(_, value)| match value {
+                        Value::Number(number) => integer_of(number),
+                        _ => None,
+                    })
+            };
+            let mantissa = member("mantissa")?.to_string().parse::<f64>().ok()?;
+            let base = member("base")?.to_string().parse::<f64>().ok()?;
+            let exponent = i32::try_from(&member("exponent")?).ok()?;
+            let real = mantissa * base.powi(exponent);
+
+            real.is_finite().then_some(real)
+        }
+        _ => None,
+    }
 }
 
 fn intersect(a: Option<Ints>, b: Option<Ints>) -> Option<Ints> {
@@ -588,10 +627,11 @@ pub(crate) struct Values<'a> {
     /// How many values, in braces and by reference, are being resolved in
     /// one another.
     depth: std::cell::Cell<usize>,
-    /// The warnings of the check, and what each was told once for: its
-    /// kind and the assignment.
+    /// The warnings of the check, and what each was told once for, by its
+    /// kind and the assignment or the module not given: where it is, and
+    /// how many more there are.
     told: RefCell<Vec<Warning>>,
-    told_once: RefCell<HashSet<(&'static str, String)>>,
+    told_once: RefCell<ToldOnce>,
     /// How many values met a limit, and what it is.
     limits: RefCell<(usize, String)>,
     /// How many steps the check has taken: a value on a way of values, a
@@ -615,6 +655,10 @@ pub(crate) const VALUE_DEPTH: usize = 256;
 /// followed: the module it is in, and their names.
 pub(crate) type Dummies<'d> = Option<(usize, &'d [String])>;
 
+/// What a warning was told once for, by its kind and the assignment or
+/// the module not given: the warning, and how many more there are.
+type ToldOnce = HashMap<(&'static str, String), (usize, usize)>;
+
 impl<'a> Values<'a> {
     pub(crate) fn new(modules: &'a [Module]) -> Values<'a> {
         Values {
@@ -628,7 +672,7 @@ impl<'a> Values<'a> {
             depth: std::cell::Cell::new(0),
             steps: std::cell::Cell::new(0),
             told: RefCell::new(Vec::new()),
-            told_once: RefCell::new(HashSet::new()),
+            told_once: RefCell::new(HashMap::new()),
             limits: RefCell::new((0, String::new())),
         }
     }
@@ -655,7 +699,7 @@ impl<'a> Values<'a> {
     /// to, or to the kind it is.
     fn step(&self, type_: &'a Type, module: usize, dummies: Dummies) -> Result<Step<'a>, Problem> {
         if type_.common.actual_parameters.is_some() {
-            return Err(Problem::Unresolved(
+            return Err(Problem::Unfollowed(
                 "its type is given actual parameters, which the compiler does not follow here"
                     .to_string(),
             ));
@@ -677,7 +721,7 @@ impl<'a> Values<'a> {
             }
             Body::Builtin(name) | Body::Referenced(name) => {
                 if Self::is_dummy(dummies, module, name) {
-                    return Err(Problem::Unresolved(format!(
+                    return Err(Problem::Unfollowed(format!(
                         "its type, '{name}', is a dummy parameter"
                     )));
                 }
@@ -687,7 +731,7 @@ impl<'a> Values<'a> {
                         let target = &self.modules[m].types[t].type_;
 
                         if target.common.parameters.is_some() {
-                            return Err(Problem::Unresolved(format!(
+                            return Err(Problem::Unfollowed(format!(
                                 "its type, '{name}', is parameterized"
                             )));
                         }
@@ -700,7 +744,7 @@ impl<'a> Values<'a> {
                         ),
                         from,
                     )),
-                    Found::Nowhere => Err(Problem::Unresolved(format!(
+                    Found::Nowhere => Err(Problem::Unfollowed(format!(
                         "its type, '{name}', is not found"
                     ))),
                 };
@@ -750,7 +794,7 @@ impl<'a> Values<'a> {
                     Some(field) if field.kind() == ast::FieldKind::Type => {
                         Ok(Step::End(Kind::Open))
                     }
-                    _ => Err(Problem::Unresolved(format!(
+                    _ => Err(Problem::Unfollowed(format!(
                         "its type, {name}, is not a field of values"
                     ))),
                 }
@@ -759,7 +803,7 @@ impl<'a> Values<'a> {
                 format!("class '{class}' is imported from module '{from}', which is not given"),
                 from,
             )),
-            Found::Nowhere => Err(Problem::Unresolved(format!(
+            Found::Nowhere => Err(Problem::Unfollowed(format!(
                 "its type, {name}, is not found"
             ))),
         }
@@ -795,7 +839,7 @@ impl<'a> Values<'a> {
             if !seen.insert(at) || self.following.borrow().contains(&at) {
                 keep = false;
 
-                break Err(Problem::Unresolved(
+                break Err(Problem::Unfollowed(
                     "its type is defined by itself".to_string(),
                 ));
             }
@@ -882,6 +926,12 @@ impl<'a> Values<'a> {
 
             if chain.kind.is_sized() {
                 sure.sizes = intersect(sure.sizes, self.sizes_of_set(root, module, dummies));
+            }
+
+            if matches!(chain.kind, Kind::Real)
+                && let Some(reals) = reals_of_set(root)
+            {
+                sure.reals.push(reals);
             }
 
             if matches!(
@@ -1200,7 +1250,7 @@ impl<'a> Values<'a> {
 
         let Value::Identifier(name) = value else {
             let Some((chain, what)) = governing else {
-                return Err(Problem::Unresolved("its type is not told".to_string()));
+                return Err(Problem::Unfollowed("its type is not told".to_string()));
             };
 
             return self
@@ -1240,7 +1290,7 @@ impl<'a> Values<'a> {
         dummies: Dummies,
     ) -> Result<(usize, usize), Problem> {
         if Self::is_dummy(dummies, module, name) {
-            return Err(Problem::Unresolved(format!(
+            return Err(Problem::Unfollowed(format!(
                 "'{name}' is a dummy parameter"
             )));
         }
@@ -1257,7 +1307,7 @@ impl<'a> Values<'a> {
                     .any(|section| self.lookup.at(module, section, name).is_some());
 
                 if elsewhere {
-                    return Err(Problem::Unresolved(format!(
+                    return Err(Problem::Unfollowed(format!(
                         "'{name}' names no value, but something else"
                     )));
                 }
@@ -1368,9 +1418,9 @@ impl<'a> Values<'a> {
 
                 self.resolving.borrow_mut().extend(entered.iter().copied());
 
-                let typed = self.deeper(|| {
-                    self.literal(&self.modules[lm].values[lv].value, lm, &chain, &what, None)
-                });
+                let assignment = &self.modules[lm].values[lv];
+                let value = written_value(&assignment.value, assignment.source.written.as_deref());
+                let typed = self.deeper(|| self.literal(&value, lm, &chain, &what, None));
 
                 let mut resolving = self.resolving.borrow_mut();
 
@@ -1529,7 +1579,7 @@ impl<'a> Values<'a> {
                     // The named number is the value it is written in.
                     Walk::Cycle(way) => return Err(defined_by_itself(&way)),
                     Walk::Unknown => {
-                        return Err(Problem::Unresolved(format!(
+                        return Err(Problem::Unfollowed(format!(
                             "the number of '{name}' is not followed"
                         )));
                     }
@@ -1583,54 +1633,58 @@ impl<'a> Values<'a> {
                 Typed::Other(value.clone())
             }
             (Kind::ObjectIdentifier | Kind::RelativeOid, Value::List(components)) => {
-                for component in components {
-                    let number = match component {
-                        Value::NamedValue(_, number) => number.as_ref(),
-                        other => other,
-                    };
-                    let is_arc = match number {
-                        Value::Number(number) => {
-                            integer_of(number).is_some_and(|n| n >= BigInt::ZERO)
-                        }
-                        // A name of X.660, or a value by reference.
-                        Value::Identifier(_) => true,
-                        _ => false,
-                    };
-
-                    if !is_arc {
-                        return Err(Problem::NotOfType(
-                            notation(value),
-                            format!(
-                                "has {}, which is not the number of an arc, of {what}",
-                                notation(number)
-                            ),
-                        ));
-                    }
-                }
+                self.arcs_are_numbers(value, components, module, what, dummies)?;
 
                 Typed::Other(value.clone())
             }
             (Kind::Text(_), Value::Str(text)) => Typed::Text(text.clone()),
-            // A quadruple, a tuple or characters given otherwise, which
-            // are not looked into.
-            (Kind::Text(_) | Kind::Time(_), Value::List(_)) => Typed::Other(value.clone()),
+            // A quadruple, a tuple or a list of characters (X.680 41.8).
+            (Kind::Text(name), Value::List(items)) => {
+                self.characters(value, items, name, module, what, dummies)?;
+
+                Typed::Other(value.clone())
+            }
             (Kind::Time(_), Value::Str(_)) => Typed::Other(value.clone()),
+            // The useful time types and ObjectDescriptor are character
+            // strings (X.680 46.3, 47.3, 48.3), of which a list in braces
+            // is not looked into.
+            (Kind::Time("UTCTime" | "GeneralizedTime" | "ObjectDescriptor"), Value::List(_)) => {
+                Typed::Other(value.clone())
+            }
             (Kind::Structured(_), Value::SequenceValue(_) | Value::List(_) | Value::Str(_)) => {
                 Typed::Other(value.clone())
             }
             (Kind::Sequence(items) | Kind::Set(items), Value::SequenceValue(given)) => {
-                self.components(value, given, items, (chain.module, module), what, dummies)?;
+                let in_order = matches!(chain.kind, Kind::Sequence(_));
+
+                self.components(
+                    value,
+                    given,
+                    items,
+                    (chain.module, module),
+                    what,
+                    in_order,
+                    dummies,
+                )?;
 
                 Typed::Other(value.clone())
             }
             (Kind::Sequence(items) | Kind::Set(items), Value::List(given)) if given.is_empty() => {
-                self.components(value, &[], items, (chain.module, module), what, dummies)?;
+                self.components(
+                    value,
+                    &[],
+                    items,
+                    (chain.module, module),
+                    what,
+                    false,
+                    dummies,
+                )?;
 
                 Typed::Other(value.clone())
             }
             (Kind::Choice(items), Value::NamedValue(name, inner)) => {
                 let Some(members) = self.members(items, chain.module) else {
-                    return Err(Problem::Unresolved(
+                    return Err(Problem::Unfollowed(
                         "its type has COMPONENTS OF a type that is not followed".to_string(),
                     ));
                 };
@@ -1711,7 +1765,10 @@ impl<'a> Values<'a> {
                             "has '{reference}' for '{name}', which is not an INTEGER"
                         ));
                     }
-                    Err(Problem::NotOfType(..)) | Err(_) => continue,
+                    Err(Problem::NotOfType(inner, why)) => {
+                        return wrong(format!("has {inner} for '{name}', which {why}"));
+                    }
+                    Err(problem) => return Err(problem),
                 },
                 other => {
                     return wrong(format!(
@@ -1723,6 +1780,219 @@ impl<'a> Values<'a> {
 
             if name == "base" && number != BigInt::from(2) && number != BigInt::from(10) {
                 return wrong(format!("has the base {number}, which is neither 2 nor 10"));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Checks the components of a value of an OBJECT IDENTIFIER or a
+    /// RELATIVE-OID (X.680 32.3 to 32.7): there is one at least, a number
+    /// is not negative, a name given a number has one, by reference to an
+    /// INTEGER that is not negative, and a name alone is one of X.660 at
+    /// the top of the tree, or names a value: of an OBJECT IDENTIFIER
+    /// first, or of a RELATIVE-OID, or of an INTEGER that is not negative.
+    /// A name that names nothing deeper than X.660 names arcs is surely
+    /// no component.
+    fn arcs_are_numbers(
+        &self,
+        value: &Value,
+        components: &[Value],
+        module: usize,
+        what: &str,
+        dummies: Dummies,
+    ) -> Result<(), Problem> {
+        let wrong = |why: String| Err(Problem::NotOfType(notation(value), why));
+
+        if components.is_empty() {
+            return wrong(format!("has no component, which a value of {what} has"));
+        }
+
+        for (at, component) in components.iter().enumerate() {
+            let (number, named) = match component {
+                Value::NamedValue(_, number) => (number.as_ref(), true),
+                other => (other, false),
+            };
+
+            match number {
+                Value::Number(arc) => {
+                    if !integer_of(arc).is_some_and(|n| n >= BigInt::ZERO) {
+                        return wrong(format!(
+                            "has {}, which is not the number of an arc, of {what}",
+                            notation(number)
+                        ));
+                    }
+                }
+                Value::Identifier(name) if !named && at < 2 && is_x660_name(name) => {}
+                Value::Identifier(name) => {
+                    let found = match self.find_value(name, module, None, dummies) {
+                        Ok(found) => found,
+                        // A second arc may be named as X.660 has it, and a
+                        // third below `itu-t recommendation` by a letter
+                        // (X.660 A.2); the first are those of `is_x660_name()`.
+                        Err(Problem::NotOfType(..))
+                            if !named
+                                && (at == 1
+                                    || (at == 2
+                                        && name.len() == 1
+                                        && top_arcs(components) == Some((0, 0)))) =>
+                        {
+                            continue;
+                        }
+                        Err(Problem::NotOfType(..)) => {
+                            return wrong(format!(
+                                "has '{name}', which names no value, and is not a name of an arc \
+                                 of X.660, of {what}"
+                            ));
+                        }
+                        Err(problem) => return Err(problem),
+                    };
+                    let Some(type_) = self.type_of_value(found.0, found.1) else {
+                        continue;
+                    };
+                    let Some((kind, _)) = self.kind_of(type_, found.0) else {
+                        continue;
+                    };
+
+                    match kind {
+                        Kind::Integer(_) => {
+                            if let Walk::Number(arc) =
+                                self.integer_walk(number, &[], module, dummies)
+                                && arc < BigInt::ZERO
+                            {
+                                return wrong(format!(
+                                    "has '{name}' ({arc}), which is not the number of an arc, of \
+                                     {what}"
+                                ));
+                            }
+                        }
+                        Kind::ObjectIdentifier if at == 0 && !named => {}
+                        Kind::RelativeOid if !named => {}
+                        Kind::Open => {}
+                        other => {
+                            return wrong(format!(
+                                "has '{name}', which is a value of {}, not the number of an arc, of \
+                                 {what}",
+                                other.name()
+                            ));
+                        }
+                    }
+                }
+                _ => {
+                    return wrong(format!(
+                        "has {}, which is not the number of an arc, of {what}",
+                        notation(number)
+                    ));
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Checks a value of a restricted character string type given in
+    /// braces (X.680 41.8): a quadruple of a group less than 128 and of a
+    /// plane, a row and a cell less than 256 (41.12), a tuple, of an
+    /// IA5String only, of a column of 0 to 7 and a row of 0 to 15 (41.14),
+    /// or a list of strings, quadruples, tuples and values of the type by
+    /// reference (41.11).
+    fn characters(
+        &self,
+        value: &Value,
+        items: &[Value],
+        name: &str,
+        module: usize,
+        what: &str,
+        dummies: Dummies,
+    ) -> Result<(), Problem> {
+        let wrong = |why: String| Err(Problem::NotOfType(notation(value), why));
+        let numbers = |items: &[Value]| -> Option<Vec<BigInt>> {
+            items
+                .iter()
+                .map(|item| match item {
+                    Value::Number(number) => integer_of(number),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Whether `numbers` are a quadruple or a tuple, or else why not.
+        let cell = |numbers: &[BigInt]| -> Result<(), String> {
+            let within = |number: &BigInt, below: u32| {
+                *number >= BigInt::ZERO && *number < BigInt::from(below)
+            };
+
+            match numbers {
+                [group, plane, row, cell] => {
+                    match within(group, 128) && [plane, row, cell].iter().all(|n| within(n, 256)) {
+                        true => Ok(()),
+                        false => Err(
+                            "a quadruple of a group less than 128 and of a plane, a row and \
+                                  a cell less than 256"
+                                .to_string(),
+                        ),
+                    }
+                }
+                [column, row] if name != "IA5String" => {
+                    let _ = (column, row);
+
+                    Err(format!("a tuple, which only an IA5String has, not {what}"))
+                }
+                [column, row] => match within(column, 8) && within(row, 16) {
+                    true => Ok(()),
+                    false => Err("a tuple of a column of 0 to 7 and a row of 0 to 15".to_string()),
+                },
+                _ => Err(format!("is not a quadruple or a tuple of {what}")),
+            }
+        };
+
+        // Of numbers alone, a quadruple or a tuple itself.
+        if let Some(numbers) = numbers(items) {
+            return cell(&numbers).or_else(|why| wrong(format!("is not {why}")));
+        }
+
+        for item in items {
+            match item {
+                Value::Str(_) => {}
+                Value::List(inner) => match numbers(inner) {
+                    Some(numbers) => {
+                        if let Err(why) = cell(&numbers) {
+                            return wrong(format!("has {}, which is not {why}", notation(item)));
+                        }
+                    }
+                    None => {
+                        return wrong(format!(
+                            "has {}, which is not a quadruple or a tuple",
+                            notation(item)
+                        ));
+                    }
+                },
+                Value::Identifier(reference) => {
+                    let found = match self.find_value(reference, module, None, dummies) {
+                        Ok(found) => found,
+                        Err(Problem::NotOfType(..)) => {
+                            return wrong(format!("has '{reference}', which names no value"));
+                        }
+                        Err(problem) => return Err(problem),
+                    };
+                    let kind = self
+                        .type_of_value(found.0, found.1)
+                        .and_then(|type_| self.kind_of(type_, found.0));
+
+                    if let Some((kind, _)) = kind
+                        && !matches!(kind, Kind::Text(_) | Kind::Time(_) | Kind::Open)
+                    {
+                        return wrong(format!(
+                            "has '{reference}', which is a value of {}, not of {what}",
+                            kind.name()
+                        ));
+                    }
+                }
+                other => {
+                    return wrong(format!(
+                        "has {}, which is not a string, a quadruple, a tuple or a value of {what}",
+                        notation(other)
+                    ));
+                }
             }
         }
 
@@ -1805,6 +2075,7 @@ impl<'a> Values<'a> {
     }
 
     /// Checks the components of a value of a SEQUENCE or a SET.
+    #[allow(clippy::too_many_arguments)]
     fn components(
         &self,
         value: &Value,
@@ -1812,21 +2083,47 @@ impl<'a> Values<'a> {
         items: &'a [MemberItem],
         (type_module, module): (usize, usize),
         what: &str,
+        in_order: bool,
         dummies: Dummies,
     ) -> Result<(), Problem> {
         let Some(members) = self.members(items, type_module) else {
-            return Err(Problem::Unresolved(
+            return Err(Problem::Unfollowed(
                 "its type has COMPONENTS OF a type that is not followed".to_string(),
             ));
         };
+        let wrong = |why: String| Err(Problem::NotOfType(notation(value), why));
+        let places: HashMap<&str, usize> = members
+            .iter()
+            .enumerate()
+            .map(|(at, (member, _))| (member.name.as_str(), at))
+            .collect();
+        let mut seen: HashSet<&str> = HashSet::new();
+        // The member given last, and its place among those of the type.
+        let mut last: Option<(&str, usize)> = None;
 
         for (name, inner) in given {
-            let Some((member, _)) = members.iter().find(|(member, _)| &member.name == name) else {
-                return Err(Problem::NotOfType(
-                    notation(value),
-                    format!("has '{name}', which is not a member of {what}"),
-                ));
+            let Some(&at) = places.get(name.as_str()) else {
+                return wrong(format!("has '{name}', which is not a member of {what}"));
             };
+
+            // Each member at most once, and of a SEQUENCE in the order of
+            // its type (X.680 25.20, 27.9).
+            if !seen.insert(name) {
+                return wrong(format!("has '{name}' twice"));
+            }
+
+            if in_order
+                && let Some((before, before_at)) = last
+                && at < before_at
+            {
+                return wrong(format!(
+                    "has '{name}' after '{before}', which {what} has after it"
+                ));
+            }
+
+            last = Some((name, at));
+
+            let (member, _) = members[at];
 
             self.inner(
                 value,
@@ -1841,11 +2138,11 @@ impl<'a> Values<'a> {
             if !addition
                 && !member.optional
                 && member.default.is_none()
-                && !given.iter().any(|(name, _)| name == &member.name)
+                && !seen.contains(member.name.as_str())
             {
-                return Err(Problem::NotOfType(
-                    notation(value),
-                    format!("has no value of '{}', which {what} has", member.name),
+                return wrong(format!(
+                    "has no value of '{}', which {what} has",
+                    member.name
                 ));
             }
         }
@@ -1955,6 +2252,13 @@ impl<'a> Values<'a> {
             return refused(&typed);
         }
 
+        if let (Typed::Other(value), Kind::Real) = (&typed, chain.kind)
+            && let Some(real) = real_of(value)
+            && sure.reals.iter().any(|reals| !in_reals(real, reals))
+        {
+            return refused(&typed);
+        }
+
         if let Some(singles) = &sure.singles {
             let single = match &typed {
                 Typed::Boolean(value) => Some(Single::Boolean(*value)),
@@ -1981,6 +2285,281 @@ impl<'a> Values<'a> {
             false => assignment.source.type_.as_deref(),
         }
     }
+}
+
+/// A value as the syntax tree has it, or, if the parser did not read it,
+/// as it is written, where that can be told: `NULL`, which the tree has
+/// as an `UnsupportedValue` but of a NULL, and the components of an
+/// OBJECT IDENTIFIER the parser did not read, as `{ 1 -2 }`, so that what
+/// is surely not a value of its type is told.
+fn written_value<'v>(value: &'v Value, written: Option<&str>) -> std::borrow::Cow<'v, Value> {
+    use std::borrow::Cow;
+
+    if !matches!(value, Value::UnsupportedValue) {
+        return Cow::Borrowed(value);
+    }
+
+    let Some(written) = written.map(str::trim) else {
+        return Cow::Borrowed(value);
+    };
+
+    if written == "NULL" {
+        return Cow::Owned(Value::Null);
+    }
+
+    let inner = written
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'));
+
+    match inner.and_then(components_written) {
+        Some(components) => Cow::Owned(Value::List(components)),
+        None => Cow::Borrowed(value),
+    }
+}
+
+/// The components of an OBJECT IDENTIFIER as written in its braces: a
+/// number, written with a sign or a fraction, a name, or a name and a
+/// number or a name in parentheses; or `None` if what is written is not
+/// only those.
+fn components_written(text: &str) -> Option<Vec<Value>> {
+    let mut components = Vec::new();
+    let mut chars = text.chars().peekable();
+    let word = |chars: &mut std::iter::Peekable<std::str::Chars>, first: char| {
+        let mut word = String::from(first);
+
+        while let Some(&c) = chars.peek() {
+            if !(c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '+')) {
+                break;
+            }
+
+            word.push(c);
+            chars.next();
+        }
+
+        word
+    };
+    let atom = |word: &str| -> Option<Value> {
+        if crate::data::is_identifier(word) {
+            return Some(Value::Identifier(word.to_string()));
+        }
+
+        word.parse::<serde_json::Number>().ok().map(Value::Number)
+    };
+
+    while let Some(c) = chars.next() {
+        if c.is_whitespace() {
+            continue;
+        }
+
+        let first = atom(&word(&mut chars, c))?;
+
+        // A name and its number, `name(1)`.
+        while chars.peek().is_some_and(|c| c.is_whitespace()) {
+            chars.next();
+        }
+
+        if chars.peek() == Some(&'(') {
+            let Value::Identifier(name) = first else {
+                return None;
+            };
+
+            chars.next();
+
+            let mut inside = String::new();
+
+            for c in chars.by_ref() {
+                if c == ')' {
+                    break;
+                }
+
+                inside.push(c);
+            }
+
+            components.push(Value::NamedValue(name, Box::new(atom(inside.trim())?)));
+        } else {
+            components.push(first);
+        }
+    }
+
+    Some(components)
+}
+
+/// The real numbers a set of a constraint of a REAL surely has all those
+/// of, as ranges, if it tells them in numbers.
+fn reals_of_set(set: &ElementSet) -> Option<Reals> {
+    let bound = |value: &Value| -> Option<Option<(f64, bool)>> {
+        match value {
+            Value::Min | Value::Max => Some(None),
+            Value::Excluded(inner) => real_of(inner).map(|real| Some((real, true))),
+            other => real_of(other).map(|real| Some((real, false))),
+        }
+    };
+
+    match set {
+        ElementSet::Union(sets) => {
+            let mut reals = Vec::new();
+
+            for set in sets {
+                reals.extend(reals_of_set(set)?);
+            }
+
+            Some(reals)
+        }
+        // Of an intersection, what each has is a part of.
+        ElementSet::Intersection(sets) => sets.iter().find_map(reals_of_set),
+        ElementSet::Except(set, _) => reals_of_set(set),
+        ElementSet::Element(Element::Value(Value::Range(lower, upper))) => {
+            Some(vec![(bound(lower)?, bound(upper)?)])
+        }
+        ElementSet::Element(Element::Value(value)) => {
+            let real = real_of(value)?;
+
+            Some(vec![(Some((real, false)), Some((real, false)))])
+        }
+        _ => None,
+    }
+}
+
+/// Whether a real number is in one of the ranges.
+fn in_reals(real: f64, reals: &Reals) -> bool {
+    reals.iter().any(|(lower, upper)| {
+        let above = lower.is_none_or(|(bound, open)| real > bound || (!open && real == bound));
+        let below = upper.is_none_or(|(bound, open)| real < bound || (!open && real == bound));
+
+        above && below
+    })
+}
+
+/// Of each type assignment of `modules` that gives a parameterized type
+/// actual parameters, in it or in a type in it, what a message of a value
+/// in what it is with them tells after its place: which types are given
+/// them, and where.
+pub(crate) fn instances(
+    modules: &[Module],
+    files: Option<&[String]>,
+) -> HashMap<(usize, String), String> {
+    fn given(type_: &Type, names: &mut Vec<String>) {
+        if let (Body::Referenced(name), Some(_)) = (&type_.body, &type_.common.actual_parameters)
+            && !names.contains(name)
+        {
+            names.push(name.clone());
+        }
+
+        match &type_.body {
+            Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+                for item in items {
+                    match item {
+                        MemberItem::Member(member) => given(&member.type_, names),
+                        MemberItem::Group(group) => {
+                            for item in group {
+                                if let MemberItem::Member(member) = item {
+                                    given(&member.type_, names);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Body::SequenceOf(element, _) | Body::SetOf(element, _) => given(element, names),
+            _ => {}
+        }
+    }
+
+    let mut notes = HashMap::new();
+
+    for (m, module) in modules.iter().enumerate() {
+        for assignment in &module.types {
+            if assignment.type_.common.parameters.is_some() {
+                continue;
+            }
+
+            let mut names = Vec::new();
+
+            given(&assignment.type_, &mut names);
+
+            if names.is_empty() {
+                continue;
+            }
+
+            notes.insert(
+                (m, assignment.name.clone()),
+                format!(
+                    ", of {} given actual parameters in '{}'{}",
+                    listed(&names),
+                    assignment.name,
+                    Values::place(files, assignment.location)
+                ),
+            );
+        }
+
+        for assignment in &module.values {
+            let mut names = Vec::new();
+
+            if let Some(type_) = &assignment.source.type_ {
+                given(type_, &mut names);
+            }
+
+            if !names.is_empty() {
+                notes.insert(
+                    (m, format!("value {}", assignment.name)),
+                    format!(", of {} given actual parameters", listed(&names)),
+                );
+            }
+        }
+    }
+
+    notes
+}
+
+/// The numbers of the first two arcs of an OBJECT IDENTIFIER, if they are
+/// written as numbers or named as X.660 names them.
+fn top_arcs(components: &[Value]) -> Option<(u8, u8)> {
+    let number = |component: &Value| match component {
+        Value::Number(number) => u8::try_from(integer_of(number)?).ok(),
+        Value::NamedValue(_, number) => match number.as_ref() {
+            Value::Number(number) => u8::try_from(integer_of(number)?).ok(),
+            _ => None,
+        },
+        _ => None,
+    };
+    let first = match components.first()? {
+        Value::Identifier(name) => match name.as_str() {
+            "itu-t" | "ccitt" => 0,
+            "iso" => 1,
+            "joint-iso-itu-t" | "joint-iso-ccitt" => 2,
+            _ => return None,
+        },
+        other => number(other)?,
+    };
+    let second = match components.get(1)? {
+        Value::Identifier(name) if first == 0 && name == "recommendation" => 0,
+        other => number(other)?,
+    };
+
+    Some((first, second))
+}
+
+/// Whether a name is one that X.660 gives an arc at the top of the tree
+/// of object identifiers (X.680 32.7), as a first or a second
+/// component.
+fn is_x660_name(name: &str) -> bool {
+    matches!(
+        name,
+        "itu-t"
+            | "ccitt"
+            | "iso"
+            | "joint-iso-itu-t"
+            | "joint-iso-ccitt"
+            | "recommendation"
+            | "question"
+            | "administration"
+            | "network-operator"
+            | "identified-organization"
+            | "standard"
+            | "registration-authority"
+            | "member-body"
+    )
 }
 
 fn has_item(items: &[EnumItem], name: &str) -> bool {
@@ -2120,6 +2699,13 @@ pub(crate) fn permits_in_alphabet(kind: &Kind) -> bool {
 struct At<'p> {
     /// The assignment it is in, as `type 'T' in module 'M'`.
     root: String,
+    /// What a message tells after its place: of a type given actual
+    /// parameters, which and where.
+    note: String,
+    /// The module the names in it are looked up in: that of the type, as
+    /// of one a parameterized type of another module is with its actual
+    /// parameters.
+    scope: usize,
     path: &'p str,
     module: usize,
     location: Option<ast::Location>,
@@ -2164,9 +2750,11 @@ impl<'a> Values<'a> {
                     .as_ref()
                     .map(|_| (m, &names[..]));
                 let at = At {
+                    note: String::new(),
                     root: format!("type '{}' in module '{}'", assignment.name, module.name),
                     path: &assignment.name,
                     module: m,
+                    scope: m,
                     location: assignment.location,
                 };
 
@@ -2219,9 +2807,11 @@ impl<'a> Values<'a> {
 
                     let path = format!("{}.{}", class.name, field.name);
                     let at = At {
+                        note: String::new(),
                         root: format!("class '{}' in module '{}'", class.name, module.name),
                         path: &path,
                         module: m,
+                        scope: m,
                         location: field.location.or(class.location),
                     };
 
@@ -2233,21 +2823,100 @@ impl<'a> Values<'a> {
         Ok(self.told())
     }
 
+    /// Fails at the first value of a type, of the modules once their
+    /// parameterized types are given their actual parameters, that is
+    /// surely not of its type, as `check()` fails, with what `notes` tells
+    /// of the type assignment it is in after its place. What is not
+    /// followed or read is not told, as `check()` tells it of the modules
+    /// as written.
+    pub(crate) fn check_instances(
+        &self,
+        files: Option<&[String]>,
+        notes: &HashMap<(usize, String), String>,
+    ) -> Result<(), String> {
+        for (m, module) in self.modules.iter().enumerate() {
+            for assignment in &module.types {
+                let at = At {
+                    note: notes
+                        .get(&(m, assignment.name.clone()))
+                        .cloned()
+                        .unwrap_or_default(),
+                    root: format!("type '{}' in module '{}'", assignment.name, module.name),
+                    path: &assignment.name,
+                    module: m,
+                    scope: m,
+                    location: assignment.location,
+                };
+
+                self.check_type(&assignment.type_, &at, None, files)?;
+            }
+        }
+
+        for (m, module) in self.modules.iter().enumerate() {
+            for (v, assignment) in module.values.iter().enumerate() {
+                // What was checked as written is told already; what was not
+                // is of a type given actual parameters.
+                if self.type_of_value(m, v).is_none() {
+                    continue;
+                }
+
+                if let Err(Problem::NotOfType(value, why)) = self.assigned(m, v) {
+                    let note = notes
+                        .get(&(m, format!("value {}", assignment.name)))
+                        .cloned()
+                        .unwrap_or_default();
+
+                    return Err(format!(
+                        "Value '{}' in module '{}' is {value}, which {why}{}{note}.",
+                        assignment.name,
+                        module.name,
+                        Self::place(files, assignment.location)
+                    ));
+                }
+            }
+        }
+
+        self.told.take();
+
+        Ok(())
+    }
+
     /// Tells, as a warning, a problem that is not that a value is not of
     /// its type, of `subject` in the assignment `root`, at `place`: what
-    /// meets a limit of the compiler, once for each assignment.
+    /// the compiler does not read, or is imported from a module that is
+    /// not given, as a `NotRead`, once for each assignment and once for
+    /// each module not given, with how many more there are; and what
+    /// meets a limit of the compiler, once for each assignment, the first
+    /// five. What is not followed here, as a dummy parameter, is not told.
     fn tell(&self, problem: &Problem, subject: &str, root: &str, place: &str) {
-        let (kind, message) = match problem {
+        let not_read = crate::information::NOT_READ;
+        let (kind, once, message) = match problem {
+            Problem::Unresolved(why) => (
+                not_read,
+                root.to_string(),
+                format!("{subject} is not read: {why}; it is not checked{place}."),
+            ),
+            Problem::Imported(why, from) => (
+                not_read,
+                format!("module {from}"),
+                format!(
+                    "{subject} is not read: {why}; it is not checked, nor is what else is of \
+                     that module{place}."
+                ),
+            ),
             Problem::Limit(why) => (
                 crate::information::LIMIT_REACHED,
+                root.to_string(),
                 format!(
                     "{subject} meets a limit of the compiler: {why}; it is not checked further{place}."
                 ),
             ),
-            _ => return,
+            Problem::NotOfType(..) | Problem::Unfollowed(_) => return,
         };
 
-        if !self.told_once.borrow_mut().insert((kind, root.to_string())) {
+        if let Some((_, more)) = self.told_once.borrow_mut().get_mut(&(kind, once.clone())) {
+            *more += 1;
+
             return;
         }
 
@@ -2267,6 +2936,9 @@ impl<'a> Values<'a> {
             }
         }
 
+        let at = self.told.borrow().len();
+
+        self.told_once.borrow_mut().insert((kind, once), (at, 0));
         self.told.borrow_mut().push(Warning {
             kind: kind.to_string(),
             message,
@@ -2277,6 +2949,29 @@ impl<'a> Values<'a> {
     /// told.
     fn told(&self) -> Vec<Warning> {
         let mut told = self.told.take();
+
+        // How many more each `NotRead` stands for.
+        for ((kind, once), (at, more)) in self.told_once.borrow().iter() {
+            if *kind != crate::information::NOT_READ || *more == 0 {
+                continue;
+            }
+
+            let more = match (once.strip_prefix("module "), *more) {
+                (None, 1) => " One more thing in it is not read, which is not told.".to_string(),
+                (None, more) => {
+                    format!(" {more} more things in it are not read, which are not told.")
+                }
+                (Some(module), 1) => format!(
+                    " One more name imported from module '{module}' is not read, which is not told."
+                ),
+                (Some(module), more) => format!(
+                    " {more} more names imported from module '{module}' are not read, which are not \
+                     told."
+                ),
+            };
+
+            told[*at].message.push_str(&more);
+        }
         let (count, why) = &*self.limits.borrow();
 
         if *count > SHOWN {
@@ -2302,16 +2997,25 @@ impl<'a> Values<'a> {
     ) -> Result<(), String> {
         let module_name = &self.modules[at.module].name;
         let place = Self::place(files, at.location);
+        // The names in it are those of the module of the type.
+        let at = &At {
+            root: at.root.clone(),
+            note: at.note.clone(),
+            scope: self.context(type_, at.scope).unwrap_or(at.scope),
+            path: at.path,
+            module: at.module,
+            location: at.location,
+        };
 
-        self.check_numbers(type_, at, dummies)
-            .map_err(|message| format!("{message}{place}."))?;
+        self.check_numbers(type_, at, dummies, &place)
+            .map_err(|message| format!("{message}{place}{}.", at.note))?;
 
         if let Some(constraints) = &type_.common.constraints {
-            self.check_constraints(type_, constraints, at, dummies)
+            self.check_constraints(type_, constraints, at, dummies, &place)
                 .map_err(|message| {
                     format!(
-                        "The constraint of '{}' in module '{module_name}' {message}{place}.",
-                        at.path
+                        "The constraint of '{}' in module '{module_name}' {message}{place}{}.",
+                        at.path, at.note
                     )
                 })?;
         }
@@ -2335,20 +3039,24 @@ impl<'a> Values<'a> {
                         let path = format!("{}.{}", at.path, member.name);
                         let inner = At {
                             root: at.root.clone(),
+                            note: at.note.clone(),
                             path: &path,
                             module: at.module,
+                            scope: at.scope,
                             location: member.location.or(at.location),
                         };
 
                         if let Some(default) = &member.default {
                             let place = Self::place(files, inner.location);
 
-                            match self.typed(default, at.module, &member.type_, at.module, dummies)
-                            {
+                            let default = written_value(default, member.source.written.as_deref());
+
+                            match self.typed(&default, at.scope, &member.type_, at.scope, dummies) {
                                 Err(Problem::NotOfType(value, why)) => {
                                     return Err(format!(
                                         "The default of '{path}' in module '{module_name}' is \
-                                         {value}, which {why}{place}."
+                                         {value}, which {why}{place}{}.",
+                                        at.note
                                     ));
                                 }
                                 Err(problem) => self.tell(
@@ -2369,8 +3077,10 @@ impl<'a> Values<'a> {
                 let path = format!("{}[]", at.path);
                 let inner = At {
                     root: at.root.clone(),
+                    note: at.note.clone(),
                     path: &path,
                     module: at.module,
+                    scope: at.scope,
                     location: at.location,
                 };
 
@@ -2388,7 +3098,13 @@ impl<'a> Values<'a> {
     /// negative (X.680 22.2); no two have the same name (X.680 19.5,
     /// 20.3, 22.5), nor two named numbers or named bits the same number
     /// (X.680 19.4, 22.4).
-    fn check_numbers(&self, type_: &Type, at: &At, dummies: Dummies) -> Result<(), String> {
+    fn check_numbers(
+        &self,
+        type_: &Type,
+        at: &At,
+        dummies: Dummies,
+        place: &str,
+    ) -> Result<(), String> {
         let (what, numbers): (&str, Vec<&NamedNumber>) = match &type_.body {
             Body::Integer(Some(numbers)) => ("named number", numbers.iter().collect()),
             Body::BitString(Some(bits)) => ("named bit", bits.iter().collect()),
@@ -2437,7 +3153,7 @@ impl<'a> Values<'a> {
                     Some(value) => value,
                     None => continue,
                 },
-                Value::Identifier(name) => match self.referred(name, at.module, dummies) {
+                Value::Identifier(name) => match self.referred(name, at.scope, dummies) {
                     Ok(Typed::Integer(value)) => value,
                     Ok(other) => {
                         return Err(format!(
@@ -2453,7 +3169,16 @@ impl<'a> Values<'a> {
                             number.name
                         ));
                     }
-                    Err(_) => continue,
+                    Err(problem) => {
+                        self.tell(
+                            &problem,
+                            &format!("The number of {what} '{}' of {subject}", number.name),
+                            &at.root,
+                            place,
+                        );
+
+                        continue;
+                    }
                 },
                 _ => continue,
             };
@@ -2462,6 +3187,28 @@ impl<'a> Values<'a> {
                 return Err(format!(
                     "The number of {what} '{}' of {subject} is {value}, which is negative, and \
                      the number of a bit is not",
+                    number.name
+                ));
+            }
+
+            // What the runtimes hold the number in, which is a limit of
+            // asnkit and not of ASN.1.
+            let held = match &type_.body {
+                Body::BitString(_) => u64::try_from(&value)
+                    .is_ok()
+                    .then_some(())
+                    .ok_or("0 to 2^64 - 1"),
+                Body::Enumerated(_) => i64::try_from(&value)
+                    .is_ok()
+                    .then_some(())
+                    .ok_or("-2^63 to 2^63 - 1"),
+                _ => Ok(()),
+            };
+
+            if let Err(range) = held {
+                return Err(format!(
+                    "The number of {what} '{}' of {subject} is {value}, beyond what asnkit holds \
+                     the numbers of {what}s in, from {range}",
                     number.name
                 ));
             }
@@ -2505,6 +3252,7 @@ impl<'a> Values<'a> {
         constraints: &[Constraint],
         at: &At,
         dummies: Dummies,
+        place: &str,
     ) -> Result<(), String> {
         // The type of a field of a class is one of its own (Table 11),
         // of which a constraint is most often a table constraint.
@@ -2512,7 +3260,7 @@ impl<'a> Values<'a> {
             return Ok(());
         }
 
-        let Ok(chain) = self.chain(type_, at.module, dummies) else {
+        let Ok(chain) = self.chain(type_, at.scope, dummies) else {
             return Ok(());
         };
         // The type the values of the constraint are of, without what the
@@ -2529,8 +3277,17 @@ impl<'a> Values<'a> {
                 root, additions, ..
             } = constraint
             {
+                let told = |problem: &Problem| {
+                    let subject = format!(
+                        "The constraint of '{}' in module '{}'",
+                        at.path, self.modules[at.module].name
+                    );
+
+                    self.tell(problem, &subject, &at.root, place);
+                };
+
                 for set in std::iter::once(root).chain(additions) {
-                    self.check_set(set, &parent, &what, at.module, dummies, false)?;
+                    self.check_set(set, &parent, &what, (at.scope, dummies), false, &told)?;
                 }
             }
         }
@@ -2543,9 +3300,9 @@ impl<'a> Values<'a> {
         set: &ElementSet,
         parent: &Chain<'a>,
         what: &str,
-        module: usize,
-        dummies: Dummies,
+        (module, dummies): (usize, Dummies),
         in_alphabet: bool,
+        told: &dyn Fn(&Problem),
     ) -> Result<(), String> {
         let refused = |form: Form| -> Result<(), String> {
             let permitted = match in_alphabet {
@@ -2578,36 +3335,61 @@ impl<'a> Values<'a> {
                 dummies,
             ) {
                 Err(Problem::NotOfType(value, why)) => Err(format!("has {value}, which {why}")),
-                _ => Ok(()),
+                Err(problem) => {
+                    told(&problem);
+
+                    Ok(())
+                }
+                Ok(_) => Ok(()),
             }
         };
 
         match set {
             ElementSet::Union(sets) | ElementSet::Intersection(sets) => {
                 for set in sets {
-                    self.check_set(set, parent, what, module, dummies, in_alphabet)?;
+                    self.check_set(set, parent, what, (module, dummies), in_alphabet, told)?;
                 }
             }
             ElementSet::Except(set, exclusions) => {
-                self.check_set(set, parent, what, module, dummies, in_alphabet)?;
-                self.check_set(exclusions, parent, what, module, dummies, in_alphabet)?;
+                self.check_set(set, parent, what, (module, dummies), in_alphabet, told)?;
+                self.check_set(
+                    exclusions,
+                    parent,
+                    what,
+                    (module, dummies),
+                    in_alphabet,
+                    told,
+                )?;
             }
             ElementSet::All(exclusions) => {
-                self.check_set(exclusions, parent, what, module, dummies, in_alphabet)?;
+                self.check_set(
+                    exclusions,
+                    parent,
+                    what,
+                    (module, dummies),
+                    in_alphabet,
+                    told,
+                )?;
             }
             ElementSet::Element(element) => match element {
                 Element::Value(Value::Range(lower, upper)) => {
                     refused(Form::ValueRange)?;
 
-                    // The bounds of a range of characters are strings.
-                    if in_alphabet {
+                    // The bounds of a range of characters are strings, and
+                    // of a range of an INTEGER integers, a name of which
+                    // is one of an INTEGER (X.680 51.4.2).
+                    let names_only = matches!(parent.kind, Kind::Integer(_));
+
+                    if in_alphabet || names_only {
                         for bound in [lower, upper] {
                             let bound = match bound.as_ref() {
                                 Value::Excluded(inner) => inner.as_ref(),
                                 other => other,
                             };
 
-                            if !matches!(bound, Value::Min | Value::Max) {
+                            if !matches!(bound, Value::Min | Value::Max)
+                                && (!names_only || matches!(bound, Value::Identifier(_)))
+                            {
                                 value_of(bound)?;
                             }
                         }
@@ -2615,7 +3397,25 @@ impl<'a> Values<'a> {
                 }
                 Element::Value(_) => refused(Form::SingleValue)?,
                 Element::ContainedSubtype { .. } => refused(Form::ContainedSubtype)?,
-                Element::Size(_) => refused(Form::SizeConstraint)?,
+                Element::Size(constraint) => {
+                    refused(Form::SizeConstraint)?;
+
+                    // Of sizes, which are those of INTEGER (0..MAX) (51.5.3).
+                    if let Constraint::ElementSetSpecs {
+                        root, additions, ..
+                    } = constraint.as_ref()
+                    {
+                        let sizes = Chain {
+                            kind: Kind::Integer(&[]),
+                            module: parent.module,
+                            sure: Sure::default(),
+                        };
+
+                        for set in std::iter::once(root).chain(additions) {
+                            self.check_set(set, &sizes, "INTEGER", (module, dummies), false, told)?;
+                        }
+                    }
+                }
                 Element::PermittedAlphabet(constraint) => {
                     refused(Form::PermittedAlphabet)?;
 
@@ -2625,7 +3425,7 @@ impl<'a> Values<'a> {
                         && matches!(parent.kind, Kind::Text(_))
                     {
                         for set in std::iter::once(root).chain(additions) {
-                            self.check_set(set, parent, what, module, dummies, true)?;
+                            self.check_set(set, parent, what, (module, dummies), true, told)?;
                         }
                     }
                 }
@@ -2635,11 +3435,18 @@ impl<'a> Values<'a> {
             },
         }
 
-        // A single value is one of the parent type (51.2.1); those of an
-        // INTEGER are checked as its constraints are worked out.
-        if let ElementSet::Element(Element::Value(value)) = set
+        // A single value is one of the parent type (51.2.1); the numbers of
+        // an INTEGER are checked as its constraints are worked out, and its
+        // names here.
+        if let ElementSet::Element(Element::Value(Value::UnsupportedValue)) = set {
+            told(&Problem::Unresolved(
+                "it has a single value in braces, or of a CHOICE, which the compiler does not \
+                 read in a constraint"
+                    .to_string(),
+            ));
+        } else if let ElementSet::Element(Element::Value(value)) = set
             && !matches!(value, Value::Range(..))
-            && !matches!(parent.kind, Kind::Integer(_))
+            && (!matches!(parent.kind, Kind::Integer(_)) || matches!(value, Value::Identifier(_)))
         {
             value_of(value)?;
         }

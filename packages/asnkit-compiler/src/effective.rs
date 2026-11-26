@@ -614,6 +614,7 @@ impl Compiler {
                         raw_default: None,
                         location: None,
                         pragmas: Vec::new(),
+                        source: Source::default(),
                     })
                 };
 

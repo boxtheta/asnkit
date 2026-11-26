@@ -452,8 +452,12 @@ a fault of the specification, and which `--quiet` leaves out:
   parameters, information from objects (`e1.&code`), `INSTANCE OF`,
   `EMBEDDED PDV`, a selection type and an integer too large for 128
   bits. It says what is therefore not checked, as the `UNIQUE` fields
-  of a set. It is told once for each assignment, and once for each
-  module not given.
+  of a set. Outside objects, it is a value, in a value assignment, a
+  `DEFAULT` or a constraint, that the compiler can not check against its
+  type: one imported from a module that is not given, one of a type of
+  information from objects or of a parameterized class, and a single
+  value in braces in a constraint. It is told once for each assignment,
+  and once for each module not given.
 
 And of what meets a limit of the compiler, which a specification made
 to be slow meets, and is therefore not checked:

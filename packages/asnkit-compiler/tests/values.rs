@@ -723,9 +723,12 @@ fn the_forms_of_constraint_of_each_type_are_those_of_x680_51() {
     ];
 
     for (type_, value, columns) in types {
-        // A single value, which every type of the table has.
+        // A single value, which every type of the table has; one in
+        // braces is not read in a constraint, which is told.
         if !value.is_empty() {
-            compiles(&format!("B ::= {type_}\nT ::= B ({value})"));
+            let body = format!("B ::= {type_}\nT ::= B ({value})");
+
+            assert!(compile(&module(&body)).is_ok(), "{body}");
         }
 
         for (column, name, constraint) in forms {
@@ -779,4 +782,261 @@ fn base_name(type_: &str) -> &str {
         Some((first, _)) if ["SEQUENCE", "SET", "CHOICE", "ENUMERATED"].contains(&first) => first,
         _ => type_,
     }
+}
+
+/// What a type given actual parameters is with them is checked, as any
+/// type is: the error names the place of the value, and the types given
+/// the parameters and where. Nothing was checked after the parameters
+/// were given, and `BOOLEAN DEFAULT 5` was written to the `.asni` file.
+#[test]
+fn a_type_given_actual_parameters_is_checked_as_it_is_with_them() {
+    for (body, expected) in [
+        (
+            "P {T} ::= SEQUENCE { a T DEFAULT 5 }\nX ::= P {BOOLEAN}",
+            "The default of 'X.a' in module 'M' is 5, which is not a value of BOOLEAN, at line 2, \
+             column 22, of 'P' given actual parameters in 'X', at line 3, column 1.",
+        ),
+        (
+            "Q {INTEGER:max} ::= INTEGER (0..max)\nI2 ::= Q {7}\nS ::= SEQUENCE { o I2 DEFAULT 9 }",
+            "The default of 'S.o' in module 'M' is 9, which the constraints of its type, 'I2' \
+             (INTEGER), do not permit, at line 4, column 18.",
+        ),
+        (
+            "Q {INTEGER:max} ::= INTEGER (0..max)\nx Q {7} ::= 99",
+            "Value 'x' in module 'M' is 99, which the constraints of its type, INTEGER, do not \
+             permit, at line 3, column 1, of 'Q' given actual parameters.",
+        ),
+    ] {
+        assert_eq!(
+            compile(&module(body)).unwrap_err().message,
+            expected,
+            "{body}"
+        );
+    }
+
+    compiles("P {T} ::= SEQUENCE { a T DEFAULT 5 }\nX ::= P {INTEGER}");
+    compiles("Q {INTEGER:max} ::= INTEGER (0..max)\nx Q {7} ::= 7");
+}
+
+/// What the parser did not read, and passed on as an `UnsupportedValue`,
+/// is judged as it is written where that tells: `NULL`, and the
+/// components of an OBJECT IDENTIFIER. The names of an OBJECT IDENTIFIER
+/// are looked up (X.680 32.3 to 32.7).
+#[test]
+fn an_object_identifier_and_null_are_judged_as_written() {
+    for (body, expected) in [
+        (
+            "S ::= SEQUENCE { a INTEGER DEFAULT NULL }",
+            "The default of 'S.a' in module 'M' is NULL, which is not a value of INTEGER",
+        ),
+        (
+            "S ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT { 1 -2 } }",
+            "The default of 'S.a' in module 'M' is { 1 -2 }, which has -2, which is not the \
+             number of an arc, of OBJECT IDENTIFIER",
+        ),
+        (
+            "S ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT { 1 2.5 } }",
+            "The default of 'S.a' in module 'M' is { 1 2.5 }, which has 2.5, which is not the \
+             number of an arc, of OBJECT IDENTIFIER",
+        ),
+        (
+            "x OBJECT IDENTIFIER ::= { }",
+            "Value 'x' in module 'M' is { }, which has no component, which a value of OBJECT \
+             IDENTIFIER has",
+        ),
+        (
+            "b BOOLEAN ::= TRUE\nx OBJECT IDENTIFIER ::= { 1 2 b }",
+            "Value 'x' in module 'M' is { 1 2 b }, which has 'b', which is a value of BOOLEAN, not \
+             the number of an arc, of OBJECT IDENTIFIER",
+        ),
+        (
+            "x OBJECT IDENTIFIER ::= { 1 2 nothing }",
+            "Value 'x' in module 'M' is { 1 2 nothing }, which has 'nothing', which names no \
+             value, and is not a name of an arc of X.660, of OBJECT IDENTIFIER",
+        ),
+        (
+            "x OBJECT IDENTIFIER ::= { nothing 2 }",
+            "Value 'x' in module 'M' is { nothing 2 }, which has 'nothing', which names no value, \
+             and is not a name of an arc of X.660, of OBJECT IDENTIFIER",
+        ),
+        (
+            "n INTEGER ::= -1\nx OBJECT IDENTIFIER ::= { 1 2 n }",
+            "Value 'x' in module 'M' is { 1 2 n }, which has 'n' (-1), which is not the number of \
+             an arc, of OBJECT IDENTIFIER",
+        ),
+    ] {
+        assert_eq!(error_of(body), expected, "{body}");
+    }
+
+    compiles(
+        "id-a OBJECT IDENTIFIER ::= { 1 2 }\nn INTEGER ::= 5\n\
+         a OBJECT IDENTIFIER ::= { id-a 3 n }\nb OBJECT IDENTIFIER ::= { itu-t recommendation x 680 }\n\
+         c OBJECT IDENTIFIER ::= { iso standard 8571 application-context(1) }\n\
+         d OBJECT IDENTIFIER ::= { joint-iso-itu-t ds(5) module(1) }",
+    );
+}
+
+/// A value of a restricted character string type in braces is a list of
+/// strings, quadruples, tuples and values of the type, a quadruple of a
+/// group less than 128 and of a plane, a row and a cell less than 256, or
+/// a tuple, of an IA5String, of a column of 0 to 7 and a row of 0 to 15
+/// (X.680 41.8, 41.11, 41.12, 41.14). What is in braces was not looked
+/// into.
+#[test]
+fn a_character_string_in_braces_is_looked_into() {
+    for (body, expected) in [
+        (
+            "S ::= SEQUENCE { a IA5String DEFAULT { \"a\", TRUE } }",
+            "The default of 'S.a' in module 'M' is { \"a\", TRUE }, which has TRUE, which is not a \
+             string, a quadruple, a tuple or a value of IA5String",
+        ),
+        (
+            "S ::= SEQUENCE { a IA5String DEFAULT { 9, 99 } }",
+            "The default of 'S.a' in module 'M' is { 9 99 }, which is not a tuple of a column of 0 \
+             to 7 and a row of 0 to 15",
+        ),
+        (
+            "S ::= SEQUENCE { a BMPString DEFAULT { 4, 1 } }",
+            "The default of 'S.a' in module 'M' is { 4 1 }, which is not a tuple, which only an \
+             IA5String has, not BMPString",
+        ),
+        (
+            "S ::= SEQUENCE { a UTF8String DEFAULT { 0, 0, 0, 256 } }",
+            "The default of 'S.a' in module 'M' is { 0 0 0 256 }, which is not a quadruple of a \
+             group less than 128 and of a plane, a row and a cell less than 256",
+        ),
+        (
+            "n INTEGER ::= 5\nS ::= SEQUENCE { a IA5String DEFAULT { \"a\", n } }",
+            "The default of 'S.a' in module 'M' is { \"a\", n }, which has 'n', which is a value of \
+             INTEGER, not of IA5String",
+        ),
+    ] {
+        assert_eq!(error_of(body), expected, "{body}");
+    }
+
+    compiles(
+        "s IA5String ::= \"b\"\nT ::= SEQUENCE { a IA5String DEFAULT { \"a\", s, { 4, 1 } }, \
+         b UTF8String DEFAULT { 0, 0, 0, 65 }, c IA5String DEFAULT { 4, 1 } }",
+    );
+}
+
+/// Of a REAL, the names of its components name values (X.680 21.5), and a
+/// value outside a range of numbers that is told in full is not of it.
+/// Of an INTEGER or a SIZE, a bound by reference is an INTEGER (51.4.2,
+/// 51.5.3): `r REAL ::= 2` was taken for one.
+#[test]
+fn reals_and_bounds_are_of_their_types() {
+    for (body, expected) in [
+        (
+            "x REAL ::= { mantissa nothing, base 2, exponent 0 }",
+            "Value 'x' in module 'M' is { mantissa nothing, base 2, exponent 0 }, which has \
+             'nothing' for 'mantissa', which names no value",
+        ),
+        (
+            "S ::= SEQUENCE { a REAL (0..1) DEFAULT 5 }",
+            "The default of 'S.a' in module 'M' is 5, which the constraints of its type, REAL, do \
+             not permit",
+        ),
+        (
+            "S ::= SEQUENCE { a REAL (0<..1) DEFAULT 0 }",
+            "The default of 'S.a' in module 'M' is 0, which the constraints of its type, REAL, do \
+             not permit",
+        ),
+        (
+            "r REAL ::= 2\nT ::= INTEGER (0..r)",
+            "The constraint of 'T' in module 'M' has 'r' (2), which is a value of REAL, not of \
+             INTEGER",
+        ),
+        (
+            "r REAL ::= 2\nT ::= OCTET STRING (SIZE (r))",
+            "The constraint of 'T' in module 'M' has 'r' (2), which is a value of REAL, not of \
+             INTEGER",
+        ),
+    ] {
+        assert_eq!(error_of(body), expected, "{body}");
+    }
+
+    compiles(
+        "S ::= SEQUENCE { a REAL (0..1) DEFAULT 0.5, b REAL (0..1, ...) DEFAULT 5, \
+         c REAL (0..1) DEFAULT { mantissa 1, base 2, exponent -1 } }\nn INTEGER ::= 4\n\
+         T ::= OCTET STRING (SIZE (0..n))",
+    );
+}
+
+/// A member of a value of a SEQUENCE is given once, in the order of the
+/// type, and of a SET once, in any order (X.680 25.20, 27.9): a member
+/// given twice was taken once, the last.
+#[test]
+fn the_members_of_a_value_are_given_once_and_in_order() {
+    for (body, expected) in [
+        (
+            "T ::= SEQUENCE { x INTEGER OPTIONAL, y INTEGER OPTIONAL }\nt T ::= { x 1, x 2 }",
+            "Value 't' in module 'M' is { x 1, x 2 }, which has 'x' twice",
+        ),
+        (
+            "T ::= SEQUENCE { x INTEGER, y INTEGER }\nt T ::= { y 1, x 2 }",
+            "Value 't' in module 'M' is { y 1, x 2 }, which has 'x' after 'y', which 'T' \
+             (SEQUENCE) has after it",
+        ),
+    ] {
+        assert_eq!(error_of(body), expected, "{body}");
+    }
+
+    compiles("T ::= SET { x INTEGER, y INTEGER }\nt T ::= { y 1, x 2 }");
+}
+
+/// A number the runtimes hold in less than any number is refused, with
+/// an error that names the limit: of a named bit, 64 bits, and of an
+/// item of an enumeration, a 64-bit integer.
+#[test]
+fn a_number_beyond_what_asnkit_holds_is_an_error_that_names_the_limit() {
+    for (body, expected) in [
+        (
+            "T ::= BIT STRING { a(18446744073709551616) }",
+            "The number of named bit 'a' of 'T' in module 'M' is 18446744073709551616, beyond what \
+             asnkit holds the numbers of named bits in, from 0 to 2^64 - 1",
+        ),
+        (
+            "T ::= ENUMERATED { a(9223372036854775808) }",
+            "The number of item 'a' of 'T' in module 'M' is 9223372036854775808, beyond what \
+             asnkit holds the numbers of items in, from -2^63 to 2^63 - 1",
+        ),
+    ] {
+        assert_eq!(error_of(body), expected, "{body}");
+    }
+
+    compiles(
+        "T ::= BIT STRING { a(18446744073709551615) }\nE ::= ENUMERATED { a(-9223372036854775808) }",
+    );
+}
+
+/// A value the compiler can not check, as one imported from a module
+/// that is not given, is told as a `NotRead`, as in an object: once for
+/// each module not given, with how many more there are.
+#[test]
+fn a_value_that_can_not_be_checked_is_told() {
+    let compiled = compile_to_asni_with_warnings(
+        &module(
+            "IMPORTS v, w FROM Elsewhere;\nS ::= SEQUENCE { a INTEGER DEFAULT v, b INTEGER DEFAULT w }\n\
+             x INTEGER ::= v",
+        ),
+        &CompileOptions::default(),
+    )
+    .unwrap();
+    let told: Vec<(&str, &str)> = compiled
+        .warnings
+        .iter()
+        .map(|warning| (warning.kind.as_str(), warning.message.as_str()))
+        .collect();
+
+    assert_eq!(
+        told,
+        [(
+            "NotRead",
+            "The default of 'S.a' in module 'M' is not read: value 'v' is imported from module \
+             'Elsewhere', which is not given; it is not checked, nor is what else is of that \
+             module, at line 3, column 18. 2 more names imported from module 'Elsewhere' are not \
+             read, which are not told."
+        )]
+    );
 }

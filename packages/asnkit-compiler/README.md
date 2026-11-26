@@ -83,6 +83,12 @@ crash:
   tried to end at 16 places in an object, before each word of the
   syntax that may come after it.
 
+- The runtimes hold the number of a named bit from 0 to 2^64 - 1, and
+  that of an item of an `ENUMERATED` from -2^63 to 2^63 - 1. A number
+  beyond is an error that names the limit, as `The number of item 'a'
+  of 'T' in module 'M' is 9223372036854775808, beyond what asnkit holds
+  the numbers of items in, from -2^63 to 2^63 - 1`.
+
 What meets a limit is not resolved, with a reason that says so, and the
 compiler warns of it with a `LimitReached`, which tells what is
 therefore not checked. Of the warnings of one limit, the first five are
