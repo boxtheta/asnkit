@@ -205,3 +205,50 @@ fn a_cut_or_changed_encoding_is_an_error_and_not_a_panic() {
         }
     }
 }
+
+/// A value is its default whatever the order its members are given in,
+/// and is left out by DER, UPER and OER (X.690 11.5, X.691 19.5, X.696
+/// 16.3), at any depth: it was compared with the default member by member
+/// in order, and written.
+#[test]
+fn a_default_is_left_out_whatever_the_order_of_its_members() {
+    use asnkitrt::value::Value;
+
+    let fixed = |string: &'static [u8]| {
+        Value::Map(vec![
+            ("string-value".into(), Value::Bytes(string.into())),
+            (
+                "identification".into(),
+                Value::Choice("fixed".into(), Box::new(Value::Null)),
+            ),
+        ])
+    };
+    let usual = Value::Map(vec![
+        ("string-value".into(), Value::Bytes(b"hi".as_slice().into())),
+        (
+            "identification".into(),
+            Value::Choice(
+                "syntax".into(),
+                Box::new(Value::ObjectIdentifier("1.2.3".parse().unwrap())),
+            ),
+        ),
+    ]);
+    let value = Value::Map(vec![
+        ("fixed".into(), fixed(b"")),
+        ("usual".into(), usual),
+        ("mandatory".into(), fixed(b"a")),
+    ]);
+
+    for (codec, expected) in [
+        (Codec::Der, "3009a007a0028500820161"),
+        (Codec::Oer, "00850161"),
+        (Codec::Per, "140161"),
+        (Codec::Uper, "140584"),
+    ] {
+        assert_eq!(
+            hex_of(&spec(codec).encode("Members", &value).unwrap()),
+            expected,
+            "{codec:?}"
+        );
+    }
+}

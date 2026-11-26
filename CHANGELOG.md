@@ -488,6 +488,12 @@ security fixes.
 
 ### Fixed
 
+- The runtime for Rust wrote a member equal to its default in DER, PER,
+  UPER and OER where its value, a `SEQUENCE` or a `SET`, had its members
+  in another order than the default, as it compared them in order (X.690
+  11.5). They are compared whatever their order, at any depth, as in the
+  runtimes for Python and the JVM.
+
 - A `CHARACTER STRING` of which the `identification` is fixed, constrained
   again with an extension marker, as `T ::= Fixed (WITH COMPONENTS { ...,
   string-value (SIZE (0..3)) }, ...)`, was written by PER, UPER and OER

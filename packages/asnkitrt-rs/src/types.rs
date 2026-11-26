@@ -2312,6 +2312,26 @@ pub fn is_default(types: &Types, member: &MemberInfo, value: &Value) -> bool {
         }
         (Kind::Real, Value::Real(a), Value::Real(b)) => a == b,
         (Kind::Real, Value::Integer(a), Value::Real(b)) => *a as f64 == *b,
-        (_, value, default) => value == default,
+        (_, value, default) => same_value(value, default),
+    }
+}
+
+/// Whether two values are the same, of which the members of a SEQUENCE or
+/// a SET may be given in any order, at any depth.
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Map(a), Value::Map(b)) => {
+            a.len() == b.len()
+                && a.iter().all(|(name, x)| {
+                    b.iter()
+                        .find(|(other, _)| other == name)
+                        .is_some_and(|(_, y)| same_value(x, y))
+                })
+        }
+        (Value::List(a), Value::List(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_value(x, y))
+        }
+        (Value::Choice(a, x), Value::Choice(b, y)) => a == b && same_value(x, y),
+        _ => a == b,
     }
 }

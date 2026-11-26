@@ -571,6 +571,85 @@
    }
   },
   {
+   "type": "Members",
+   "value": {
+    "mandatory": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": "61"
+     }
+    },
+    "usual": {
+     "string-value": {
+      "$bytes": "6869"
+     },
+     "identification": {
+      "$choice": [
+       "syntax",
+       "1.2.3"
+      ]
+     }
+    },
+    "fixed": {
+     "string-value": {
+      "$bytes": ""
+     },
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     }
+    }
+   },
+   "why": "usual and fixed given as their defaults, with their members in the other order: a value is its default whatever the order its members are given in, and is left out (X.690 11.5, X.696 16.3, X.691 19.5), as with the mandatory member alone.",
+   "ber": "3009a007a0028500820161",
+   "der": "3009a007a0028500820161",
+   "oer": "00850161",
+   "per": "140161",
+   "uper": "140584",
+   "decoded": {
+    "mandatory": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": "61"
+     }
+    },
+    "usual": {
+     "identification": {
+      "$choice": [
+       "syntax",
+       "1.2.3"
+      ]
+     },
+     "string-value": {
+      "$bytes": "6869"
+     }
+    },
+    "fixed": {
+     "identification": {
+      "$choice": [
+       "fixed",
+       null
+      ]
+     },
+     "string-value": {
+      "$bytes": ""
+     }
+    }
+   }
+  },
+  {
    "type": "Tagged",
    "value": {
     "implicit": {
