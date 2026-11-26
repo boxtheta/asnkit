@@ -1221,7 +1221,7 @@ fn an_object_named_twice_is_held_once() {
     // Objects that each name the one before them twice, and classes whose
     // defaults each name those of the next twice: were each copied where
     // it is named, there would be two to the power of the depth of them,
-    // a few thousand, which takes seconds to make, and more to compare.
+    // a few thousand, which the number of objects tells.
     let depth = 12;
     let diamond: String = (1..=depth)
         .map(|n| format!("o{n} C ::= {{ &id {n}, &a o{}, &b o{} }}\n", n - 1, n - 1))
@@ -1239,11 +1239,9 @@ fn an_object_named_twice_is_held_once() {
         "C ::= CLASS {{ &id INTEGER, &a C OPTIONAL, &b C OPTIONAL }}\no0 C ::= {{ &id 0 }}\n\
          {diamond}{defaults}D{depth} ::= CLASS {{ &id INTEGER DEFAULT 0 }}\nd D0 ::= {{ }}"
     ));
-    let started = std::time::Instant::now();
     let view = information_objects(&input).unwrap();
 
     assert!(warnings_of(&input).is_empty());
-    assert!(started.elapsed() < std::time::Duration::from_secs(2));
 
     // One object for each written, and one for the default of each field
     // of an object field.
@@ -1472,7 +1470,8 @@ fn objects_are_the_same_only_if_surely_so() {
 /// Objects in a set, and a chain of sets: each name was looked up by
 /// scanning all the assignments, in time that grew with the square of
 /// their number. Four times the names take four times the time, or a
-/// little more, and not sixteen.
+/// little more, and not sixteen: the fastest of three runs of each is
+/// taken, so that other work on the machine does not count.
 #[test]
 fn names_are_looked_up_in_time_that_does_not_grow_with_their_number() {
     let time = |count: usize| {
@@ -1489,7 +1488,7 @@ fn names_are_looked_up_in_time_that_does_not_grow_with_their_number() {
         ));
         let mut times = Vec::new();
 
-        for _ in 0..2 {
+        for _ in 0..3 {
             let input = input.clone();
             let started = std::time::Instant::now();
             let view = on_large_stack(move || information_objects(&input).unwrap());

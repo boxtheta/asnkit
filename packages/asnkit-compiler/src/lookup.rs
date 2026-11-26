@@ -263,34 +263,21 @@ mod tests {
 
     /// The modules passed were each compared with those before them, so
     /// a name found through a chain of imports took time that grew with
-    /// the square of its length. The same steps through a chain eight
-    /// times as long take the same time, or a little more, and not eight
-    /// times as much.
+    /// the square of its length. Each find takes a step for each module
+    /// it passes, and no more, however many finds there are: a step is a
+    /// look in two maps, and nothing is kept of the modules passed.
     #[test]
     fn a_chain_of_imports_is_followed_in_time_that_grows_with_its_length() {
-        let time = |count: usize, finds: usize| {
+        for (count, finds) in [(500, 40), (4000, 5)] {
             let modules = chain(count, false);
             let lookup = Lookup::new(&modules);
 
-            (0..3)
-                .map(|_| {
-                    let started = std::time::Instant::now();
+            for _ in 0..finds {
+                assert!(matches!(lookup.find(0, Section::Type, "C"), Found::At(..)));
+            }
 
-                    for _ in 0..finds {
-                        assert!(matches!(lookup.find(0, Section::Type, "C"), Found::At(..)));
-                    }
-
-                    started.elapsed()
-                })
-                .min()
-                .unwrap()
-        };
-        let (short, long) = (time(500, 4000), time(4000, 500));
-
-        assert!(
-            long < short * 4,
-            "{short:?} through 500, {long:?} through 4000"
-        );
+            assert_eq!(lookup.steps(), finds * (count - 1), "through {count}");
+        }
     }
 
     /// A name imported in a circle is nowhere, told in no more steps than
