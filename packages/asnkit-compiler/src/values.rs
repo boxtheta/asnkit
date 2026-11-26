@@ -818,6 +818,20 @@ pub(crate) fn type_description(written: &Type, kind: &Kind) -> String {
 /// found, or `None` if a type of `COMPONENTS OF` is not followed.
 type Members<'a> = Vec<(&'a ast::Member, bool, usize)>;
 
+/// The members of a type, and the place of each by its name.
+type MemberIndex<'a> = (Members<'a>, HashMap<&'a str, usize>);
+
+/// `Values::member_index()` of each type worked out, by its members and
+/// its module.
+type MemberIndexes<'a> = RefCell<HashMap<(usize, usize), Option<Rc<MemberIndex<'a>>>>>;
+
+/// The members each `WITH COMPONENTS` makes present, by it and the
+/// members of its type.
+type RequiredComponents<'a> = RefCell<HashMap<(usize, usize), Rc<Vec<&'a str>>>>;
+
+/// The components of a `WITH COMPONENTS`, by their names.
+type NamedComponents<'a> = Rc<HashMap<&'a str, &'a ast::NamedConstraint>>;
+
 /// A type followed to what it is, or why it is not.
 type Followed<'a> = Result<Rc<Chain<'a>>, Problem>;
 
@@ -836,6 +850,13 @@ pub(crate) struct Values<'a> {
     /// How many chains are being worked out, one in another, and the most
     /// there have been.
     chain_depth: std::cell::Cell<(usize, usize)>,
+    /// `member_index()` of each type, by its members and its module.
+    member_indexes: MemberIndexes<'a>,
+    /// `named_components()` of each `WITH COMPONENTS`.
+    named_components: RefCell<HashMap<usize, NamedComponents<'a>>>,
+    /// The members each `WITH COMPONENTS` makes present, by it and the
+    /// members of its type.
+    required_components: RequiredComponents<'a>,
     /// The kinds of the types followed already, as `chains`.
     kinds: RefCell<HashMap<(usize, usize), Option<KindAt<'a>>>>,
     /// The value assignments resolved already, each as a value of its
@@ -900,6 +921,9 @@ impl<'a> Values<'a> {
             following: RefCell::new(HashSet::new()),
             preparing: std::cell::Cell::new(false),
             chain_depth: std::cell::Cell::new((0, 0)),
+            member_indexes: RefCell::new(HashMap::new()),
+            named_components: RefCell::new(HashMap::new()),
+            required_components: RefCell::new(HashMap::new()),
             kinds: RefCell::new(HashMap::new()),
             assigned: RefCell::new(HashMap::new()),
             resolving: RefCell::new(HashSet::new()),
@@ -3027,6 +3051,53 @@ impl<'a> Values<'a> {
     /// The members of a SEQUENCE, a SET or a CHOICE, with each whether it
     /// is an extension addition, or `None` if one is `COMPONENTS OF` a
     /// type that is not followed.
+    /// The members of a SEQUENCE, a SET or a CHOICE, as `members()`, with
+    /// the place of each by its name, worked out once for each type.
+    fn member_index(&self, items: &'a [MemberItem], module: usize) -> Option<Rc<MemberIndex<'a>>> {
+        let key = (items.as_ptr() as usize, module);
+
+        if let Some(index) = self.member_indexes.borrow().get(&key) {
+            return index.clone();
+        }
+
+        let index = self.members(items, module).map(|members| {
+            let places = members
+                .iter()
+                .enumerate()
+                .map(|(at, (member, _, _))| (member.name.as_str(), at))
+                .collect();
+
+            Rc::new((members, places))
+        });
+
+        self.member_indexes.borrow_mut().insert(key, index.clone());
+
+        index
+    }
+
+    /// The components of a `WITH COMPONENTS`, by their names, worked out
+    /// once for each.
+    fn named_components(
+        &self,
+        element: &'a Element,
+        components: &'a [ast::NamedConstraint],
+    ) -> NamedComponents<'a> {
+        let key = element as *const Element as usize;
+
+        self.named_components
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| {
+                Rc::new(
+                    components
+                        .iter()
+                        .map(|component| (component.name.as_str(), component))
+                        .collect(),
+                )
+            })
+            .clone()
+    }
+
     fn members(&self, items: &'a [MemberItem], module: usize) -> Option<Members<'a>> {
         let mut members = Vec::new();
         let mut seen = HashSet::new();
@@ -3510,9 +3581,10 @@ impl<'a> Values<'a> {
                     Kind::Sequence(items) | Kind::Set(items) | Kind::Choice(items),
                     Value::SequenceValue(_) | Value::NamedValue(..) | Value::List(_),
                 ) => {
-                    let Some(members) = self.members(items, chain.module) else {
+                    let Some(index) = self.member_index(items, chain.module) else {
                         return Ok(());
                     };
+                    let named = self.named_components(element, components);
                     let given: Vec<(&str, &Value)> = match value {
                         Value::SequenceValue(given) => given
                             .iter()
@@ -3522,45 +3594,52 @@ impl<'a> Values<'a> {
                         _ => Vec::new(),
                     };
                     let is_choice = matches!(chain.kind, Kind::Choice(_));
-
-                    for (member, _, member_module) in &members {
-                        let named = components.iter().find(|c| c.name == member.name);
-                        let found = given.iter().find(|(name, _)| *name == member.name);
+                    // The presence a member has by WITH COMPONENTS, of a
+                    // full specification `ABSENT` for one that may be
+                    // absent and is not named, and `PRESENT` for one named
+                    // with none (51.8.7, 51.8.10).
+                    let presence = |member: &ast::Member, named: Option<&ast::NamedConstraint>| {
                         let may_be_absent = member.optional || is_choice;
-                        let presence = match named.and_then(|c| c.presence.as_deref()) {
-                            Some(presence) => Some(presence),
-                            None if !partial && named.is_some() && member.optional => {
+
+                        match named.and_then(|c| c.presence.as_deref()) {
+                            Some("PRESENT") => Some("PRESENT"),
+                            Some("ABSENT") => Some("ABSENT"),
+                            Some(_) => None,
+                            None if !*partial && named.is_some() && member.optional => {
                                 Some("PRESENT")
                             }
-                            None if !partial && named.is_none() && may_be_absent => Some("ABSENT"),
+                            None if !*partial && named.is_none() && may_be_absent => Some("ABSENT"),
                             None => None,
-                        };
+                        }
+                    };
+                    let absent = |name: &str| {
+                        wrong(format!(
+                            "has '{name}', which WITH COMPONENTS of the constraints of its type, \
+                             {what}, makes absent"
+                        ))
+                    };
+                    let mut found: HashSet<&str> = HashSet::with_capacity(given.len());
 
-                        match (presence, found) {
-                            (Some("ABSENT"), Some(_)) => {
-                                return wrong(format!(
-                                    "has '{}', which WITH COMPONENTS of the constraints of its \
-                                     type, {what}, makes absent",
-                                    member.name
-                                ));
-                            }
-                            (Some("PRESENT"), None) => {
-                                return wrong(format!(
-                                    "has no '{}', which WITH COMPONENTS of the constraints of its \
-                                     type, {what}, makes present",
-                                    member.name
-                                ));
-                            }
-                            _ => {}
+                    // Each member given, against its constraint, in the
+                    // order of the value.
+                    for (name, item) in &given {
+                        self.count_step();
+                        found.insert(name);
+
+                        let Some(&slot) = index.1.get(name) else {
+                            continue;
+                        };
+                        let (member, _, member_module) = index.0[slot];
+                        let named = named.get(name).copied();
+
+                        if presence(member, named) == Some("ABSENT") {
+                            return absent(name);
                         }
 
-                        let (Some(named), Some((_, item))) = (named, found) else {
+                        let Some(constraints) = named.and_then(|c| c.constraints.as_ref()) else {
                             continue;
                         };
-                        let Some(constraints) = &named.constraints else {
-                            continue;
-                        };
-                        let base = self.chain(&member.type_, *member_module, dummies)?;
+                        let base = self.chain(&member.type_, member_module, dummies)?;
                         let narrowed = self.narrowed(&base, constraints, *at, dummies);
                         let of = type_description(&member.type_, &base.kind);
 
@@ -3568,9 +3647,41 @@ impl<'a> Values<'a> {
                             .deeper(|| self.follow(item, module, Some((&narrowed, &of)), dummies))
                         {
                             return wrong(elided(format!(
-                                "has {inner} for '{}', which {why} by WITH COMPONENTS",
-                                member.name
+                                "has {inner} for '{name}', which {why} by WITH COMPONENTS"
                             )));
+                        }
+                    }
+
+                    // Each member that a component makes present, which is
+                    // not given.
+                    let required = self
+                        .required_components
+                        .borrow_mut()
+                        .entry((*element as *const Element as usize, items.as_ptr() as usize))
+                        .or_insert_with(|| {
+                            Rc::new(
+                                components
+                                    .iter()
+                                    .filter_map(|component| {
+                                        let &slot = index.1.get(component.name.as_str())?;
+
+                                        (presence(index.0[slot].0, Some(component))
+                                            == Some("PRESENT"))
+                                        .then_some(component.name.as_str())
+                                    })
+                                    .collect::<Vec<&'a str>>(),
+                            )
+                        })
+                        .clone();
+
+                    for name in required.iter() {
+                        self.count_step();
+
+                        if !found.contains(name) {
+                            return wrong(format!(
+                                "has no '{name}', which WITH COMPONENTS of the constraints of its \
+                                 type, {what}, makes present"
+                            ));
                         }
                     }
                 }
@@ -5389,6 +5500,35 @@ mod tests {
 
             assert!(deepest <= 4, "{first}: {deepest}");
         }
+    }
+
+    /// Values of a type with `WITH COMPONENTS` of many components are
+    /// each checked in steps that grow with the value and the constraint:
+    /// each member was looked for among the components and in the value,
+    /// for each value, 19.7 seconds for 200 values of a type of 8000.
+    #[test]
+    fn with_components_of_many_components_is_checked_in_linear_steps() {
+        let count = 1_000;
+        let values = 50;
+        let members: Vec<String> = (0..count)
+            .map(|at| format!("m{at} INTEGER OPTIONAL"))
+            .collect();
+        let constraints: Vec<String> = (0..count)
+            .map(|at| format!("m{at} (0..{})", at + 1))
+            .collect();
+        let assignments: Vec<String> = (0..count)
+            .step_by(count / values)
+            .map(|at| format!("u{at} T ::= {{ m{at} 0 }}"))
+            .collect();
+        let body = format!(
+            "S ::= SEQUENCE {{ {} }}\nT ::= S (WITH COMPONENTS {{ ..., {} }})\n{}",
+            members.join(", "),
+            constraints.join(", "),
+            assignments.join("\n")
+        );
+        let steps = steps(&body);
+
+        assert!(steps <= 20 * (count + values), "{steps}");
     }
 
     /// Each value of a way of values that each name the next is resolved
