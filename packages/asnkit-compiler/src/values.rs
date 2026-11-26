@@ -3739,6 +3739,16 @@ impl<'a> Values<'a> {
     }
 }
 
+/// Whether a single value of a constraint is one the parser does not
+/// read: one in braces, or of a CHOICE, of which it has the alternative.
+fn is_unread(value: &Value) -> bool {
+    match value {
+        Value::UnsupportedValue => true,
+        Value::NamedValue(_, inner) => matches!(inner.as_ref(), Value::UnsupportedValue),
+        _ => false,
+    }
+}
+
 /// The constraint of the associated type of CHARACTER STRING (X.680
 /// 44.5), which has no `data-value-descriptor`.
 static NO_DESCRIPTOR: std::sync::LazyLock<Element> =
@@ -5363,14 +5373,15 @@ impl<'a> Values<'a> {
                 self.tell_unenforced(exclusions, parent, dummies, inner, told)
             }
             ElementSet::Element(element) => match element {
-                Element::Value(Value::UnsupportedValue) if inner => {
+                Element::Value(value) if is_unread(value) && inner => {
                     told(&Problem::Unresolved(
                         "it has a single value in braces, or of a CHOICE, which the compiler \
                          does not read in a constraint"
                             .to_string(),
                     ));
                 }
-                Element::Value(Value::UnsupportedValue | Value::ExtensionMarker) => {}
+                Element::Value(value) if is_unread(value) => {}
+                Element::Value(Value::ExtensionMarker) => {}
                 Element::Value(Value::Range(..)) if !enforced => {
                     told(&Problem::Unresolved(format!(
                         "it has a range of {name}, which no runtime checks"
@@ -5624,7 +5635,9 @@ impl<'a> Values<'a> {
         // A single value is one of the parent type (51.2.1); the numbers of
         // an INTEGER are checked as its constraints are worked out, and its
         // names here.
-        if let ElementSet::Element(Element::Value(Value::UnsupportedValue)) = set {
+        if let ElementSet::Element(Element::Value(value)) = set
+            && is_unread(value)
+        {
             told(&Problem::Unresolved(
                 "it has a single value in braces, or of a CHOICE, which the compiler does not \
                  read in a constraint"

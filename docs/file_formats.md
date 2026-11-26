@@ -548,7 +548,10 @@ which are sets, an `Except` of the values of `elements` but those of
   and its `presence`: `PRESENT`, `ABSENT` or `OPTIONAL`.
 
 An element that is not supported, as an object in braces, is an
-`UnsupportedValue`. Parentheses are not kept, as the sets nest.
+`UnsupportedValue`. So is a single value in braces, which the parser
+does not read; one of a choice, as `syntax : { 1 2 3 }`, is a
+`NamedValue` of the name of its alternative and an `UnsupportedValue`.
+Parentheses are not kept, as the sets nest.
 
 ## Values
 

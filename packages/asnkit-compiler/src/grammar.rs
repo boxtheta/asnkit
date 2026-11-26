@@ -2312,8 +2312,9 @@ pub enum RawElement {
     },
     WithComponent(Box<RawConstraint>),
     Single(Data),
-    /// A value in braces.
-    Braced,
+    /// A value in braces, or of a CHOICE, with the name of its
+    /// alternative if it is one, which is not read further.
+    Braced(Option<String>),
     /// `NULL`, which the Python parser took for the type.
     Null,
     Range(RangeItem),
@@ -2502,7 +2503,7 @@ impl RawElement {
                 Item::WithComponent(inner_constraint(constraint.items()))
             }
             RawElement::Single(data) => Item::Single(data.clone()),
-            RawElement::Braced => Item::Junk,
+            RawElement::Braced(_) => Item::Junk,
             RawElement::Null => Item::Type(Type::new(Body::Builtin("NULL".to_string()))),
             RawElement::Range(range) => Item::Range(range.clone()),
             RawElement::Type { type_, .. } => Item::Type(type_.clone()),
@@ -2539,7 +2540,14 @@ impl RawElement {
             RawElement::Single(data) => {
                 Element::Value(value_from_data(data, Where::Constraint, None, false))
             }
-            RawElement::Braced => Element::Value(Value::UnsupportedValue),
+            RawElement::Braced(None) => Element::Value(Value::UnsupportedValue),
+            // Of a CHOICE, the alternative, which tells, of the
+            // identification of a CHARACTER STRING, whether PER and OER
+            // write it (X.691 31.1).
+            RawElement::Braced(Some(name)) => Element::Value(Value::NamedValue(
+                name.clone(),
+                Box::new(Value::UnsupportedValue),
+            )),
             RawElement::Null => Element::Value(Value::Null),
             RawElement::Range(range) => Element::Value(range_value(range, Where::Constraint)),
             RawElement::Type { type_, includes } => Element::ContainedSubtype {
@@ -2551,6 +2559,18 @@ impl RawElement {
             }
         }
     }
+}
+
+/// The name of the alternative of a value of a CHOICE as it is written,
+/// `name : value` (X.680 29.11), or `None` if it is a value of an open
+/// type, of which a type is before the colon.
+fn alternative_of(text: &str) -> Option<String> {
+    let (name, _) = text.split_once(':')?;
+    let name = name.trim();
+
+    (name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    .then(|| name.to_string())
 }
 
 /// A constraint in parentheses.
@@ -2880,11 +2900,11 @@ fn subtype_element(i: &mut Input) -> R<RawElement> {
         // A value of a CHOICE, or of an open type, is a single value too
         // (X.680 51.2), which is not read further, as one in braces.
         if tokens.second_is_colon {
-            return Ok(RawElement::Braced);
+            return Ok(RawElement::Braced(alternative_of(&tokens.text)));
         }
 
         return Ok(match tokens.first {
-            Tok::Brace => RawElement::Braced,
+            Tok::Brace => RawElement::Braced(None),
             Tok::Null => RawElement::Null,
             _ => RawElement::Single(convert_number(tok_data(&tokens.first))),
         });

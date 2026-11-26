@@ -149,12 +149,15 @@ tells what each codec reads.
 
 - The `SIZE` of a `CHARACTER STRING` counts the characters of its
   character abstract syntax (X.680 51.5.4), which no runtime knows: it
-  is not checked, and a value of a type with one, as a `DEFAULT`, is
-  told as a `NotRead`. A single value of its `identification`, as
-  `(fixed : NULL)`, and a constraint of the value of its `syntaxes` are
-  an error of the compiler, as PER and OER may then leave the
-  `identification` out, which an `.asni` file can not tell yet; `WITH
-  COMPONENTS { fixed PRESENT }` is the way to fix it.
+  is not checked, which is told as a `LimitReached`, and a value of a
+  type with one, as a `DEFAULT`, as a `NotRead`. A value of its
+  `identification` of `fixed` or `syntaxes`, as `(fixed : NULL)`, and a
+  single value of its `syntaxes` are an error of the compiler, as PER
+  and OER then leave the `identification` out (X.691 31.1 a), which an
+  `.asni` file can not tell yet; `WITH COMPONENTS { fixed PRESENT }` is
+  the way to fix it. Any other value in its `identification`, as
+  `(syntax : { 1 2 3 })`, leaves PER and OER writing it, and is not
+  checked, which is told as a `NotRead`.
 
 - The Rust runtime needs its feature `bigint` for bounds of
   constraints of more than 128 bits, which is on by default and needs

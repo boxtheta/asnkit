@@ -900,6 +900,109 @@ impl Compiler {
         Ok(effective)
     }
 
+    /// Whether the constraints of the `identification` of a CHARACTER
+    /// STRING may make the predefined case of PER and OER (X.691 31.1 a,
+    /// X.696 28.1 a), which a compiled specification can not tell, as the
+    /// parser does not read the values in braces: a single value of
+    /// `syntaxes`, in braces or by reference, or one of each of its
+    /// `abstract` and `transfer`; or a value of the identification of the
+    /// alternative `fixed` or `syntaxes`, or by reference to one. A
+    /// constraint with an extension marker is not visible to PER (X.691
+    /// 10.3.15) and makes none; what is not followed, as a contained
+    /// subtype, may make it. Any other, as a value of `syntax` or one of
+    /// `abstract` alone, leaves the general case, and is not checked.
+    fn fixes_syntaxes(&self, constraints: &[Constraint], module: usize) -> bool {
+        fn single(value: &Value) -> bool {
+            !matches!(value, Value::ExtensionMarker | Value::Range(..))
+        }
+
+        fn has_single(constraints: Option<&[Constraint]>) -> bool {
+            fn of_set(set: &ElementSet) -> bool {
+                match set {
+                    ElementSet::Union(sets) | ElementSet::Intersection(sets) => {
+                        sets.iter().any(of_set)
+                    }
+                    ElementSet::Element(Element::Value(value)) => single(value),
+                    ElementSet::Element(Element::ContainedSubtype { .. }) => true,
+                    _ => false,
+                }
+            }
+
+            visible(constraints.unwrap_or_default()).any(of_set)
+        }
+
+        fn of_syntaxes(set: &ElementSet) -> bool {
+            match set {
+                ElementSet::Union(sets) | ElementSet::Intersection(sets) => {
+                    sets.iter().any(of_syntaxes)
+                }
+                ElementSet::Element(Element::Value(value)) => single(value),
+                ElementSet::Element(Element::ContainedSubtype { .. }) => true,
+                ElementSet::Element(Element::InnerTypes { components, .. }) => {
+                    let of = |name: &str| {
+                        components
+                            .iter()
+                            .find(|component| component.name == name)
+                            .is_some_and(|component| has_single(component.constraints.as_deref()))
+                    };
+
+                    of("abstract") && of("transfer")
+                }
+                _ => false,
+            }
+        }
+
+        /// The sets of the roots of constraints without an extension
+        /// marker, the ones visible to PER.
+        fn visible(constraints: &[Constraint]) -> impl Iterator<Item = &ElementSet> {
+            constraints
+                .iter()
+                .filter_map(|constraint| match constraint {
+                    Constraint::ElementSetSpecs {
+                        root,
+                        extensible: false,
+                        ..
+                    } => Some(root),
+                    _ => None,
+                })
+        }
+
+        let alternative = |value: &Value| -> bool {
+            let value = match value {
+                Value::Identifier(name) => match self.lookup_value(name, module) {
+                    Ok((found, _)) => found,
+                    Err(_) => return true,
+                },
+                other => other.clone(),
+            };
+
+            matches!(&value, Value::NamedValue(name, _) if name == "fixed" || name == "syntaxes")
+        };
+        let of_set = |set: &ElementSet| -> bool {
+            fn walk(set: &ElementSet, alternative: &dyn Fn(&Value) -> bool) -> bool {
+                match set {
+                    ElementSet::Union(sets) | ElementSet::Intersection(sets) => {
+                        sets.iter().any(|set| walk(set, alternative))
+                    }
+                    ElementSet::Element(Element::Value(value)) => alternative(value),
+                    ElementSet::Element(Element::ContainedSubtype { .. }) => true,
+                    ElementSet::Element(Element::InnerTypes { components, .. }) => {
+                        components.iter().any(|component| {
+                            component.name == "syntaxes"
+                                && visible(component.constraints.as_deref().unwrap_or_default())
+                                    .any(of_syntaxes)
+                        })
+                    }
+                    _ => false,
+                }
+            }
+
+            walk(set, &alternative)
+        };
+
+        visible(constraints).any(of_set)
+    }
+
     /// The alternative of a `WITH COMPONENTS`, or `None` if a component it
     /// names is not one of the type. A full specification is made a partial
     /// one, with the presence it implies (X.680 51.8.7, 51.8.10.3).
@@ -923,14 +1026,16 @@ impl Compiler {
                     && constraint
                         .constraints
                         .as_deref()
-                        .is_some_and(constrains_syntaxes)
+                        .is_some_and(|constraints| self.fixes_syntaxes(constraints, module))
             })
         {
             return Err(
-                "The identification of a CHARACTER STRING is constrained to a value, or its \
-                 syntaxes to values, which the compiler does not write yet: PER and OER would \
-                 encode the identification they leave out (X.691 31.1, X.696 28.1), a limit of \
-                 asnkit"
+                "The identification of a CHARACTER STRING is constrained to a single value of \
+                 syntaxes, or to a value of fixed or of syntaxes, which asnkit does not support, \
+                 a limit of asnkit: PER and OER then write the string-value alone (X.691 31.1 a, \
+                 X.696 28.1 a), and asnkit would write the identification too. Write \
+                 identification (WITH COMPONENTS { fixed PRESENT }) for fixed : NULL; a syntaxes \
+                 of one value can only be left unconstrained, and PER and OER then write it"
                     .to_string(),
             );
         }
@@ -1378,37 +1483,6 @@ fn constraint_values(
     }
 
     constraint
-}
-
-/// Whether constraints of the `identification` of a CHARACTER STRING
-/// may make it one value, or its `syntaxes` one value: a single value of
-/// it or a contained subtype, of which the parser does not read a value
-/// in braces, or any constraint of `syntaxes` in its WITH COMPONENTS but
-/// its presence.
-fn constrains_syntaxes(constraints: &[Constraint]) -> bool {
-    fn of_set(set: &ElementSet) -> bool {
-        match set {
-            ElementSet::Union(sets) | ElementSet::Intersection(sets) => sets.iter().any(of_set),
-            ElementSet::Except(set, exclusions) => of_set(set) || of_set(exclusions),
-            ElementSet::All(exclusions) => of_set(exclusions),
-            ElementSet::Element(Element::Value(_) | Element::ContainedSubtype { .. }) => true,
-            ElementSet::Element(Element::InnerTypes { components, .. }) => {
-                components.iter().any(|component| {
-                    component.name == "syntaxes"
-                        && component
-                            .constraints
-                            .as_ref()
-                            .is_some_and(|c| !c.is_empty())
-                })
-            }
-            ElementSet::Element(_) => false,
-        }
-    }
-
-    constraints.iter().any(|constraint| match constraint {
-        Constraint::ElementSetSpecs { root, .. } => of_set(root),
-        _ => false,
-    })
 }
 
 /// The alternatives of the inner subtyping of a CHARACTER STRING without

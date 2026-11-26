@@ -7,7 +7,7 @@
 //! 50 and 51 and X.691 10.3 say, followed by an extension marker if it is
 //! extensible.
 
-use asnkit_compiler::{Input, compile};
+use asnkit_compiler::{Input, compile, compile_to_asni_with_warnings};
 use serde_json::{Value, json};
 
 /// The size, the range and the permitted alphabet of a type of module
@@ -345,9 +345,16 @@ fn a_character_string_is_constrained_as_its_associated_type() {
 #[test]
 fn syntaxes_constrained_to_values_is_refused() {
     // PER and OER leave out the identification of a CHARACTER STRING of
-    // which the syntaxes are one value, or which is fixed (X.691 31.1,
-    // X.696 28.1), which a compiled specification can not tell of values
+    // which the syntaxes are one value, or which is fixed (X.691 31.1 a,
+    // X.696 28.1 a), which a compiled specification can not tell of values
     // the parser does not read, in braces in a constraint.
+    let text = |constraint: &str| {
+        format!(
+            "Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nid-as OBJECT IDENTIFIER ::= {{ 1 2 }}\n\
+             A ::= CHARACTER STRING (WITH COMPONENTS {{ identification {constraint} }})\nEND\n"
+        )
+    };
+
     for constraint in [
         "(WITH COMPONENTS { syntaxes ({ abstract { 1 2 }, transfer { 1 3 } }) })",
         "(WITH COMPONENTS { syntaxes (WITH COMPONENTS { abstract ({ 1 2 }), transfer ({ 1 3 }) \
@@ -356,21 +363,37 @@ fn syntaxes_constrained_to_values_is_refused() {
         "(fixed : NULL)",
         "(syntaxes : { abstract { 1 2 }, transfer { 1 3 } })",
     ] {
-        let text = format!(
-            "Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nid-as OBJECT IDENTIFIER ::= {{ 1 2 }}\nA \
-             ::= CHARACTER STRING (WITH COMPONENTS {{ identification {constraint} }})\nEND\n"
-        );
-        let error = compile(&Input::String(text)).unwrap_err();
+        let error = compile(&Input::String(text(constraint))).unwrap_err();
 
-        assert!(
-            error.message.starts_with(
-                "The identification of a CHARACTER STRING is constrained to a value, or its \
-                 syntaxes to values, which the compiler does not write yet: PER and OER would \
-                 encode the identification they leave out (X.691 31.1, X.696 28.1), a limit of \
-                 asnkit, in type 'A'"
-            ),
-            "{}",
-            error.message
+        assert_eq!(
+            error.message,
+            "The identification of a CHARACTER STRING is constrained to a single value of \
+             syntaxes, or to a value of fixed or of syntaxes, which asnkit does not support, a \
+             limit of asnkit: PER and OER then write the string-value alone (X.691 31.1 a, X.696 \
+             28.1 a), and asnkit would write the identification too. Write identification (WITH \
+             COMPONENTS { fixed PRESENT }) for fixed : NULL; a syntaxes of one value can only be \
+             left unconstrained, and PER and OER then write it, in type 'A', at line 3, column 1.",
+            "{constraint}"
         );
+    }
+
+    // What leaves the general case, in which PER and OER write the
+    // identification either way, compiles; the values in braces, which
+    // the parser does not read, and those of an OBJECT IDENTIFIER are
+    // not checked, which is told.
+    for constraint in [
+        "(WITH COMPONENTS { syntaxes (WITH COMPONENTS { abstract ({ 1 2 }) }) })",
+        "(WITH COMPONENTS { syntaxes (WITH COMPONENTS { abstract (id-as) }) })",
+        "(WITH COMPONENTS { ..., syntax ({ 1 2 3 }) })",
+        "(syntax : { 1 2 3 })",
+        "(transfer-syntax : { 1 2 })",
+        "(WITH COMPONENTS { syntaxes ({ abstract { 1 2 }, transfer { 1 3 } }) }, ...)",
+    ] {
+        let compiled =
+            compile_to_asni_with_warnings(&Input::String(text(constraint)), &Default::default())
+                .unwrap_or_else(|error| panic!("{constraint}: {error}"));
+
+        assert_eq!(compiled.warnings.len(), 1, "{constraint}");
+        assert_eq!(compiled.warnings[0].kind, "NotRead", "{constraint}");
     }
 }
