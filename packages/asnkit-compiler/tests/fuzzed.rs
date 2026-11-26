@@ -50,13 +50,24 @@ fn numbers_with_zeros_before_them_are_the_numbers() {
 }
 
 #[test]
-fn minus_zero_is_zero() {
-    // A named number of -0 was written as -1 - 0, which panicked.
-    assert_eq!(
-        compile(&module("A ::= INTEGER { m(-0) }")).unwrap(),
-        compile(&module("A ::= INTEGER { m(0) }")).unwrap()
-    );
-    assert!(compile_to_asni(&module("A ::= INTEGER { m(-0), n(-00) }")).is_ok());
+fn minus_zero_is_an_error() {
+    // A named number of -0 was written as -1 - 0, which panicked. Zero
+    // is not written with a minus (X.680 19), and two named numbers are
+    // not of the same number (X.680 19.4): each is an error, and no
+    // panic.
+    for input in ["A ::= INTEGER { m(-0) }", "A ::= INTEGER { m(-0), n(-00) }"] {
+        let error = compile_to_asni(&module(input)).unwrap_err();
+
+        assert_eq!(error.kind, "ParseError", "{input}");
+        assert!(
+            error
+                .message
+                .starts_with("The number of 'm' is zero written with a minus"),
+            "{input}: {error}"
+        );
+    }
+
+    assert!(compile(&module("A ::= INTEGER { m(0) }")).is_ok());
 }
 
 #[test]

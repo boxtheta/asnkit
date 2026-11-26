@@ -1278,14 +1278,17 @@ fn named_number(i: &mut Input) -> R<NamedNumber> {
     let (name, _) = identifier(i)?;
     lit(i, "(")?;
     let checkpoint = i.checkpoint();
+    let offset = here(i);
     let negative = lit(i, "-").is_ok();
     let number = match number(i) {
         Ok(number) => {
-            // -0 is 0, as int() of Python has it.
-            let text = if negative && number.to_string() != "0" {
-                format!("-{number}")
-            } else {
-                number.to_string()
+            if negative && number.to_string() == "0" {
+                return minus_zero(i, &name, offset);
+            }
+
+            let text = match negative {
+                true => format!("-{number}"),
+                false => number.to_string(),
             };
 
             Value::Number(text.parse::<Number>().unwrap())
@@ -1300,6 +1303,17 @@ fn named_number(i: &mut Input) -> R<NamedNumber> {
     lit(i, ")")?;
 
     Ok(NamedNumber { name, number })
+}
+
+/// Fails at a number of a named number or of an item that is zero
+/// written with a minus, as `-0`, which a `SignedNumber` is not (X.680
+/// 19, which an ENUMERATED takes in 20).
+fn minus_zero<T>(i: &mut Input, name: &str, offset: usize) -> R<T> {
+    conversion_error_at(
+        i,
+        format!("The number of '{name}' is zero written with a minus, which a number is not"),
+        offset,
+    )
 }
 
 fn integer_type(i: &mut Input) -> R<Type> {
@@ -1354,10 +1368,15 @@ fn bit_string_type(i: &mut Input) -> R<Type> {
 
 /// The number of an item of an enumeration with its number given: a
 /// number, which may be negative, or a value by reference.
-fn enumeration_number(i: &mut Input) -> R<Data> {
+fn enumeration_number(i: &mut Input, name: &str) -> R<Data> {
+    let offset = here(i);
     let negative = lit(i, "-").is_ok();
 
     if let Ok(n) = number(i) {
+        if negative && n.to_string() == "0" {
+            return minus_zero(i, name, offset);
+        }
+
         let digits = if negative {
             format!("-{n}")
         } else {
@@ -1404,7 +1423,7 @@ fn enumerated_type(i: &mut Input) -> R<Type> {
         let mut explicit = None;
 
         if lit(i, "(").is_ok() {
-            explicit = Some(commit(enumeration_number(i))?);
+            explicit = Some(commit(enumeration_number(i, &name))?);
             commit(lit(i, ")"))?;
         } else {
             i.reset(&checkpoint);

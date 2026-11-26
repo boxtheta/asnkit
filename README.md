@@ -412,8 +412,9 @@ the constraint is told in full: single values, ranges and `SIZE`, of
 a root that is not extensible, of the type and of the types it refers
 to; `INTEGER (0..7, ...) DEFAULT 9` compiles. So is a constraint of a
 form its type can not have, as `IA5String (5)`, `BOOLEAN (SIZE (1))` or
-a range of an `IA5String`, and two named bits with the same number, or
-two named numbers, named bits or items with the same name. What the compiler can not follow is not judged: a dummy
+a range of an `IA5String`, and two named numbers or named bits with the
+same number, or two named numbers, named bits or items with the same
+name. What the compiler can not follow is not judged: a dummy
 parameter, a type given actual parameters, a value it does not read.
 
 The compiler warns, on standard error, of what is likely to cause

@@ -263,12 +263,39 @@ fn a_number_by_reference_that_is_not_an_integer_is_an_error() {
 }
 
 #[test]
+fn zero_written_with_a_minus_is_an_error() {
+    // Zero is not written with a minus (X.680 19), which -0 and -00 are,
+    // and they were taken for zero.
+    for (body, column) in [
+        ("T ::= INTEGER { m(-0) }", 19),
+        ("T ::= ENUMERATED { a(1), m(-00) }", 28),
+    ] {
+        let error = compile(&module(body)).unwrap_err();
+
+        assert_eq!(error.kind, "ParseError", "{body}");
+        assert_eq!(
+            error.message,
+            format!(
+                "The number of 'm' is zero written with a minus, which a number is not, at line \
+                 2, column {column}."
+            ),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn two_named_numbers_with_the_same_name_or_number_are_an_error() {
     for (body, expected) in [
         (
             "T ::= BIT STRING { a(1), b(1) }",
             "Type 'T' in module 'M' has the number 1 for two named bits, 'a' and 'b', where each \
              has a number of its own",
+        ),
+        (
+            "T ::= INTEGER { a(1), b(1) }",
+            "Type 'T' in module 'M' has the number 1 for two named numbers, 'a' and 'b', where \
+             each has a number of its own",
         ),
         (
             "T ::= INTEGER { a(1), a(2) }",
@@ -336,6 +363,20 @@ fn a_constraint_of_a_kind_its_type_can_not_have_is_an_error() {
         (
             "T ::= BOOLEAN (SIZE (1))",
             "The constraint of 'T' in module 'M' has SIZE, which a constraint of BOOLEAN can not \
+             have",
+        ),
+        (
+            "T ::= DATE (SIZE (10))",
+            "The constraint of 'T' in module 'M' has SIZE, which a constraint of DATE can not have",
+        ),
+        (
+            "T ::= EXTERNAL (SIZE (1))",
+            "The constraint of 'T' in module 'M' has SIZE, which a constraint of EXTERNAL can not \
+             have",
+        ),
+        (
+            "T ::= INTEGER (1..5 ^ SIZE (4))",
+            "The constraint of 'T' in module 'M' has SIZE, which a constraint of INTEGER can not \
              have",
         ),
         (
@@ -412,6 +453,9 @@ fn a_value_outside_a_constraint_told_in_full_is_an_error() {
 #[test]
 fn a_value_that_may_be_of_its_type_compiles() {
     for body in [
+        // SIZE of the types that are strings.
+        "T ::= UTCTime (SIZE (13))\nU ::= GeneralizedTime (SIZE (15))\n\
+         V ::= CHARACTER STRING (SIZE (1..4))",
         // A real number of a REAL, and an integer, which is one too
         // (X.680 21.6).
         "r REAL ::= 1.5\ns REAL ::= 5\nt REAL ::= 0\nu REAL ::= -0.0\n\

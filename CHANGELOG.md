@@ -169,17 +169,22 @@ security fixes.
     `INTEGER`, as `INTEGER { a(x) }` where `x INTEGER ::= 1.5` or
     `x REAL ::= 2`, or that names no value, and a named bit of a
     negative number (X.680 19.3, 20.2, 22.2).
-  - Two named bits with the same number, as `BIT STRING { a(1), b(1) }`,
-    two items of an enumeration with the same number given by
-    reference, and two named numbers, named bits or items with the same
-    name (X.680 19.5, 20.3, 22.4, 22.5).
+  - Two named numbers or named bits with the same number, as
+    `INTEGER { a(1), b(1) }` or `BIT STRING { a(1), b(1) }`, two items of
+    an enumeration with the same number given by reference, and two
+    named numbers, named bits or items with the same name (X.680 19.4,
+    19.5, 20.3, 22.4, 22.5).
+  - The number of a named number or of an item of an enumeration that
+    is zero written with a minus, as `-0` or `-00`, which a number is
+    not (X.680 19) and which was taken for 0. It is a `ParseError`.
   - A constraint of a form its type can not have, which was dropped: a
     single value that is not of the type, as `IA5String (5)`,
     `BOOLEAN (1)` or `REAL (TRUE)`; a range of a type other than an
-    `INTEGER` or a `REAL`, as `IA5String ("a".."z")`; `SIZE` of a
-    `BOOLEAN`, an `ENUMERATED`, a `REAL`, a `NULL`, an `OBJECT
-    IDENTIFIER`, a `SEQUENCE`, a `SET` or a `CHOICE`, as
-    `BOOLEAN (SIZE (1))`; `FROM` and `PATTERN` of a
+    `INTEGER` or a `REAL`, as `IA5String ("a".."z")`; `SIZE` of a type
+    that is not a bit string, an octet string, a character string, a
+    `SEQUENCE OF` or a `SET OF` (X.680 51.5.1), as `BOOLEAN (SIZE (1))`,
+    `INTEGER (1..5 ^ SIZE (4))`, `DATE (SIZE (10))` or `EXTERNAL
+    (SIZE (1))`; `FROM` and `PATTERN` of a
     type that is not a string; `WITH COMPONENT` and `WITH COMPONENTS` of
     a type that has no components; and a value in `FROM` that is not of
     the string type, as `IA5String (FROM (1..5))` (X.680 51).
@@ -191,7 +196,9 @@ security fixes.
     parameters, is not resolved and told as a `NotRead`.
 
   Every specification of the tests and the examples that compiled still
-  does, with the same `.asni` file. The syntax tree has `TRUE` and
+  does, with the same `.asni` file, but for `tests/files/all_types.asn`,
+  of which `Integer4` had `SIZE (4)` in a constraint of an `INTEGER`,
+  which is now `(1..5)`, and compiles to the same types. The syntax tree has `TRUE` and
   `FALSE` written for an `INTEGER` as the booleans they are, where it
   had the texts `"TRUE"` and `"FALSE"`.
 - `asnkit-compiler`: the syntax tree of the crate (`ast`) changes in

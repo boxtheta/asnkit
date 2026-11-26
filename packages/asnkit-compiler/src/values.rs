@@ -1578,19 +1578,27 @@ impl Form {
             // X.680 51.4.1, and FROM, of which ranges are looked at
             // apart.
             Form::Range => !matches!(kind, Integer(_) | Real | Open),
-            // X.680 51.5.1.
-            Form::Size => matches!(
-                kind,
-                Boolean
-                    | Enumerated(_)
-                    | Real
-                    | Null
-                    | ObjectIdentifier
-                    | RelativeOid
-                    | Sequence(_)
-                    | Set(_)
-                    | Choice(_)
-            ),
+            // X.680 51.5.1: of the time types, UTCTime and
+            // GeneralizedTime are character strings (X.680 46, 47), and so
+            // is ObjectDescriptor (X.680 48); the others are of TIME
+            // (X.680 38). CHARACTER STRING is one too.
+            Form::Size => match kind {
+                Time(name) => !matches!(*name, "UTCTime" | "GeneralizedTime" | "ObjectDescriptor"),
+                Structured(name) => *name != "CHARACTER STRING",
+                _ => matches!(
+                    kind,
+                    Boolean
+                        | Integer(_)
+                        | Enumerated(_)
+                        | Real
+                        | Null
+                        | ObjectIdentifier
+                        | RelativeOid
+                        | Sequence(_)
+                        | Set(_)
+                        | Choice(_)
+                ),
+            },
             // X.680 51.7.1 and 51.9.1.
             Form::From | Form::Pattern => matches!(
                 kind,
@@ -1841,7 +1849,8 @@ impl<'a> Values<'a> {
     /// STRING and the items of an ENUMERATED: a number by reference is
     /// one of an INTEGER (X.680 19.3, 20.2, 22.2), and of a bit is not
     /// negative (X.680 22.2); no two have the same name (X.680 19.5,
-    /// 20.3, 22.5), nor two named bits the same number (X.680 22.4).
+    /// 20.3, 22.5), nor two named numbers or named bits the same number
+    /// (X.680 19.4, 22.4).
     fn check_numbers(&self, type_: &Type, at: &At, dummies: Dummies) -> Result<(), String> {
         let (what, numbers): (&str, Vec<&NamedNumber>) = match &type_.body {
             Body::Integer(Some(numbers)) => ("named number", numbers.iter().collect()),
@@ -1912,7 +1921,6 @@ impl<'a> Values<'a> {
                 *other == value
                     && match type_.body {
                         Body::Enumerated(_) => by_reference && *other_by_reference,
-                        Body::Integer(_) => false,
                         _ => true,
                     }
             });
