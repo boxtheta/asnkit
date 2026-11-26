@@ -499,6 +499,19 @@ security fixes.
 
 ### Fixed
 
+- A name in a type given actual parameters was looked up in the module
+  of the parameterized type, and not where it is written, in silence:
+  a type given for a dummy parameter in another module, passed on by a
+  parameterized type to another, as `PT{T} ::= Q{T}` given `A`, as a
+  member or what `COMPONENTS OF` takes in, was the `A` of the module of
+  `Q` (base the same for a member); and a member given actual
+  parameters taken in by `COMPONENTS OF` from another module, as `p
+  P{L}`, was the `P` and the `L` of the module that takes it in, or an
+  error that it is not found there. Each is looked up where it is
+  written: a type given actual parameters with them in its own module,
+  and a type given for a dummy parameter in the module it is given in.
+  The `.asni` file of such a specification changes.
+
 - `COMPONENTS OF` a dummy parameter given a type written in place, as
   `P{SEQUENCE { a INTEGER }}`, was a false error, `Type 'SEQUENCE' not
   found`, and given a type of another kind, as `P{INTEGER}`, `Type

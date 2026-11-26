@@ -2173,10 +2173,17 @@ impl Compiler {
         }
 
         // Just return if the type is not using a parameterized type.
-        let Some(actual_parameters) = type_.common.actual_parameters.clone() else {
+        let Some(mut actual_parameters) = type_.common.actual_parameters.clone() else {
             return Ok(());
         };
 
+        // A name is looked up in the module where it is written: the type
+        // and its actual parameters where they are written, which a member
+        // taken in from another module has (`of_module()`).
+        let module = match &type_.common.module_name {
+            Some(name) => self.module_index(name).unwrap_or(module),
+            None => module,
+        };
         let used_name = type_.type_name();
         let (parameterized_module, index) = self.lookup_type(&used_name, module)?;
         let parameterized = &self.modules[parameterized_module].types[index].type_;
@@ -2205,6 +2212,21 @@ impl Compiler {
 
         let mut copy = parameterized.clone();
         let defaults = self.default_values(&actual_parameters, module);
+
+        // A type given for a dummy parameter in another module than that of
+        // the parameterized type has the names in it looked up where it is
+        // given, wherever it is put in the type, as a member or what
+        // COMPONENTS OF takes in, also through a parameterized type that
+        // gives it to another.
+        if module != parameterized_module {
+            let name = self.modules[module].name.clone();
+
+            for parameter in actual_parameters.iter_mut() {
+                if let Value::Type(parameter) = parameter {
+                    of_module_named(parameter, &name);
+                }
+            }
+        }
 
         // A default given is made what a default of its type is, as the
         // bits named of a BIT STRING, with the type as the parameterized

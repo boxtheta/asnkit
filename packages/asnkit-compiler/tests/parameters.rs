@@ -288,3 +288,71 @@ fn values_given_for_dummy_values_in_many_defaults_have_a_limit() {
         "{error}"
     );
 }
+
+/// A name is looked up in the module where it is written: an actual
+/// parameter where the type is given it, through a parameterized type
+/// that gives it to another, as a member or as what `COMPONENTS OF` takes
+/// in, and a member given actual parameters, taken in from another module,
+/// in that module. Each was looked up in the module of the parameterized
+/// type, or of the type that takes it in, in silence.
+#[test]
+fn a_name_is_looked_up_where_it_is_written() {
+    use asnkitrt::container::Checks;
+    use asnkitrt::runtime::{Options, Specification};
+    use asnkitrt::types::Codec;
+    use asnkitrt::value::Value;
+
+    let m1 = "M1 DEFINITIONS IMPLICIT TAGS ::= BEGIN\nIMPORTS PT, PM, B FROM M2;\n\
+              A ::= SEQUENCE { a INTEGER }\nP {T} ::= SEQUENCE { mine T }\nL ::= BOOLEAN\n\
+              S ::= PT {A}\nSM ::= PM {A}\nSB ::= SEQUENCE { COMPONENTS OF B, z NULL }\nEND";
+    let m2 = "M2 DEFINITIONS IMPLICIT TAGS ::= BEGIN\nEXPORTS PT, PM, B;\n\
+              Q {U} ::= SEQUENCE { COMPONENTS OF U, y NULL }\nPT {T} ::= Q {T}\n\
+              R {U} ::= SEQUENCE { m U }\nPM {T} ::= R {T}\nA ::= SEQUENCE { wrong NULL }\n\
+              P {T} ::= SEQUENCE { theirs T }\nL ::= INTEGER\n\
+              B ::= SEQUENCE { p P {L} OPTIONAL }\nEND";
+    let map = |members: Vec<(&str, Value<'static>)>| {
+        Value::Map(
+            members
+                .into_iter()
+                .map(|(name, value)| (name.to_string().into(), value))
+                .collect(),
+        )
+    };
+    let a = map(vec![("a", Value::Integer(1))]);
+
+    for files in [[m1, m2], [m2, m1]] {
+        let asni = asnkit_compiler::compile_to_asni(&Input::String(files.join("\n"))).unwrap();
+        let spec =
+            Specification::from_asni(&asni, &Checks::default(), Options::new(Codec::Der)).unwrap();
+
+        // a INTEGER 1 and y NULL.
+        assert_eq!(
+            spec.encode_in(
+                "M1",
+                "S",
+                &map(vec![("a", Value::Integer(1)), ("y", Value::Null)])
+            )
+            .unwrap(),
+            [0x30, 0x05, 0x02, 0x01, 0x01, 0x05, 0x00]
+        );
+        // m, the A of M1, of a 1.
+        assert_eq!(
+            spec.encode_in("M1", "SM", &map(vec![("m", a.clone())]))
+                .unwrap(),
+            [0x30, 0x05, 0x30, 0x03, 0x02, 0x01, 0x01]
+        );
+        // p, the P {L} of M2, of an INTEGER 5, and z NULL.
+        assert_eq!(
+            spec.encode_in(
+                "M1",
+                "SB",
+                &map(vec![
+                    ("p", map(vec![("theirs", Value::Integer(5))])),
+                    ("z", Value::Null)
+                ])
+            )
+            .unwrap(),
+            [0x30, 0x07, 0x30, 0x03, 0x02, 0x01, 0x05, 0x05, 0x00]
+        );
+    }
+}
