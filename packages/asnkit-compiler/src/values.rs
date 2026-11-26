@@ -830,6 +830,12 @@ pub(crate) struct Values<'a> {
     /// The types being followed, of which what is in them is not
     /// followed again.
     following: RefCell<HashSet<(usize, usize)>>,
+    /// Whether the chains of the contained subtypes of a type are being
+    /// worked out ahead of it (`prepare()`).
+    preparing: std::cell::Cell<bool>,
+    /// How many chains are being worked out, one in another, and the most
+    /// there have been.
+    chain_depth: std::cell::Cell<(usize, usize)>,
     /// The kinds of the types followed already, as `chains`.
     kinds: RefCell<HashMap<(usize, usize), Option<KindAt<'a>>>>,
     /// The value assignments resolved already, each as a value of its
@@ -892,6 +898,8 @@ impl<'a> Values<'a> {
             lookup: Lookup::new(modules),
             chains: RefCell::new(HashMap::new()),
             following: RefCell::new(HashSet::new()),
+            preparing: std::cell::Cell::new(false),
+            chain_depth: std::cell::Cell::new((0, 0)),
             kinds: RefCell::new(HashMap::new()),
             assigned: RefCell::new(HashMap::new()),
             resolving: RefCell::new(HashSet::new()),
@@ -1039,8 +1047,173 @@ impl<'a> Values<'a> {
     }
 
     /// A type, written in `module`, followed to what it is, however many
-    /// references it takes, each type followed once.
+    /// references it takes, each type followed once. The chains of the
+    /// types its constraints have as contained subtypes, and theirs, are
+    /// worked out first, one after the other (`prepare()`), so that one is
+    /// not followed in another however long a way of them is.
     pub(crate) fn chain(
+        &self,
+        type_: &'a Type,
+        module: usize,
+        dummies: Dummies,
+    ) -> Result<Rc<Chain<'a>>, Problem> {
+        if !self.preparing.get() {
+            self.preparing.set(true);
+            self.prepare(type_, module, dummies);
+            self.preparing.set(false);
+        }
+
+        self.chain_here(type_, module, dummies)
+    }
+
+    /// Works out the chains of the contained subtypes of the constraints
+    /// of a type and of the types it refers to, and theirs, those that
+    /// others are contained subtypes of after them, with a stack of its
+    /// own: each is then found worked out when a constraint names it. The
+    /// first type has `dummies`, as `chain()` gives them to it alone.
+    fn prepare(&self, type_: &'a Type, module: usize, dummies: Dummies) {
+        let key = |type_: &Type, module: usize| (type_ as *const Type as usize, module);
+        // Each type, its module, its dummies and if what it needs is on
+        // the stack above it.
+        let mut stack: Vec<(&'a Type, usize, Dummies, bool)> =
+            vec![(type_, module, dummies, false)];
+        let mut on_stack: HashSet<(usize, usize)> = HashSet::new();
+
+        while let Some((type_, module, dummies, ready)) = stack.pop() {
+            let Ok(context) = self.context(type_, module) else {
+                continue;
+            };
+            let at = key(type_, context);
+
+            if self.chains.borrow().contains_key(&at) {
+                continue;
+            }
+
+            if ready {
+                // The first is worked out by the caller.
+                if stack.is_empty() {
+                    break;
+                }
+
+                let _ = self.chain_here(type_, module, dummies);
+                on_stack.remove(&at);
+
+                continue;
+            }
+
+            if !on_stack.insert(at) {
+                continue;
+            }
+
+            stack.push((type_, module, dummies, true));
+
+            for (contained, in_module, first) in self.contained_subtypes(type_, module, dummies) {
+                stack.push((
+                    contained,
+                    in_module,
+                    if first { dummies } else { None },
+                    false,
+                ));
+            }
+        }
+    }
+
+    /// The types that the constraints of a type and of the types it refers
+    /// to have as contained subtypes, with the module each is written in,
+    /// and if it is in the constraints of the type itself.
+    fn contained_subtypes(
+        &self,
+        type_: &'a Type,
+        module: usize,
+        dummies: Dummies,
+    ) -> Vec<(&'a Type, usize, bool)> {
+        fn of_set<'t>(set: &'t ElementSet, found: &mut Vec<&'t Type>) {
+            match set {
+                ElementSet::Union(sets) | ElementSet::Intersection(sets) => {
+                    for set in sets {
+                        of_set(set, found);
+                    }
+                }
+                ElementSet::Except(set, exclusions) => {
+                    of_set(set, found);
+                    of_set(exclusions, found);
+                }
+                ElementSet::All(exclusions) => of_set(exclusions, found),
+                ElementSet::Element(Element::ContainedSubtype { type_, .. }) => found.push(type_),
+                ElementSet::Element(
+                    Element::Size(constraint) | Element::PermittedAlphabet(constraint),
+                ) => of_constraint(constraint, found),
+                ElementSet::Element(_) => {}
+            }
+        }
+
+        fn of_constraint<'t>(constraint: &'t Constraint, found: &mut Vec<&'t Type>) {
+            if let Constraint::ElementSetSpecs {
+                root, additions, ..
+            } = constraint
+            {
+                of_set(root, found);
+
+                if let Some(additions) = additions {
+                    of_set(additions, found);
+                }
+            }
+        }
+
+        let mut found = Vec::new();
+        let mut seen: HashSet<(usize, usize)> = HashSet::new();
+        let (mut current, mut current_module) = (type_, module);
+
+        // A type worked out already has those of what it refers to worked
+        // out too.
+        while let Ok(context) = self.context(current, current_module) {
+            let at = (current as *const Type as usize, context);
+
+            if !seen.insert(at) || self.chains.borrow().contains_key(&at) {
+                break;
+            }
+
+            let mut types = Vec::new();
+
+            for constraint in current.common.constraints.iter().flatten() {
+                of_constraint(constraint, &mut types);
+            }
+
+            let first = std::ptr::eq(current, type_);
+
+            found.extend(types.into_iter().map(|t| (t, context, first)));
+
+            let dummies = if first { dummies } else { None };
+
+            match self.step(current, context, dummies) {
+                Ok(Step::Next(next, m)) => (current, current_module) = (next, m),
+                _ => break,
+            }
+        }
+
+        found
+    }
+
+    /// `chain()`, of which the contained subtypes are worked out.
+    fn chain_here(
+        &self,
+        type_: &'a Type,
+        module: usize,
+        dummies: Dummies,
+    ) -> Result<Rc<Chain<'a>>, Problem> {
+        let (depth, deepest) = self.chain_depth.get();
+
+        self.chain_depth.set((depth + 1, deepest.max(depth + 1)));
+
+        let chain = self.chain_followed(type_, module, dummies);
+        let (depth, deepest) = self.chain_depth.get();
+
+        self.chain_depth.set((depth - 1, deepest));
+
+        chain
+    }
+
+    fn chain_followed(
         &self,
         type_: &'a Type,
         module: usize,
@@ -5170,6 +5343,52 @@ mod tests {
         values.check_written(None).unwrap();
 
         values.steps.get()
+    }
+
+    /// A value of a type at the end of a way of types that each have the
+    /// one before as a contained subtype (X.680 51.3), of integers, of
+    /// single values and of sizes, is checked with each chain of a type
+    /// worked out one after the other, and not one in another: 30 000 of
+    /// them overflowed the stack, which base compiled.
+    #[test]
+    fn chains_of_contained_subtypes_are_not_followed_in_one_another() {
+        let count = 2_000;
+        type Way = (&'static str, fn(usize) -> String, &'static str);
+
+        let ways: [Way; 3] = [
+            (
+                "INTEGER (0..5)",
+                |at| format!("A{at} ::= INTEGER (A{})\n", at - 1),
+                "3",
+            ),
+            (
+                "BOOLEAN (TRUE)",
+                |at| format!("A{at} ::= BOOLEAN (A{})\n", at - 1),
+                "TRUE",
+            ),
+            (
+                "OCTET STRING (SIZE (1))",
+                |at| format!("A{at} ::= OCTET STRING (A{})\n", at - 1),
+                "'00'H",
+            ),
+        ];
+
+        for (first, way, value) in ways {
+            let mut body = format!("A0 ::= {first}\n");
+
+            body.extend((1..count).map(way));
+            body.push_str(&format!("x A{} ::= {value}", count - 1));
+
+            let modules = modules(&body);
+            let values = Values::new(&modules);
+
+            values.check_written(None).unwrap();
+            assert!(values.told().is_empty(), "{first}");
+
+            let deepest = values.chain_depth.get().1;
+
+            assert!(deepest <= 4, "{first}: {deepest}");
+        }
     }
 
     /// Each value of a way of values that each name the next is resolved
