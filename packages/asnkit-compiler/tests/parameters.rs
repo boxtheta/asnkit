@@ -49,3 +49,24 @@ fn a_dummy_value_in_a_default_is_the_value_given() {
         assert_eq!(u[0][4], expected, "{given}: {u:?}");
     }
 }
+
+/// A dummy parameter of the name of a type or a value of the module is
+/// the parameter, and not that type or value: the default of `Q` was
+/// TRUE, of the value `v` of the module, and that of `X` 5.
+#[test]
+fn a_dummy_parameter_is_not_what_the_module_names_so() {
+    let q = members(
+        "P {INTEGER: v} ::= SEQUENCE { a INTEGER DEFAULT v }\nv BOOLEAN ::= TRUE\nQ ::= P {5}",
+        "Q",
+    );
+
+    assert_eq!(q[0][4], json!(5), "{q:?}");
+
+    let x = members(
+        "T ::= BOOLEAN\nv INTEGER ::= 5\nP {T, T:v} ::= SEQUENCE { a T DEFAULT v }\n\
+         X ::= P {INTEGER, 3}",
+        "X",
+    );
+
+    assert_eq!(x[0][4], json!(3), "{x:?}");
+}

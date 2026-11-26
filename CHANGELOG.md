@@ -264,7 +264,11 @@ security fixes.
   read as a type, is a boolean, and a value by reference the number it
   names. So are the members of an extension addition group, of which
   neither the types nor the defaults were given the actual parameters.
-  The `.asni` files of such types change, and no other.
+  The `.asni` files of such types change, and no other. A dummy
+  parameter of the name of a type or a value of the module, as `v` in
+  `P {INTEGER: v} ::= SEQUENCE { a INTEGER DEFAULT v }` with
+  `v BOOLEAN ::= TRUE`, was taken for that value in a default, which
+  `P {5}` was compiled with as TRUE: it is the parameter.
 - A single value of a CHOICE in a constraint, as `C (a : 1)`, was a
   syntax error. It is read, and not looked into further.
 - The items of an `ENUMERATED` without a number are numbered as X.680

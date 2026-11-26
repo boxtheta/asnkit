@@ -756,14 +756,14 @@ fn octet_string_default(default: &Value) -> Option<Value> {
 }
 
 impl Compiler {
-    fn pre_process_defaults_type(&self, type_: &mut Type, module: usize) {
+    fn pre_process_defaults_type(&self, type_: &mut Type, module: usize, dummies: &[String]) {
         let is_sequence_or_set = matches!(type_.body, Body::Sequence(_) | Body::Set(_));
 
         if is_sequence_or_set {
             if let Some(members) = members_of(type_) {
                 for item in members.iter_mut() {
                     if let MemberItem::Member(member) = item {
-                        self.pre_process_default(member, module);
+                        self.pre_process_default(member, module, dummies);
                     }
                 }
             }
@@ -773,12 +773,12 @@ impl Compiler {
             for item in members.iter_mut() {
                 match item {
                     MemberItem::Member(member) => {
-                        self.pre_process_defaults_type(&mut member.type_, module)
+                        self.pre_process_defaults_type(&mut member.type_, module, dummies)
                     }
                     MemberItem::Group(group) => {
                         for inner in group.iter_mut() {
                             if let MemberItem::Member(member) = inner {
-                                self.pre_process_defaults_type(&mut member.type_, module);
+                                self.pre_process_defaults_type(&mut member.type_, module, dummies);
                             }
                         }
                     }
@@ -789,16 +789,28 @@ impl Compiler {
 
         match &mut type_.body {
             Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
-                self.pre_process_defaults_type(element, module)
+                self.pre_process_defaults_type(element, module, dummies)
             }
             _ => {}
         }
     }
 
-    fn pre_process_default(&self, member: &mut Member, module: usize) {
+    fn pre_process_default(&self, member: &mut Member, module: usize, dummies: &[String]) {
         let Some(default) = member.default.clone() else {
             return;
         };
+
+        // A dummy parameter, as the type or the default, is what it is
+        // given, which a type or a value of the module of the same name is
+        // not: the default is as written until it is given.
+        let is_dummy =
+            |value: &Value| matches!(value, Value::Identifier(name) if dummies.contains(name));
+
+        if is_dummy(&default)
+            || matches!(&member.type_.body, Body::Referenced(name) if dummies.contains(name))
+        {
+            return;
+        }
 
         let resolved = self.resolve_type_descriptor(&member.type_, module);
 
@@ -852,7 +864,15 @@ impl Compiler {
     fn pre_process_defaults(&mut self, module: usize) {
         for index in 0..self.modules[module].types.len() {
             let mut type_ = self.modules[module].types[index].type_.clone();
-            self.pre_process_defaults_type(&mut type_, module);
+            let dummies: Vec<String> = type_
+                .common
+                .parameters
+                .iter()
+                .flatten()
+                .map(|parameter| parameter.name.clone())
+                .collect();
+
+            self.pre_process_defaults_type(&mut type_, module, &dummies);
             self.modules[module].types[index].type_ = type_;
         }
     }
