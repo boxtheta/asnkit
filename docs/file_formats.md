@@ -334,14 +334,14 @@ all `null` by default: `tag`, `size`, `restricted_to`,
 | 36 | AnyDefinedByType | value, choices = [], *type fields* |
 | 37 | AnyDefinedByChoice | value, type |
 | 38 | ComponentsOf | type_name |
-| 39 | ObjectClassAssignment | name, fields, syntax = null, location = null, pragmas = null |
+| 39 | ObjectClassAssignment | name, fields, syntax = null, location = null, pragmas = null, parameters = null |
 | 40 | ObjectClassField | name, type, location = null, pragmas = null, class_name = null, optional = false, unique = false, default = null |
 | 41 | SyntaxTree | modules |
 | 42 | Module | name, tags = null, extensibility_implied = false, imports = [], types = [], values = [], objects = [], object_classes = [], object_sets = [], location = null, pragmas = null |
 | 43 | Import | module, symbols |
 | 44 | ValueAssignment | name, type, value, location = null, pragmas = null |
-| 45 | ObjectAssignment | name, class_name, object, location = null, pragmas = null |
-| 46 | ObjectSetAssignment | name, class_name, members, location = null, pragmas = null |
+| 45 | ObjectAssignment | name, class_name, object, location = null, pragmas = null, parameters = null, actual_parameters = null |
+| 46 | ObjectSetAssignment | name, class_name, members, location = null, pragmas = null, parameters = null, actual_parameters = null |
 | 47 | Object | fields |
 | 48 | ObjectField | name, setting |
 | 49 | UnresolvedObject | source |
@@ -425,8 +425,17 @@ file with a field of another type than told here.
 
 - `object_classes` of a `CompiledModule` is a list of
   `ObjectClassAssignment` nodes, and `fields` of one a list of
-  `ObjectClassField` nodes. The compiler never writes `syntax` in a
-  compiled specification.
+  `ObjectClassField` nodes. The compiler never writes `syntax` or
+  `parameters` in a compiled specification.
+
+- `parameters` of an `ObjectClassAssignment`, an `ObjectAssignment` and
+  an `ObjectSetAssignment` are its dummy parameters (X.683 8), as
+  `PC{T}`, `po{C:x}` and `PSet{C:x}` have: a list of `Parameter` nodes,
+  as those of a type, whose names may be in the class, the object or
+  the members of the set. `actual_parameters` of an `ObjectAssignment`
+  and an `ObjectSetAssignment` are the actual parameters its class is
+  given, as `p PC{INTEGER}` has: a list as that of a `ReferencedType`.
+  The parser does not apply either.
 
 - `type` of an `ObjectClassField` is the type of a value field, as
   `&id INTEGER`, and the `BuiltinType` `OpenType` of a type field, as

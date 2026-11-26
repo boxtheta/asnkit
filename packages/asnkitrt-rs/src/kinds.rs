@@ -71,7 +71,7 @@ pub const KINDS: [(u8, &str, &str); 67] = [
     (
         39,
         "ObjectClassAssignment",
-        "name, fields, syntax = null, location = null, pragmas = null",
+        "name, fields, syntax = null, location = null, pragmas = null, parameters = null",
     ),
     (
         40,
@@ -93,12 +93,12 @@ pub const KINDS: [(u8, &str, &str); 67] = [
     (
         45,
         "ObjectAssignment",
-        "name, class_name, object, location = null, pragmas = null",
+        "name, class_name, object, location = null, pragmas = null, parameters = null, actual_parameters = null",
     ),
     (
         46,
         "ObjectSetAssignment",
-        "name, class_name, members, location = null, pragmas = null",
+        "name, class_name, members, location = null, pragmas = null, parameters = null, actual_parameters = null",
     ),
     (47, "Object", "fields"),
     (48, "ObjectField", "name, setting"),

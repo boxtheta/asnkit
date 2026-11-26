@@ -3024,7 +3024,7 @@ fn ends_field_name(i: &mut Input) -> bool {
 }
 
 /// The name of a type that is a name alone, as is that of a class.
-fn bare_reference(type_: &Type) -> Option<String> {
+pub(crate) fn bare_reference(type_: &Type) -> Option<String> {
     match &type_.body {
         Body::Referenced(name) if !name.contains('.') && type_.common == Common::default() => {
             Some(name.clone())
@@ -3084,11 +3084,10 @@ fn class_field(i: &mut Input, class: &str) -> R<ObjectClassField> {
         );
     } else if !is_type_field {
         field.type_ = commit(parse_type(i))?;
-        field.source.reference = bare_reference(&field.type_);
 
         // `&Values Type`, which only a class after it would make an
         // object-set field. That a name is one is told later.
-        if is_upper && field.source.reference.is_none() {
+        if is_upper && bare_reference(&field.type_).is_none() {
             return value_set_field(i, &field, class);
         }
 
@@ -3273,6 +3272,7 @@ fn class_definition(i: &mut Input, name: String, offset: usize) -> R<ObjectClass
         syntax,
         location: offset_location(i, offset),
         pragmas: Vec::new(),
+        parameters: None,
         source: Source::default(),
     })
 }
@@ -3604,8 +3604,19 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
         let parameters = parameter_list(i)?;
 
         if lit(i, "::=").is_err() {
-            // An object set: Name CLASS ::= { ... }
+            // An object set: Name CLASS ::= { ... }, or of a class given
+            // actual parameters, Name CLASS{...} ::= { ... }.
             if let Ok((class_name, _)) = object_class_reference(i) {
+                let before = i.checkpoint();
+                let actual_parameters = match actual_parameters(i) {
+                    Ok(actual) => Some(actual),
+                    Err(ErrMode::Backtrack(_)) => {
+                        i.reset(&before);
+                        None
+                    }
+                    Err(error) => return Err(error),
+                };
+
                 if lit(i, "::=").is_ok() {
                     let members_offset = here(i);
                     let members = commit(object_set(i))?;
@@ -3615,9 +3626,10 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
                         members,
                         location: offset_location(i, offset),
                         pragmas: Vec::new(),
+                        parameters,
+                        actual_parameters,
                         source: Source {
                             offset: Some(members_offset),
-                            parameterized: parameters.is_some(),
                             ..Source::default()
                         },
                     };
@@ -3642,7 +3654,7 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
         if kw(i, "CLASS").is_ok() {
             i.reset(&after_assign);
             let mut class = class_definition(i, name.clone(), offset)?;
-            class.source.parameterized = parameters.is_some();
+            class.parameters = parameters;
             assign_once(i, module, &name, offset)?;
             module.object_classes.push(class);
 
@@ -3672,7 +3684,7 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
     }
 
     let (name, offset) = value_reference(i)?;
-    let parameterized = parameter_list(i)?.is_some();
+    let parameters = parameter_list(i)?;
 
     // An object: name CLASS ::= { ... }
     let after_name = i.checkpoint();
@@ -3688,9 +3700,10 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
                     value: object,
                     location: offset_location(i, offset),
                     pragmas: Vec::new(),
+                    parameters,
+                    actual_parameters: None,
                     source: Source {
                         offset: Some(object_offset),
-                        parameterized,
                         ..Source::default()
                     },
                 };
@@ -3704,7 +3717,7 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
     }
 
     i.reset(&after_name);
-    let type_ = commit(parse_type(i))?;
+    let mut type_ = commit(parse_type(i))?;
     commit(lit(i, "::="))?;
     let value_offset = here(i);
     let braced = peek_char(i) == Some('{');
@@ -3717,10 +3730,10 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
         value: RawData::Data(data),
         location: offset_location(i, offset),
         pragmas: Vec::new(),
+        parameters,
+        actual_parameters: type_.common.actual_parameters.take(),
         source: Source {
             offset: braced.then_some(value_offset),
-            parameterized,
-            class_parameters: type_.common.actual_parameters.is_some(),
             ..Source::default()
         },
     };

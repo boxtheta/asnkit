@@ -127,10 +127,24 @@ security fixes.
   - `ObjectClassField`, `ObjectClassAssignment`, `ObjectAssignment`,
     `ObjectSetAssignment` and `RawValue` have `source`, a `Source`:
     where the parser found the node, which it reads again once all
-    modules are parsed, and whether it has dummy parameters. It is not
-    part of the tree, and two nodes that differ only in it are equal. A
-    node made other than by the parser has `Source::default()`.
+    modules are parsed. It has offsets only, is not part of the tree,
+    and two nodes that differ only in it are equal. A node made other
+    than by the parser has `Source::default()`.
+  - `ObjectClassAssignment`, `ObjectAssignment`, `ObjectSetAssignment`
+    and `RawValue` have `parameters`, their dummy parameters, and the
+    last three `actual_parameters`, those their class is given.
   - `ObjectField::new()` makes an `ObjectField`, which is as it was.
+- `.asnst`: `ObjectClassAssignment`, `ObjectAssignment` and
+  `ObjectSetAssignment` have `parameters = null` last in their fields,
+  the dummy parameters of a parameterized class, object or set, as a
+  list of `Parameter` nodes, as a type has them; `ObjectAssignment` and
+  `ObjectSetAssignment` have `actual_parameters = null` after it, the
+  actual parameters their class is given, as a `ReferencedType` has
+  them. `po{C:x} C ::= { ID 1 O x }` was in the tree as if it were
+  `po`, its `x` a name. A compiled class never has `parameters`, so
+  `.asni` files are as they were. An object set of a class given with
+  actual parameters, as `Ps PC{INTEGER} ::= { p }`, is read, where it
+  was a syntax error.
 - `.asnst`: a type written in an object given in the syntax of its
   class, as `{ ARGUMENT SEQUENCE { name UTF8String } }`, has its members
   with their `location`, as in a type assignment: the object is read

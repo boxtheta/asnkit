@@ -253,6 +253,47 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(defaults["&color"], nodes.Identifier(name="green"))
         self.assertEqual(syntax.from_asnst(syntax.to_asnst(tree)), tree)
 
+    def test_parameters_of_objects(self):
+        # A parameterized class, object and object set have their dummy
+        # parameters, and an object and a set the actual parameters of
+        # their class, as a parameterized type has them. A tagged type
+        # setting is a type with its tag.
+        specification = (
+            "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+            "C ::= CLASS { &id INTEGER UNIQUE, &o C OPTIONAL, &T OPTIONAL }\n"
+            "  WITH SYNTAX { ID &id [O &o] [TYPE &T] }\n"
+            "PC{T} ::= CLASS { &id INTEGER UNIQUE }\n"
+            "po{C:x} C ::= { ID 1 O x }\n"
+            "PSet{C:x} C ::= { x | { ID 9 } }\n"
+            "p PC{INTEGER} ::= { &id 1 }\n"
+            "Ps PC{INTEGER} ::= { p }\n"
+            "t C ::= { ID 2 TYPE [1] INTEGER }\n"
+            "END\n"
+        )
+        tree = syntax.from_asnst(fixtures.parse_string_to_asnst(specification))
+        module = tree.modules[0]
+        objects = {item.name: item for item in module.objects}
+        sets = {item.name: item for item in module.object_sets}
+        classes = {item.name: item for item in module.object_classes}
+        governor = nodes.ReferencedType(name="C")
+
+        self.assertEqual(
+            objects["po"].parameters, (nodes.Parameter(name="x", governor=governor),)
+        )
+        self.assertEqual(
+            sets["PSet"].parameters, (nodes.Parameter(name="x", governor=governor),)
+        )
+        self.assertEqual(classes["PC"].parameters, (nodes.Parameter(name="T"),))
+        self.assertIsNone(classes["C"].parameters)
+        self.assertEqual(objects["p"].actual_parameters, (nodes.IntegerType(),))
+        self.assertEqual(sets["Ps"].actual_parameters, (nodes.IntegerType(),))
+        self.assertIsNone(objects["t"].parameters)
+
+        settings = {field.name: field.setting for field in objects["t"].object.fields}
+
+        self.assertEqual(settings["&T"].tag, nodes.Tag(number=1))
+        self.assertEqual(syntax.from_asnst(syntax.to_asnst(tree)), tree)
+
     def test_pragmas(self):
         # The comments --@ key = value before a module, an assignment
         # or a member are pairs of the node in the syntax tree, and are

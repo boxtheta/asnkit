@@ -205,16 +205,6 @@ pub struct Source {
     pub(crate) offset: Option<usize>,
     /// Where the value after `DEFAULT` of a field of a class is.
     pub(crate) default_offset: Option<usize>,
-    /// The name after a field of a class, if it is a name alone, which
-    /// may be that of a class or that of a type.
-    pub(crate) reference: Option<String>,
-    /// Whether a class, an object or an object set has dummy parameters
-    /// (X.683 8), which the syntax tree does not have.
-    pub(crate) parameterized: bool,
-    /// Whether the class of an object is given with actual parameters,
-    /// as `p1 PC {BOOLEAN} ::= { ... }`, which the syntax tree does not
-    /// have.
-    pub(crate) class_parameters: bool,
 }
 
 impl PartialEq for Source {
@@ -825,6 +815,10 @@ pub struct ObjectAssignment {
     pub object: Value,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
+    /// Its dummy parameters (X.683 8), as `po{C:x}` has.
+    pub parameters: Option<Vec<Parameter>>,
+    /// The actual parameters its class is given, as `p PC{INTEGER}` has.
+    pub actual_parameters: Option<Vec<Value>>,
     /// Where it was found, which is not part of the tree.
     pub source: Source,
 }
@@ -892,6 +886,9 @@ pub struct ObjectClassAssignment {
     pub syntax: Option<Vec<SyntaxToken>>,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
+    /// Its dummy parameters (X.683 8), as `PC{T}` has. A compiled
+    /// specification never has them.
+    pub parameters: Option<Vec<Parameter>>,
     /// Where it was found, which is not part of the tree.
     pub source: Source,
 }
@@ -903,6 +900,11 @@ pub struct ObjectSetAssignment {
     pub members: Vec<Value>,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
+    /// Its dummy parameters (X.683 8), as `Set{C:x}` has.
+    pub parameters: Option<Vec<Parameter>>,
+    /// The actual parameters its class is given, as `Set PC{INTEGER}`
+    /// has.
+    pub actual_parameters: Option<Vec<Value>>,
     /// Where it was found, with the brace that opens its members, which
     /// is not part of the tree.
     pub source: Source,
@@ -923,6 +925,10 @@ pub struct RawValue {
     pub value: RawData,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
+    /// Its dummy parameters, as `po{C:x}` has.
+    pub parameters: Option<Vec<Parameter>>,
+    /// The actual parameters its type is given, as `p PC{INTEGER}` has.
+    pub actual_parameters: Option<Vec<Value>>,
     /// Where it was found, with the value if it is in braces, to read it
     /// again as an object once its class is known.
     pub source: Source,
@@ -1034,6 +1040,11 @@ impl Module {
                                 ("object", Some(o.object.to_tree())),
                                 ("location", location(&o.location)),
                                 ("pragmas", pragmas(&o.pragmas)),
+                                ("parameters", opt_list(&o.parameters, Parameter::to_tree)),
+                                (
+                                    "actual_parameters",
+                                    opt_list(&o.actual_parameters, Value::to_tree),
+                                ),
                             ],
                         )
                     }),
@@ -1066,6 +1077,7 @@ impl Module {
                                 ("syntax", c.syntax.as_ref().map(|s| syntax_tree(s))),
                                 ("location", location(&c.location)),
                                 ("pragmas", pragmas(&c.pragmas)),
+                                ("parameters", opt_list(&c.parameters, Parameter::to_tree)),
                             ],
                         )
                     }),
@@ -1081,6 +1093,11 @@ impl Module {
                                 ("members", list(&s.members, Value::to_tree)),
                                 ("location", location(&s.location)),
                                 ("pragmas", pragmas(&s.pragmas)),
+                                ("parameters", opt_list(&s.parameters, Parameter::to_tree)),
+                                (
+                                    "actual_parameters",
+                                    opt_list(&s.actual_parameters, Value::to_tree),
+                                ),
                             ],
                         )
                     }),

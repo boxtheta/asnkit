@@ -1466,7 +1466,7 @@ impl<'a> Builder<'a> {
     /// Whether class `c` of module `m` has dummy parameters, which the
     /// compiler does not resolve.
     fn is_parameterized(&self, (m, c): (usize, usize)) -> bool {
-        self.modules[m].object_classes[c].source.parameterized
+        self.modules[m].object_classes[c].parameters.is_some()
     }
 
     /// Why object assignment `o` of module `m` is not resolved for
@@ -1474,11 +1474,30 @@ impl<'a> Builder<'a> {
     fn object_parameters(&self, m: usize, o: usize) -> Option<String> {
         let assignment = &self.modules[m].objects[o];
 
-        if assignment.source.parameterized {
+        if assignment.parameters.is_some() {
             return Some("it is parameterized, which is not supported".to_string());
         }
 
-        if assignment.source.class_parameters {
+        if assignment.actual_parameters.is_some() {
+            return Some(format!(
+                "its class '{}' is given with actual parameters, which is not supported",
+                assignment.class_name
+            ));
+        }
+
+        None
+    }
+
+    /// Why object-set assignment `s` of module `m` is not resolved for
+    /// parameters, if it is not.
+    fn set_parameters(&self, m: usize, s: usize) -> Option<String> {
+        let assignment = &self.modules[m].object_sets[s];
+
+        if assignment.parameters.is_some() {
+            return Some("it is parameterized, which is not supported".to_string());
+        }
+
+        if assignment.actual_parameters.is_some() {
             return Some(format!(
                 "its class '{}' is given with actual parameters, which is not supported",
                 assignment.class_name
@@ -1684,7 +1703,7 @@ impl<'a> Builder<'a> {
             // What has parameters names its dummy parameters, which are
             // not what has their names.
             Item::Object(m, o) if self.object_parameters(m, o).is_some() => {}
-            Item::ObjectSet(m, s) if self.modules[m].object_sets[s].source.parameterized => {}
+            Item::ObjectSet(m, s) if self.set_parameters(m, s).is_some() => {}
             Item::Object(m, o) => {
                 let object = &self.modules[m].objects[o];
                 let class = self.find_class(m, &object.class_name);
@@ -3693,9 +3712,9 @@ impl<'a> Builder<'a> {
             root: String::new(),
         });
         let name = Name::new(&modules[m].name, &assignment.name);
-        let (set, meta) = match assignment.source.parameterized {
+        let (set, meta) = match self.set_parameters(m, s) {
             // Its class may be a dummy parameter, and so may its members.
-            true => {
+            Some(reason) => {
                 let class = self
                     .find_class(m, &assignment.class_name)
                     .map(|found| self.class_name(found))
@@ -3706,15 +3725,12 @@ impl<'a> Builder<'a> {
                     class,
                     objects: Vec::new(),
                     extensible: false,
-                    unresolved: vec![self.unresolved(
-                        "it is parameterized, which is not supported".to_string(),
-                        &context,
-                    )],
+                    unresolved: vec![self.unresolved(reason, &context)],
                 };
 
                 (set, SetMeta::default())
             }
-            false => self.telling(Item::ObjectSet(m, s), |builder| {
+            None => self.telling(Item::ObjectSet(m, s), |builder| {
                 let class = builder.class_of(m, &assignment.class_name, &context);
 
                 builder.set(&assignment.members, class, Some(name), &context)

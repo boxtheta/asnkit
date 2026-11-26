@@ -1610,6 +1610,8 @@ pub fn compiled_specification(mut modules: Vec<Module>) -> Json {
 
         for class in module.object_classes.iter_mut() {
             class.location = None;
+            // Nor this, which is of the syntax tree only.
+            class.parameters = None;
 
             for field in class.fields.iter_mut() {
                 field.location = None;

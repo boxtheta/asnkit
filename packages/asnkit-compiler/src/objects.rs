@@ -11,8 +11,8 @@
 use crate::ast::*;
 use crate::data::{Data, Where, convert_value_text, is_identifier, value_from_data};
 use crate::grammar::{
-    ClassReads, Classes, Input, Reader, braced_text, conversion_error_at, read_at, read_object,
-    read_object_set, read_setting, read_text, value_set_field,
+    ClassReads, Classes, Input, Reader, bare_reference, braced_text, conversion_error_at, read_at,
+    read_object, read_object_set, read_setting, read_text, value_set_field,
 };
 use crate::lookup::{Lookup, Section};
 use winnow::ModalResult;
@@ -340,7 +340,7 @@ fn tell_fields(i: &mut Input, specification: &mut Specification) -> ModalResult<
             for f in 0..specification.modules[index].object_classes[c].fields.len() {
                 let class = &specification.modules[index].object_classes[c];
                 let field = &class.fields[f];
-                let Some(name) = field.source.reference.clone() else {
+                let Some(name) = bare_reference(&field.type_) else {
                     continue;
                 };
 
@@ -522,7 +522,7 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
             // An object of a class given with actual parameters, as
             // `p PC{INTEGER} ::= { ... }`, that its class does not read:
             // its text, as of an object.
-            if raw.source.class_parameters
+            if raw.actual_parameters.is_some()
                 && !matches!(data, RawData::Fields(_))
                 && let Some(offset) = raw.source.offset
                 && specification
@@ -571,6 +571,8 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
                 };
 
                 objects.push(ObjectAssignment {
+                    parameters: raw.parameters,
+                    actual_parameters: raw.actual_parameters,
                     name: raw.name,
                     class_name: raw.type_name,
                     object,

@@ -640,6 +640,11 @@ class ObjectAssignment(Node):
     """`object` is an object defined in place, an Identifier
     referencing another object, or an UnsupportedValue.
 
+    `parameters` are the dummy parameters of a parameterized object,
+    as ``po{C:x}`` has, whose names may be in `object`, and
+    `actual_parameters` those its class is given, as
+    ``p PC{INTEGER}`` has, as of a type.
+
     """
 
     name: str
@@ -647,6 +652,8 @@ class ObjectAssignment(Node):
     object: Union[Object, UnresolvedObject, Identifier, UnsupportedValue]
     location: Location | None = field(default=None, compare=False)
     pragmas: Pragmas | None = None
+    parameters: Tuple[Parameter, ...] | None = None
+    actual_parameters: Tuple[ActualParameter, ...] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -692,6 +699,9 @@ class ObjectClassAssignment(Node):
     field names such as ``'&id'``, and optional groups of those. It
     is ``None`` when the class has no syntax of its own.
 
+    `parameters` are the dummy parameters of a parameterized class, as
+    ``PC{T}`` has. A compiled specification never has them.
+
     """
 
     name: str
@@ -699,15 +709,23 @@ class ObjectClassAssignment(Node):
     syntax: Tuple[Union[str, OptionalGroup], ...] | None = None
     location: Location | None = field(default=None, compare=False)
     pragmas: Pragmas | None = None
+    parameters: Tuple[Parameter, ...] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
 class ObjectSetAssignment(Node):
+    """`parameters` and `actual_parameters` are as those of an
+    ObjectAssignment.
+
+    """
+
     name: str
     class_name: str
     members: Tuple[ObjectSetMember, ...]
     location: Location | None = field(default=None, compare=False)
     pragmas: Pragmas | None = None
+    parameters: Tuple[Parameter, ...] | None = None
+    actual_parameters: Tuple[ActualParameter, ...] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

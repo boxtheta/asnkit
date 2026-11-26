@@ -760,6 +760,7 @@ fn nodes_of_objects_are_made_outside_the_crate() {
         syntax: None,
         location: None,
         pragmas: Vec::new(),
+        parameters: None,
         source: Source::default(),
     };
     let object = ObjectAssignment {
@@ -768,6 +769,8 @@ fn nodes_of_objects_are_made_outside_the_crate() {
         object: Value::Object(vec![ObjectField::new("&id".to_string(), Value::int(1))]),
         location: None,
         pragmas: Vec::new(),
+        parameters: None,
+        actual_parameters: None,
         source: Source::default(),
     };
     let set = ObjectSetAssignment {
@@ -776,6 +779,8 @@ fn nodes_of_objects_are_made_outside_the_crate() {
         members: vec![Value::Str("o".to_string())],
         location: None,
         pragmas: Vec::new(),
+        parameters: None,
+        actual_parameters: None,
         source: Source::default(),
     };
 
@@ -941,4 +946,92 @@ fn a_real_number_is_never_an_integer() {
             .message,
         "The bound 1.5 of a constraint is not an integer."
     );
+}
+
+/// A parameterized class, object and object set have their dummy
+/// parameters in the tree, as a parameterized type has, and an object
+/// and a set the actual parameters their class is given: they were in
+/// the tree as if plain, `po{C:x}` the same as `po`. A compiled class
+/// never has them, so that `.asni` files are as they were.
+#[test]
+fn parameters_of_classes_objects_and_sets_are_in_the_tree() {
+    let input = module(
+        "C ::= CLASS { &id INTEGER UNIQUE, &o C OPTIONAL } WITH SYNTAX { ID &id [O &o] }\n\
+         PC{T} ::= CLASS { &id INTEGER UNIQUE, &V T OPTIONAL }\n\
+         po{C:x} C ::= { ID 1 O x }\nPSet{C:x} C ::= { x | { ID 9 } }\nplain C ::= { ID 5 }\n\
+         p PC{INTEGER} ::= { &id 1 }\nPs PC{INTEGER} ::= { p }",
+    );
+    let tree = parse(&input).unwrap();
+    let module = &tree["modules"][0];
+    let named = |list: &str, name: &str| -> Value {
+        module[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["name"] == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .clone()
+    };
+    let parameter = |name: &str, governor: Option<&str>| -> Value {
+        match governor {
+            Some(class) => json!({
+                "kind": "Parameter",
+                "name": name,
+                "governor": { "kind": "ReferencedType", "name": class },
+            }),
+            None => json!({ "kind": "Parameter", "name": name }),
+        }
+    };
+
+    assert_eq!(
+        named("objects", "po")["parameters"],
+        json!([parameter("x", Some("C"))])
+    );
+    assert_eq!(
+        named("object_sets", "PSet")["parameters"],
+        json!([parameter("x", Some("C"))])
+    );
+    assert_eq!(
+        named("object_classes", "PC")["parameters"],
+        json!([parameter("T", None)])
+    );
+
+    let integer = json!([{ "kind": "IntegerType" }]);
+
+    assert_eq!(named("objects", "p")["actual_parameters"], integer);
+    assert_eq!(named("object_sets", "Ps")["actual_parameters"], integer);
+
+    for (list, name) in [("objects", "plain"), ("object_classes", "C")] {
+        let node = named(list, name);
+
+        assert!(node.get("parameters").is_none(), "{node}");
+        assert!(node.get("actual_parameters").is_none(), "{node}");
+    }
+
+    // The same object with and without parameters is not the same.
+    let (tree, plain) = (
+        parse(&module_of("po{C:x} C ::= { ID 1 O x }")).unwrap(),
+        parse(&module_of("po C ::= { ID 1 O x }")).unwrap(),
+    );
+
+    assert_ne!(tree, plain);
+
+    // A compiled class has none, so the .asni of a parameterized class
+    // is that of the same class without them.
+    let compiled = |class: &str| -> Value {
+        let input = Input::String(format!(
+            "M DEFINITIONS ::= BEGIN\n{class} ::= CLASS {{ &id INTEGER }}\nEND\n"
+        ));
+
+        compile(&input).unwrap()["modules"][0]["object_classes"][0].clone()
+    };
+
+    assert!(compiled("PC{T}").get("parameters").is_none());
+}
+
+/// A module of a class `C` with a syntax, and `body`.
+fn module_of(body: &str) -> Input {
+    module(&format!(
+        "C ::= CLASS {{ &id INTEGER UNIQUE, &o C OPTIONAL }} WITH SYNTAX {{ ID &id [O &o] }}\n{body}"
+    ))
 }
