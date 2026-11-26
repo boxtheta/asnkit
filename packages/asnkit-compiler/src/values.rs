@@ -3226,10 +3226,23 @@ impl<'a> Values<'a> {
         // The member given last, and its place among those of the type.
         let mut last: Option<(&str, usize)> = None;
 
+        // The associated type of a CHARACTER STRING has a
+        // `data-value-descriptor`, which is always absent (X.680 44.5).
+        let of_character_string = matches!(
+            &CHARACTER_STRING.body,
+            Body::Sequence(members) if std::ptr::eq(members.as_ptr(), items.as_ptr())
+        );
+
         for (name, inner) in given {
             let Some(&at) = places.get(name.as_str()) else {
                 return wrong(format!("has '{name}', which is not a member of {what}"));
             };
+
+            if of_character_string && name == "data-value-descriptor" {
+                return wrong(format!(
+                    "has '{name}', which a CHARACTER STRING does not have (X.680 44.5)"
+                ));
+            }
 
             // Each member at most once, and of a SEQUENCE in the order of
             // its type (X.680 25.20, 27.9).
@@ -3242,7 +3255,7 @@ impl<'a> Values<'a> {
                 && at < before_at
             {
                 return wrong(format!(
-                    "has '{name}' after '{before}', which {what} has after it"
+                    "has '{name}' after '{before}', and {what} has '{name}' before '{before}'"
                 ));
             }
 

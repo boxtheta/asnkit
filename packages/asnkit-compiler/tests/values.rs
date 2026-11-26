@@ -1324,8 +1324,8 @@ fn the_members_of_a_value_are_given_once_and_in_order() {
         ),
         (
             "T ::= SEQUENCE { x INTEGER, y INTEGER }\nt T ::= { y 1, x 2 }",
-            "Value 't' in module 'M' is { y 1, x 2 }, which has 'x' after 'y', which 'T' \
-             (SEQUENCE) has after it",
+            "Value 't' in module 'M' is { y 1, x 2 }, which has 'x' after 'y', and 'T' \
+             (SEQUENCE) has 'x' before 'y'",
         ),
     ] {
         assert_eq!(error_of(body), expected, "{body}");
@@ -2097,8 +2097,17 @@ fn a_value_of_character_string_is_one_of_its_associated_type() {
                 .to_string(),
             "The default of 'S.a' in module 'M' is { identification fixed : NULL, \
              data-value-descriptor \"d\", string-value ''H }, which has \
-             'data-value-descriptor', which WITH COMPONENTS of the constraints of its type, \
-             CHARACTER STRING, makes absent",
+             'data-value-descriptor', which a CHARACTER STRING does not have (X.680 44.5)",
+        ),
+        // Given after its string-value, it is told so too, and not as a
+        // member out of its order.
+        (
+            "S ::= SEQUENCE { a CHARACTER STRING DEFAULT { identification fixed : NULL, \
+             string-value ''H, data-value-descriptor \"d\" } }"
+                .to_string(),
+            "The default of 'S.a' in module 'M' is { identification fixed : NULL, string-value \
+             ''H, data-value-descriptor \"d\" }, which has 'data-value-descriptor', which a \
+             CHARACTER STRING does not have (X.680 44.5)",
         ),
         (
             format!(
