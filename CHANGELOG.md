@@ -184,15 +184,15 @@ security fixes.
     enumeration given by reference to a value that is not an
     `INTEGER`, as `INTEGER { a(x) }` where `x INTEGER ::= 1.5` or
     `x REAL ::= 2`, or that names no value, and a named bit of a
-    negative number (X.680 19.3, 20.2, 22.2).
+    negative number (X.680 19.4, 20.2, 22.3).
   - Two named numbers or named bits with the same number, as
     `INTEGER { a(1), b(1) }` or `BIT STRING { a(1), b(1) }`, two items of
     an enumeration with the same number given by reference, and two
-    named numbers, named bits or items with the same name (X.680 19.4,
-    19.5, 20.3, 22.4, 22.5).
+    named numbers, named bits or items with the same name (X.680 19.5,
+    19.6, 20.2, 22.4, 22.5).
   - The number of a named number or of an item of an enumeration that
     is zero written with a minus, as `-0`, which a number is not
-    (X.680 19) and which was taken for 0. It is a `ParseError`. `-00`
+    (X.680 19.2) and which was taken for 0. It is a `ParseError`. `-00`
     is one too, as below.
   - A constraint of a form its type can not have, by Tables 11 and 12
     of X.680 51.1, which was dropped: a single value that is not of the

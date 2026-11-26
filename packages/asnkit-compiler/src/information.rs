@@ -1119,7 +1119,7 @@ fn has_names(tree: &Json) -> bool {
 }
 
 /// The arcs of the OBJECT IDENTIFIERs that X.660 names, under the root
-/// and under its first two arcs (X.680 32.3).
+/// and under its first two arcs (X.680 32.7).
 fn named_arc(above: &[BigInt], name: &str) -> Option<BigInt> {
     let above: Option<Vec<u8>> = above.iter().map(|arc| u8::try_from(arc).ok()).collect();
     let number = match (above?.as_slice(), name) {
@@ -3522,7 +3522,7 @@ impl<'a> Builder<'a> {
             _ => None,
         };
         // The components after a value by reference that begins a value
-        // (X.680 32.3), the last first, each of what it is written in.
+        // (X.680 32.5), the last first, each of what it is written in.
         let mut after: Vec<&[ast::Value]> = Vec::new();
         let mut passed: HashSet<(usize, usize)> = HashSet::new();
         let (mut value, mut module) = (value, module);

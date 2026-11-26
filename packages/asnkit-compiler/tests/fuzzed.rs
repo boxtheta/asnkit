@@ -64,8 +64,8 @@ fn numbers_with_zeros_before_them_are_an_error() {
 #[test]
 fn minus_zero_is_an_error() {
     // A named number of -0 was written as -1 - 0, which panicked. Zero
-    // is not written with a minus (X.680 19), and two named numbers are
-    // not of the same number (X.680 19.4): each is an error, and no
+    // is not written with a minus (X.680 19.2), and two named numbers are
+    // not of the same number (X.680 19.5): each is an error, and no
     // panic.
     for input in ["A ::= INTEGER { m(-0) }", "A ::= INTEGER { m(-0), n(0) }"] {
         let error = compile_to_asni(&module(input)).unwrap_err();

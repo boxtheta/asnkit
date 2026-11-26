@@ -136,7 +136,7 @@ impl Kind<'_> {
         }
     }
 
-    /// Whether its values have a size (X.680 51.5.1), which the compiler
+    /// Whether its values have a size (X.680 51.5.2), which the compiler
     /// can tell.
     fn is_sized(&self) -> bool {
         match self {
@@ -3094,10 +3094,10 @@ impl<'a> Values<'a> {
 
     /// Checks the named numbers of an INTEGER, the named bits of a BIT
     /// STRING and the items of an ENUMERATED: a number by reference is
-    /// one of an INTEGER (X.680 19.3, 20.2, 22.2), and of a bit is not
-    /// negative (X.680 22.2); no two have the same name (X.680 19.5,
-    /// 20.3, 22.5), nor two named numbers or named bits the same number
-    /// (X.680 19.4, 22.4).
+    /// one of an INTEGER (X.680 19.4, 20.2, 22.3), and of a bit is not
+    /// negative (X.680 22.3); no two have the same name (X.680 19.6,
+    /// 20.2, 22.5), nor two named numbers or named bits the same number
+    /// (X.680 19.5, 22.4).
     fn check_numbers(
         &self,
         type_: &Type,

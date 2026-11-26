@@ -1372,7 +1372,7 @@ fn named_number(i: &mut Input) -> R<NamedNumber> {
 
 /// Fails at a number of a named number or of an item that is zero
 /// written with a minus, as `-0`, which a `SignedNumber` is not (X.680
-/// 19, which an ENUMERATED takes in 20).
+/// 19.2, which an ENUMERATED takes in 20.2).
 fn minus_zero<T>(i: &mut Input, name: &str, offset: usize) -> R<T> {
     conversion_error_at(
         i,

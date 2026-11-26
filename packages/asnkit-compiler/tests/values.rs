@@ -264,7 +264,7 @@ fn a_number_by_reference_that_is_not_an_integer_is_an_error() {
 
 #[test]
 fn zero_written_with_a_minus_is_an_error() {
-    // Zero is not written with a minus (X.680 19), which -0 is, and it
+    // Zero is not written with a minus (X.680 19.2), which -0 is, and it
     // was taken for zero; -00 is a number with a zero before its other
     // digits too (12.8), which is told first.
     for (body, column) in [
