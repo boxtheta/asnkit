@@ -228,6 +228,10 @@ security fixes.
 
 ### Fixed
 
+- An object given as an actual parameter of a parameterized type, alone
+  or in a set, that the compiler does not read with its class, as one
+  with a setting of `INSTANCE OF`, was left as its text, and nothing was
+  told. It is a `NotRead`, once for each type assignment.
 - `asnkitcc convert`, and `asnkitcc schema` without `--any-defined-by`,
   compiled ASN.1 files and left out the warnings of the compiler. They
   print them as `compile` does.

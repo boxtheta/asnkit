@@ -444,7 +444,8 @@ And of what is valid ASN.1 that the compiler does not read, which is not
 a fault of the specification, and which `--quiet` leaves out:
 
 - `NotRead`: what in an information object, an object set or a class
-  the compiler does not read, as `EXCEPT` and `^` in object sets,
+  the compiler does not read, or an object given as an actual parameter
+  of a type, as `EXCEPT` and `^` in object sets,
   `TYPE-IDENTIFIER` and `ABSTRACT-SYNTAX`, what is imported from a
   module that is not given, anything parameterized or given actual
   parameters, information from objects (`e1.&code`), `INSTANCE OF`,

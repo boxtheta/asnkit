@@ -992,6 +992,52 @@ fn a_value_by_reference_is_judged_by_the_type_of_the_value_it_names() {
     );
 }
 
+/// An object given as an actual parameter of a parameterized type,
+/// alone or in a set, that the compiler does not read with its class,
+/// was left as its text, and nothing was told. It is told as not read,
+/// once for each type assignment.
+#[test]
+fn an_object_given_to_a_type_that_is_not_read_is_told() {
+    let input = module(
+        "C ::= CLASS { &id INTEGER UNIQUE, &T OPTIONAL } WITH SYNTAX { ID &id [TYPE &T] }\n\
+         o C ::= { ID 1 TYPE INTEGER }\n\
+         P {C:obj} ::= SEQUENCE { a INTEGER }\n\
+         PS {C:Set} ::= SEQUENCE { a INTEGER }\n\
+         Q ::= P { { ID 2 TYPE INSTANCE OF X } }\n\
+         R ::= SEQUENCE { a P { o }, b PS { { o | { ID 3 TYPE INSTANCE OF X } } }, \
+         c SEQUENCE OF P { { ID 4 TYPE INSTANCE OF X } } }",
+    );
+
+    assert_eq!(
+        told(&input),
+        [
+            (
+                "NotRead",
+                "Actual parameter 1 of 'P' in type 'Q' in module 'M' is not read: it has an \
+                 object that the compiler does not read with its class; the object is not \
+                 checked, nor what the type is made of it, at line 6, column 1."
+            ),
+            (
+                "NotRead",
+                "Actual parameter 1 of 'PS' in type 'R' in module 'M' is not read: it has an \
+                 object that the compiler does not read with its class; the object is not \
+                 checked, nor what the type is made of it, at line 7, column 1. One more thing \
+                 in it is not read, which is not told."
+            ),
+        ]
+        .map(|(kind, message)| (kind.to_string(), message.to_string()))
+    );
+
+    // An object the parser reads is not told of.
+    assert!(
+        warnings_of(&module(
+            "C ::= CLASS { &id INTEGER UNIQUE } WITH SYNTAX { ID &id }\n\
+         P {C:obj} ::= SEQUENCE { a INTEGER }\nQ ::= P { { ID 2 } }"
+        ))
+        .is_empty()
+    );
+}
+
 #[test]
 fn what_the_compiler_does_not_support_is_not_resolved_and_told_once() {
     let cases: Vec<(&str, &str, &[&str])> = vec![

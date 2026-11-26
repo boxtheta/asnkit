@@ -735,6 +735,9 @@ enum Item {
     Defaults(usize, usize),
     /// A class, of which only what is told of it is kept: module, class.
     Class(usize, usize),
+    /// A type assignment, of which only what is told of the objects given
+    /// as its actual parameters is kept: module, type.
+    Type(usize, usize),
 }
 
 struct Builder<'a> {
@@ -854,7 +857,7 @@ pub(crate) fn build(
             Item::Default(m, c, f) => {
                 builder.default(m, c, f)?;
             }
-            Item::Defaults(..) | Item::Class(..) => {}
+            Item::Defaults(..) | Item::Class(..) | Item::Type(..) => {}
         }
     }
 
@@ -897,6 +900,13 @@ pub(crate) fn build(
                     .or_insert(*id);
                 items.push(Item::ObjectSet(m, s));
             }
+        }
+
+        for t in 0..module.types.len() {
+            builder.telling(Item::Type(m, t), |builder| {
+                builder.objects_given_to_type(m, t)
+            });
+            items.push(Item::Type(m, t));
         }
     }
 
@@ -1588,7 +1598,7 @@ impl<'a> Builder<'a> {
                     _ => {}
                 }
             }
-            Item::Class(..) => {}
+            Item::Class(..) | Item::Type(..) => {}
             Item::Defaults(m, c) => names.extend(
                 self.infos[m][c]
                     .object_defaults
@@ -1747,6 +1757,7 @@ impl<'a> Builder<'a> {
             Item::Defaults(m, c) | Item::Class(m, c) => {
                 self.modules[m].object_classes[c].name.clone()
             }
+            Item::Type(m, t) => self.modules[m].types[t].name.clone(),
         };
         // The objects and sets on the way, which are what is written.
         let names: Vec<String> = way
@@ -1798,6 +1809,13 @@ impl<'a> Builder<'a> {
                 "refer to themselves",
                 m,
                 self.modules[m].object_classes[c].location,
+            ),
+            // Not in any order, as a type names no object.
+            Item::Type(m, t) => (
+                "Type",
+                "refers to itself",
+                m,
+                self.modules[m].types[t].location,
             ),
         };
 
@@ -3542,6 +3560,88 @@ impl<'a> Builder<'a> {
 
     // ------------------------------------------------------------------
     // Object sets
+
+    /// Tells, as not read, the objects given as actual parameters to
+    /// parameterized types in type assignment `t` of module `m`, alone
+    /// or in a set, that the parser could not read with their class, as
+    /// one with a setting in a form it does not read: what the type is
+    /// made of them is not checked.
+    fn objects_given_to_type(&mut self, m: usize, t: usize) {
+        fn unread<'t>(type_: &'t Type, found: &mut Vec<(&'t str, usize)>) {
+            if let (Body::Referenced(name), Some(parameters)) =
+                (&type_.body, &type_.common.actual_parameters)
+            {
+                for (index, parameter) in parameters.iter().enumerate() {
+                    let is_unread = match parameter {
+                        ast::Value::UnresolvedObject(_) => true,
+                        ast::Value::ObjectSet(members) => members
+                            .iter()
+                            .any(|member| matches!(member, ast::Value::UnresolvedObject(_))),
+                        _ => false,
+                    };
+
+                    if is_unread {
+                        found.push((name, index));
+                    }
+
+                    if let ast::Value::Type(inner) = parameter {
+                        unread(inner, found);
+                    }
+                }
+            }
+
+            match &type_.body {
+                Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+                    for item in items {
+                        let members: Vec<&MemberItem> = match item {
+                            MemberItem::Group(group) => group.iter().collect(),
+                            other => vec![other],
+                        };
+
+                        for member in members {
+                            if let MemberItem::Member(member) = member {
+                                unread(&member.type_, found);
+                            }
+                        }
+                    }
+                }
+                Body::SequenceOf(element, _) | Body::SetOf(element, _) => unread(element, found),
+                _ => {}
+            }
+        }
+
+        let modules = self.modules;
+        let assignment = &modules[m].types[t];
+        let mut found = Vec::new();
+
+        unread(&assignment.type_, &mut found);
+
+        if found.is_empty() {
+            return;
+        }
+
+        let context = Context::new(Context {
+            module: m,
+            location: assignment.location,
+            owner: format!("type '{}' in module '{}'", assignment.name, modules[m].name),
+            root: String::new(),
+        });
+
+        for (name, index) in found {
+            self.not_read(
+                &format!(
+                    "Actual parameter {} of '{name}' in {}",
+                    index + 1,
+                    context.owner
+                ),
+                "it has an object that the compiler does not read with its class",
+                "the object is not checked, nor what the type is made of it",
+                None,
+                String::new(),
+                &context,
+            );
+        }
+    }
 
     /// The object-set assignment `s` of module `m`, in its place.
     fn named_set(&mut self, m: usize, s: usize) -> Result<(), String> {
