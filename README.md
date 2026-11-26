@@ -458,9 +458,10 @@ a fault of the specification, and which `--quiet` leaves out:
 And of what meets a limit of the compiler, which a specification made
 to be slow meets, and is therefore not checked:
 
-- `LimitReached`: an object or an object set that meets a limit, as
-  objects in objects more than 64 levels deep, or more objects in all
-  the object sets than 1 048 576. The README of
+- `LimitReached`: an object, an object set or a value that meets a
+  limit, as objects in objects more than 64 levels deep, more objects
+  in all the object sets than 1 048 576, or values in values more than
+  256 levels deep. The README of
   [`asnkit-compiler`](packages/asnkit-compiler/README.md) lists the
   limits. Of each limit, the first five are told, and then how many
   more there are.

@@ -46,6 +46,9 @@ pub struct State {
     pub(crate) enumerations: Vec<Enumeration>,
     /// The dummy parameters of the assignment being parsed.
     dummies: Vec<String>,
+    /// Whether what is read is read again once all is parsed, where how
+    /// deep it is is told.
+    read_again: bool,
 }
 
 /// How deep types, constraints and values may be in one another. The
@@ -690,6 +693,45 @@ fn balanced_braces(i: &mut Input) -> R<()> {
     }
 }
 
+/// Where the text of a value in braces is nested deeper than `limit`, as
+/// it is read in one another (`data::convert_value_text()`): in a brace,
+/// and after each `name :` of a CHOICE before a value, of which those at
+/// each level of braces count until a comma. Quoted text is not looked
+/// into.
+pub(crate) fn too_deep(text: &str, limit: usize) -> Option<usize> {
+    let mut levels: Vec<usize> = Vec::new();
+    let mut nesting = 0usize;
+    let mut quote: Option<char> = None;
+
+    for (at, c) in text.char_indices() {
+        if let Some(open) = quote {
+            if c == open {
+                quote = None;
+            }
+
+            continue;
+        }
+
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '{' => {
+                levels.push(nesting);
+                nesting += 1;
+            }
+            ':' => nesting += 1,
+            ',' => nesting = levels.last().map_or(0, |base| base + 1),
+            '}' => nesting = levels.pop().unwrap_or(0),
+            _ => {}
+        }
+
+        if nesting > limit {
+            return Some(at);
+        }
+    }
+
+    None
+}
+
 /// A list of identifiers in braces, as of the bits of a bit string value.
 fn identifier_list(i: &mut Input) -> R<Vec<String>> {
     lit(i, "{")?;
@@ -854,6 +896,23 @@ fn value_tokens_inner(i: &mut Input) -> R<ValueTokens> {
 
             i.reset(&checkpoint);
             balanced_braces(i)?;
+
+            // What is in it is read in one another, as deep as it goes.
+            let text = text_since(i, offset);
+
+            if !i.state.read_again
+                && let Some(at) = too_deep(&text, DEPTH.saturating_sub(i.state.depth))
+            {
+                let at = offset + at;
+
+                return conversion_error_at(
+                    i,
+                    format!(
+                        "Types, constraints and values are nested more than {DEPTH} levels deep"
+                    ),
+                    at,
+                );
+            }
 
             Ok(simple(Tok::Brace))
         }
@@ -2742,13 +2801,17 @@ fn subtype_element(i: &mut Input) -> R<RawElement> {
     let checkpoint = i.checkpoint();
 
     if let Ok(tokens) = value_tokens(i) {
-        if !tokens.second_is_colon {
-            return Ok(match tokens.first {
-                Tok::Brace => RawElement::Braced,
-                Tok::Null => RawElement::Null,
-                _ => RawElement::Single(convert_number(tok_data(&tokens.first))),
-            });
+        // A value of a CHOICE, or of an open type, is a single value too
+        // (X.680 51.2), which is not read further, as one in braces.
+        if tokens.second_is_colon {
+            return Ok(RawElement::Braced);
         }
+
+        return Ok(match tokens.first {
+            Tok::Brace => RawElement::Braced,
+            Tok::Null => RawElement::Null,
+            _ => RawElement::Single(convert_number(tok_data(&tokens.first))),
+        });
     }
 
     i.reset(&checkpoint);
@@ -3314,10 +3377,13 @@ fn class_field(i: &mut Input, class: &str) -> R<ObjectClassField> {
             }
         } else {
             // A value, or an object of a class not known yet, which is
-            // read again with it.
-            let tokens = commit(value_tokens(i))?;
+            // read again with it, and its depth told then.
+            let read_again = std::mem::replace(&mut i.state.read_again, true);
+            let tokens = value_tokens(i);
 
-            setting_value(&tokens)
+            i.state.read_again = read_again;
+
+            setting_value(&commit(tokens)?)
         });
     }
 

@@ -454,8 +454,7 @@ fn a_value_outside_a_constraint_told_in_full_is_an_error() {
 fn a_value_that_may_be_of_its_type_compiles() {
     for body in [
         // SIZE of the types that are strings.
-        "T ::= UTCTime (SIZE (13))\nU ::= GeneralizedTime (SIZE (15))\n\
-         V ::= CHARACTER STRING (SIZE (1..4))",
+        "V ::= CHARACTER STRING (SIZE (1..4))\nW ::= ObjectDescriptor (SIZE (1..4))",
         // A real number of a REAL, and an integer, which is one too
         // (X.680 21.6).
         "r REAL ::= 1.5\ns REAL ::= 5\nt REAL ::= 0\nu REAL ::= -0.0\n\
@@ -489,6 +488,16 @@ fn a_value_that_may_be_of_its_type_compiles() {
         // kind.
         "x INTEGER (0..9) ::= 3\nS ::= SEQUENCE { a INTEGER (0..5) DEFAULT x }",
         "x IA5String ::= \"ab\"\nS ::= SEQUENCE { a VisibleString DEFAULT x }",
+        // An OBJECT IDENTIFIER of two components, the first a name, in
+        // another value, where it is read as `{ name value }` of a
+        // SEQUENCE is (X.680 32.3): in a SEQUENCE, a SEQUENCE OF, a CHOICE,
+        // a DEFAULT and a setting.
+        "id-a OBJECT IDENTIFIER ::= { 1 2 }\nS ::= SEQUENCE { algorithm OBJECT IDENTIFIER }\n\
+         s S ::= { algorithm { id-a 3 } }\nT ::= SEQUENCE { alg S DEFAULT { algorithm { id-a 3 } } }",
+        "P ::= SEQUENCE OF OBJECT IDENTIFIER\np P ::= { { iso 3 }, { 1 2 3 } }",
+        "C ::= CHOICE { o OBJECT IDENTIFIER, n NULL }\nc C ::= o : { iso 3 }",
+        "S ::= SEQUENCE { algorithm OBJECT IDENTIFIER }\nC ::= CLASS { &ai S }\n\
+         o C ::= { &ai { algorithm { iso 3 } } }",
         // An open type takes any value.
         "C ::= CLASS { &Type }\nS ::= SEQUENCE { a C.&Type DEFAULT 5 }",
     ] {
@@ -663,5 +672,111 @@ fn items_of_an_enumeration_with_the_same_number_or_out_of_order_are_an_error() {
         ),
     ] {
         assert_eq!(error_of(&format!("{values}{body}")), expected, "{body}");
+    }
+}
+
+/// Which forms of constraint each type may have, as Tables 11 and 12 of
+/// X.680 51.1 (02/2021) tell, form by form and type by type: a form a
+/// type may not have is refused with an error that says so, and one it
+/// may have is not. A range of the time types is a duration range, a
+/// time point range or a recurrence range (51.11 to 51.13); of a
+/// restricted character string type, it is only in its FROM (51.4.2).
+#[test]
+fn the_forms_of_constraint_of_each_type_are_those_of_x680_51() {
+    // Of each type: a single value, and the forms it may have, in the
+    // order of the columns of Table 11: S contained subtype, R value
+    // range, Z size, F permitted alphabet, I inner subtyping, P pattern.
+    let types: [(&str, &str, &str); 24] = [
+        ("BOOLEAN", "TRUE", "S"),
+        ("INTEGER", "1", "SR"),
+        ("ENUMERATED { a, b }", "", "S"),
+        ("REAL", "1.5", "SRI"),
+        ("BIT STRING", "'01'B", "SZ"),
+        ("OCTET STRING", "'01'H", "SZ"),
+        ("NULL", "NULL", "S"),
+        ("OBJECT IDENTIFIER", "{ 1 2 }", "S"),
+        ("IA5String", "\"a\"", "SZFP"),
+        ("TeletexString", "\"a\"", "SZFP"),
+        ("UTCTime", "\"0101010000Z\"", "S"),
+        ("GeneralizedTime", "\"20010101000000Z\"", "S"),
+        ("ObjectDescriptor", "\"a\"", "SZF"),
+        ("DATE", "\"2000-01-01\"", "SR"),
+        ("TIME-OF-DAY", "\"00:00:00\"", "SR"),
+        ("DATE-TIME", "\"2000-01-01T00:00:00\"", "SR"),
+        ("DURATION", "\"PT1S\"", "SRI"),
+        ("SEQUENCE { a INTEGER }", "{ a 1 }", "SI"),
+        ("SET { a INTEGER }", "{ a 1 }", "SI"),
+        ("CHOICE { a INTEGER }", "a : 1", "SI"),
+        ("SEQUENCE OF INTEGER", "{ 1 }", "SZI"),
+        ("SET OF INTEGER", "{ 1 }", "SZI"),
+        ("EXTERNAL", "", "I"),
+        ("CHARACTER STRING", "", "ZI"),
+    ];
+    // Each form, as its column, and a constraint of it.
+    let forms: [(char, &str, &str); 6] = [
+        ('S', "a contained subtype", "(INCLUDES B)"),
+        ('R', "a range of values", "(1..2)"),
+        ('Z', "SIZE", "(SIZE (1))"),
+        ('F', "FROM", "(FROM (\"a\"))"),
+        ('I', "WITH COMPONENTS", "(WITH COMPONENTS { ..., a (1) })"),
+        ('P', "PATTERN", "(PATTERN \"a\")"),
+    ];
+
+    for (type_, value, columns) in types {
+        // A single value, which every type of the table has.
+        if !value.is_empty() {
+            compiles(&format!("B ::= {type_}\nT ::= B ({value})"));
+        }
+
+        for (column, name, constraint) in forms {
+            // The types of one inner type have WITH COMPONENT.
+            let (name, constraint) = match (column, type_.contains(" OF ")) {
+                ('I', true) => ("WITH COMPONENT", "(WITH COMPONENT (1))"),
+                _ => (name, constraint),
+            };
+            let body = format!("B ::= {type_}\nT ::= B {constraint}");
+            let refused = format!(
+                "which a constraint of 'B' ({}) can not have",
+                base_name(type_)
+            );
+
+            match compile(&module(&body)) {
+                Err(error) if error.message.contains(&refused) => {
+                    assert!(!columns.contains(column), "{body}: {error}");
+                    assert!(
+                        error.message.contains(&format!("has {name}")),
+                        "{body}: {error}"
+                    );
+                }
+                other => assert!(
+                    columns.contains(column),
+                    "{body}: {name} is refused by Table 11 or 12, and is {other:?}"
+                ),
+            }
+        }
+    }
+
+    // A range in the FROM of the seven types of note a) of Table 11, and
+    // not of the others.
+    compiles("T ::= IA5String (FROM (\"a\"..\"z\"))");
+    compiles("T ::= UTF8String (FROM (\"a\"..\"z\"))");
+    assert_eq!(
+        error_of("T ::= TeletexString (FROM (\"a\"..\"z\"))"),
+        "The constraint of 'T' in module 'M' has a range of values in FROM, which a constraint \
+         of TeletexString can not have"
+    );
+    // The time point ranges of the examples of X.680 51.12.
+    compiles(
+        "T ::= TIME-OF-DAY (\"00:00:00\"..\"09:00:00\")\nD ::= DATE (\"2000-01-01\"..\"2020-12-31\")",
+    );
+}
+
+/// The name of a built-in type as a message tells it.
+fn base_name(type_: &str) -> &str {
+    match type_.split_once(' ') {
+        Some(("SEQUENCE", rest)) if rest.starts_with("OF") => "SEQUENCE OF",
+        Some(("SET", rest)) if rest.starts_with("OF") => "SET OF",
+        Some((first, _)) if ["SEQUENCE", "SET", "CHOICE", "ENUMERATED"].contains(&first) => first,
+        _ => type_,
     }
 }

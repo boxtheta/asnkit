@@ -23,7 +23,7 @@ fn module(body: &str) -> Input {
 /// build with no optimization.
 fn compiled(input: Input) -> (Vec<Warning>, InformationObjects) {
     std::thread::Builder::new()
-        .stack_size(64 << 20)
+        .stack_size(2 << 20)
         .spawn(move || {
             let warnings = compile_to_asni_with_warnings(&input, &CompileOptions::default())
                 .unwrap()
@@ -272,7 +272,7 @@ fn references_are_followed_however_many_there_are() {
         };
         let input = Input::String(text.replace("\nEND\n", &format!("\n{more}\nEND\n")));
         let error = std::thread::Builder::new()
-            .stack_size(64 << 20)
+            .stack_size(2 << 20)
             .spawn(move || compile(&input).unwrap_err().message)
             .unwrap()
             .join()
@@ -327,4 +327,189 @@ fn the_places_tried_as_the_end_of_a_setting_are_told_when_spent() {
     );
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(!view.object("M", "a").unwrap().is_resolved());
+}
+
+/// `compile()` of `body` on a thread of 2 MiB of stack, which is what a
+/// caller of the library may give it.
+fn on_small_stack(body: String) -> Result<Vec<Warning>, String> {
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            compile_to_asni_with_warnings(&module(&body), &CompileOptions::default())
+                .map(|compiled| compiled.warnings)
+                .map_err(|error| error.message)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// A value in itself, directly or through others, in braces or by
+/// reference, through a type or a named number, is an error that says so:
+/// each overflowed the stack in a tenth of a second.
+#[test]
+fn a_value_in_itself_is_an_error_and_no_crash() {
+    for (body, expected) in [
+        (
+            "c INTEGER { k(c) } ::= k",
+            "Value 'c' in module 'M' is defined by itself, through 'k', and is not a value",
+        ),
+        (
+            "S ::= SEQUENCE OF S\na S ::= { a }",
+            "Value 'a' in module 'M' is { a }, which has 'a', which is defined by itself, and is \
+             not a value",
+        ),
+        (
+            "S ::= SEQUENCE { x S OPTIONAL, y S DEFAULT a }\na S ::= { x b }\nb S ::= { x a }",
+            "The default of 'S.y' in module 'M' is 'a' ({ x b }), which has 'b' ({ x a }) for 'x', \
+             which has 'a' for 'x', which is defined by itself, and is not a value",
+        ),
+    ] {
+        let error = on_small_stack(body.to_string()).unwrap_err();
+
+        assert!(error.starts_with(expected), "{body}: {error}");
+    }
+
+    // A named number defined by a value of its own type, which names it.
+    let error = on_small_stack("T ::= INTEGER { k(t) }\nt T ::= k".to_string()).unwrap_err();
+
+    assert!(error.contains("'t'"), "{error}");
+
+    // A way of 30 000 values that each name the next, the last the first.
+    let body: String = (0..30_000)
+        .map(|at| format!("v{at} INTEGER ::= v{}\n", (at + 1) % 30_000))
+        .collect();
+
+    assert_eq!(
+        on_small_stack(body)
+            .unwrap_err()
+            .split(", at line")
+            .next()
+            .unwrap(),
+        "Value 'v0' in module 'M' is defined by itself, through 'v1', 'v2', 'v3', 'v4', 'v5' and \
+         29994 more, and is not a value"
+    );
+}
+
+/// Long ways of values and types are followed without going deeper, on
+/// a small stack: values that each name the next, in their value or in
+/// a constraint of their type, and types that each name the next. Each
+/// overflowed the stack, or took minutes.
+#[test]
+fn long_ways_of_values_are_followed_on_a_small_stack() {
+    let count = 50_000;
+    let ways = [
+        |at: usize| format!("v{at} INTEGER (0..v{}) ::= 0\n", at + 1),
+        |at: usize| format!("v{at} INTEGER ::= v{}\n", at + 1),
+        |at: usize| format!("v{at} INTEGER {{ k(v{}) }} ::= 0\n", at + 1),
+    ];
+
+    for way in ways {
+        let mut body: String = (0..count).map(way).collect();
+
+        body.push_str(&format!(
+            "v{count} INTEGER ::= 1\nS ::= SEQUENCE {{ a INTEGER DEFAULT v0 }}"
+        ));
+
+        assert_eq!(on_small_stack(body), Ok(Vec::new()));
+    }
+}
+
+/// A value nested in braces deeper than the parser reads is an error
+/// that names the limit, as a type or a constraint is: one of 600 levels
+/// compiled, and one of 20 000 overflowed the stack. In a value
+/// assignment, a default and a setting alike.
+#[test]
+fn a_value_nested_too_deep_is_an_error_that_names_the_limit() {
+    let types = "T ::= SEQUENCE { a T OPTIONAL }\nL ::= SEQUENCE OF L\n\
+                 C ::= CLASS { &v L }\n";
+
+    for depth in [65, 600, 20_000] {
+        let sequence = "{ a ".repeat(depth) + "{ }" + &" }".repeat(depth);
+        let list = "{ ".repeat(depth) + &" }".repeat(depth);
+
+        for value in [
+            format!("x T ::= {sequence}"),
+            format!("S ::= SEQUENCE {{ m L DEFAULT {list} }}"),
+        ] {
+            let error = on_small_stack(format!("{types}{value}")).unwrap_err();
+
+            assert!(
+                error.starts_with(
+                    "Types, constraints and values are nested more than 64 levels deep"
+                ),
+                "{depth}: {error}"
+            );
+        }
+
+        // An object with such a setting is not read, as one with objects
+        // nested too deep in it is not, which is told.
+        let warnings = on_small_stack(format!("{types}o C ::= {{ &v {list} }}")).unwrap();
+
+        assert!(
+            warnings.iter().any(|warning| warning.kind == "LimitReached"
+                && warning
+                    .message
+                    .contains("read nested 64 levels deep at most")),
+            "{depth}: {warnings:?}"
+        );
+    }
+
+    // Within the limit, it is read.
+    let sequence = "{ a ".repeat(50) + "{ }" + &" }".repeat(50);
+
+    assert!(on_small_stack(format!("{types}x T ::= {sequence}")).is_ok());
+}
+
+/// A value in values by reference, each in braces in the one before,
+/// deeper than the check follows, is not checked, and that is told.
+#[test]
+fn values_in_values_deeper_than_checked_are_told() {
+    let count = 300;
+    let mut body = String::from("L ::= SEQUENCE OF L\n");
+
+    for at in 0..count {
+        body.push_str(&format!("v{at} L ::= {{ v{} }}\n", at + 1));
+    }
+
+    body.push_str(&format!("v{count} L ::= {{ }}"));
+
+    let warnings: Vec<Warning> = on_small_stack(body)
+        .unwrap()
+        .into_iter()
+        .filter(|warning| warning.kind == "LimitReached")
+        .collect();
+
+    // Five are told, and then how many more there are.
+    assert_eq!(warnings.len(), 6, "{warnings:?}");
+    assert!(
+        warnings[5].message.ends_with(
+            "more values meet a limit of the compiler, which are not told: values in values, in \
+             braces and by reference, are followed 256 levels deep at most."
+        ),
+        "{}",
+        warnings[5].message
+    );
+    assert!(
+        warnings[0].message.starts_with(
+            "Value 'v0' in module 'M' meets a limit of the compiler: values in values, in braces \
+             and by reference, are followed 256 levels deep at most; it is not checked further"
+        ),
+        "{}",
+        warnings[0].message
+    );
+}
+
+/// A message quotes as much of a value as a line holds, and tells how
+/// much more there is: it had all 500 000 numbers of a value, 1.5 MB.
+#[test]
+fn a_message_quotes_a_value_in_part() {
+    let numbers = vec!["1"; 500_000].join(", ");
+    let error = on_small_stack(format!(
+        "T ::= SEQUENCE OF INTEGER\nx T ::= {{ {numbers}, TRUE }}"
+    ))
+    .unwrap_err();
+
+    assert!(error.len() < 400, "{} bytes", error.len());
+    assert!(error.contains("... and 499961 more }"), "{error}");
 }

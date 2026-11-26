@@ -42,7 +42,10 @@
 //!   are not told apart within the depth are taken for two that may be
 //!   the same.
 //! - Types, values and objects are read nested 64 levels deep, as the
-//!   parser reads them. An object with what is deeper in it is not read.
+//!   parser reads them: a value deeper is an error of the parser, and an
+//!   object with what is deeper in it is not read.
+//! - Values in values, in braces and by reference, are checked 256
+//!   levels deep (`values.rs`).
 //! - The object sets of a specification, with the objects of the sets in
 //!   them, have 1 048 576 objects in all at most. A set that would have
 //!   more has those it had before, and the values of its `UNIQUE` fields
@@ -77,7 +80,7 @@ use crate::compile::{Compiler, capitalize, cycles};
 
 use crate::grammar::{ClassReads, Classes, DEPTH, Reader, STOPS_TRIED, read_object, read_text};
 use crate::lookup::{Found, Section};
-use crate::values::{Kind, Problem, Typed, Values, notation};
+use crate::values::{Kind, Problem, Typed, VALUE_DEPTH, Values, notation};
 use serde_json::Value as Json;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -91,7 +94,7 @@ const UNKNOWN_TYPE: &str = "UnknownType";
 const SETTING_OF_WRONG_KIND: &str = "SettingOfWrongKind";
 const MISSING_SETTING: &str = "MissingSetting";
 const UNKNOWN_OBJECT: &str = "UnknownObject";
-const LIMIT_REACHED: &str = "LimitReached";
+pub(crate) const LIMIT_REACHED: &str = "LimitReached";
 /// The kind of the warnings of what is valid ASN.1 that the compiler does
 /// not read, which is not wrong.
 pub(crate) const NOT_READ: &str = "NotRead";
@@ -640,6 +643,8 @@ enum Limit {
     Nesting,
     /// `STOPS_TRIED`, of the places a setting the reader skips may end.
     Stops,
+    /// `VALUE_DEPTH`, of values in values that are checked.
+    Values,
 }
 
 impl Limit {
@@ -661,6 +666,10 @@ impl Limit {
             Limit::Nesting => {
                 format!("types, values and objects are read nested {DEPTH} levels deep at most")
             }
+            Limit::Values => format!(
+                "values in values, in braces and by reference, are checked {VALUE_DEPTH} levels \
+                 deep at most"
+            ),
             Limit::Stops => format!(
                 "a setting in a form the compiler does not read is tried to end at {STOPS_TRIED} \
                  places at most, in an object"
@@ -2723,6 +2732,18 @@ impl<'a> Builder<'a> {
                     }
                     Err(Problem::Imported(why, from)) => {
                         skipped(self, problems, &why, Some(&from), why.clone())
+                    }
+                    Err(Problem::Limit(_)) => {
+                        let unresolved = self.limit_met(
+                            Limit::Values,
+                            "its value is not checked",
+                            format!("setting '{field_name}': its value is too deep to be checked"),
+                            context,
+                        );
+
+                        problems.push(unresolved);
+
+                        Ok((Setting::Unresolved(value.clone()), meta))
                     }
                 }
             }

@@ -24,6 +24,7 @@
 //! of a root that is not extensible, of the type and of the types it
 //! refers to. Any other constraint is not looked at.
 
+use crate::Warning;
 use crate::ast::{
     self, Body, Constraint, Element, ElementSet, EnumItem, MemberItem, Module, NamedNumber, Type,
     Value,
@@ -47,6 +48,8 @@ pub(crate) enum Problem {
     /// A name in it, or in its type, is imported from the module told,
     /// which is not given; the reason is told first.
     Imported(String, String),
+    /// It meets a limit of the compiler, which is told.
+    Limit(String),
 }
 
 /// A value of a type, with values by reference followed.
@@ -203,6 +206,47 @@ impl Ints {
         Ints(vec![(Some(number.clone()), Some(number))])
     }
 
+    /// The same integers as ranges in order, none of which overlap or
+    /// touch, so that a set has no more ranges than bounds were written.
+    fn normalised(mut ranges: Vec<(Option<BigInt>, Option<BigInt>)>) -> Ints {
+        ranges.retain(|(lower, upper)| match (lower, upper) {
+            (Some(lower), Some(upper)) => lower <= upper,
+            _ => true,
+        });
+        // No lower bound sorts first.
+        ranges.sort_by(|(a, _), (b, _)| match (a, b) {
+            (None, None) => std::cmp::Ordering::Equal,
+            (None, Some(_)) => std::cmp::Ordering::Less,
+            (Some(_), None) => std::cmp::Ordering::Greater,
+            (Some(a), Some(b)) => a.cmp(b),
+        });
+
+        let mut merged: Vec<(Option<BigInt>, Option<BigInt>)> = Vec::with_capacity(ranges.len());
+
+        for (lower, upper) in ranges {
+            if let Some((_, last_upper)) = merged.last_mut() {
+                // The last has no upper bound, or reaches this one.
+                let touches = match (&*last_upper, &lower) {
+                    (None, _) | (_, None) => true,
+                    (Some(last), Some(lower)) => lower <= &(last + 1),
+                };
+
+                if touches {
+                    *last_upper = match (last_upper.take(), upper) {
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                        _ => None,
+                    };
+
+                    continue;
+                }
+            }
+
+            merged.push((lower, upper));
+        }
+
+        Ints(merged)
+    }
+
     fn contains(&self, number: &BigInt) -> bool {
         self.0.iter().any(|(lower, upper)| {
             lower.as_ref().is_none_or(|lower| lower <= number)
@@ -210,43 +254,42 @@ impl Ints {
         })
     }
 
-    fn union(mut self, other: Ints) -> Ints {
-        self.0.extend(other.0);
-
-        self
-    }
-
+    /// The integers of both: of two sets in order, in a pass over each.
     fn intersection(&self, other: &Ints) -> Ints {
         let mut ranges = Vec::new();
+        let (mut a, mut b) = (0, 0);
 
-        for (a_lower, a_upper) in &self.0 {
-            for (b_lower, b_upper) in &other.0 {
-                let lower = match (a_lower, b_lower) {
-                    (Some(a), Some(b)) => Some(a.max(b).clone()),
-                    (a, b) => a.clone().or(b.clone()),
-                };
-                let upper = match (a_upper, b_upper) {
-                    (Some(a), Some(b)) => Some(a.min(b).clone()),
-                    (a, b) => a.clone().or(b.clone()),
-                };
+        while a < self.0.len() && b < other.0.len() {
+            let (a_lower, a_upper) = &self.0[a];
+            let (b_lower, b_upper) = &other.0[b];
+            let lower = match (a_lower, b_lower) {
+                (Some(x), Some(y)) => Some(x.max(y).clone()),
+                (x, y) => x.clone().or(y.clone()),
+            };
+            let upper = match (a_upper, b_upper) {
+                (Some(x), Some(y)) => Some(x.min(y).clone()),
+                (x, y) => x.clone().or(y.clone()),
+            };
 
-                if let (Some(lower), Some(upper)) = (&lower, &upper)
-                    && lower > upper
-                {
-                    continue;
-                }
+            ranges.push((lower, upper));
 
-                ranges.push((lower, upper));
+            // The one that ends first is done with.
+            match (a_upper, b_upper) {
+                (None, None) => break,
+                (None, _) => b += 1,
+                (_, None) => a += 1,
+                (Some(x), Some(y)) if x <= y => a += 1,
+                _ => b += 1,
             }
         }
 
-        Ints(ranges)
+        Ints::normalised(ranges)
     }
 }
 
 /// A single value of a constraint, as a value of its type is compared
 /// with it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Single {
     Boolean(bool),
     Text(String),
@@ -276,6 +319,14 @@ pub(crate) struct Chain<'a> {
     pub(crate) kind: Kind<'a>,
     module: usize,
     sure: Sure,
+}
+
+/// Where a way of integers ends: at a number, at a name passed already on
+/// it, with the names on it, or where the compiler can not tell.
+enum Walk {
+    Number(BigInt),
+    Cycle(Vec<String>),
+    Unknown,
 }
 
 /// A step from a type to the one it is.
@@ -308,22 +359,51 @@ pub(crate) fn notation(value: &Value) -> String {
             )
         })
     };
+    // Items in braces, as many as `QUOTED` characters hold, and how many
+    // more there are.
+    let braced = |items: Vec<String>, total: usize, separator: &str| {
+        let mut text = String::from("{ ");
+        let mut told = 0;
+
+        for item in items {
+            if told > 0 && text.len() + item.len() > QUOTED {
+                break;
+            }
+
+            if told > 0 {
+                text.push_str(separator);
+            }
+
+            text.push_str(&item);
+            told += 1;
+        }
+
+        if told < total {
+            text.push_str(&format!("{separator}... and {} more", total - told));
+        }
+
+        text.push_str(" }");
+        text
+    };
+    // Of many items, the first that may be told: what is not is not
+    // written either.
+    let first = |items: &[Value]| items.len().min(QUOTED / 2);
 
     match value {
         Value::Number(number) => number.to_string(),
         Value::Bool(true) => "TRUE".to_string(),
         Value::Bool(false) => "FALSE".to_string(),
-        Value::Str(text) => format!("\"{}\"", text.replace('"', "\"\"")),
+        Value::Str(text) => quoted_text(text),
         Value::Identifier(name) => name.clone(),
-        Value::BinaryString(bits) => format!("'{bits}'B"),
-        Value::HexString(digits) => format!("'{}'H", digits.to_uppercase()),
+        Value::BinaryString(bits) => format!("'{}'B", shortened(bits)),
+        Value::HexString(digits) => format!("'{}'H", shortened(&digits.to_uppercase())),
         Value::Null => "NULL".to_string(),
         Value::PlusInfinity => "PLUS-INFINITY".to_string(),
         Value::MinusInfinity => "MINUS-INFINITY".to_string(),
         Value::NotANumber => "NOT-A-NUMBER".to_string(),
         Value::List(items) if items.is_empty() => "{ }".to_string(),
         Value::List(items) if components(items) => {
-            let items: Vec<String> = items
+            let told: Vec<String> = items[..first(items)]
                 .iter()
                 .map(|item| match item {
                     Value::NamedValue(name, number) => format!("{name}({})", notation(number)),
@@ -331,55 +411,142 @@ pub(crate) fn notation(value: &Value) -> String {
                 })
                 .collect();
 
-            format!("{{ {} }}", items.join(" "))
+            braced(told, items.len(), " ")
         }
         Value::List(items) => {
-            let items: Vec<String> = items.iter().map(notation).collect();
+            let told: Vec<String> = items[..first(items)].iter().map(notation).collect();
 
-            format!("{{ {} }}", items.join(", "))
+            braced(told, items.len(), ", ")
         }
         Value::NamedValue(name, value) => format!("{name} : {}", notation(value)),
         Value::SequenceValue(members) => {
-            let members: Vec<String> = members
+            let shown = members.len().min(QUOTED / 2);
+            let told: Vec<String> = members[..shown]
                 .iter()
                 .map(|(name, value)| format!("{name} {}", notation(value)))
                 .collect();
 
-            format!("{{ {} }}", members.join(", "))
+            braced(told, members.len(), ", ")
         }
         _ => "a value".to_string(),
+    }
+}
+
+/// How many characters of a value a message quotes, about: what is
+/// beyond is told by how much there is.
+const QUOTED: usize = 120;
+
+/// A text as a value is written, quoted, of `QUOTED` characters at most.
+fn quoted_text(text: &str) -> String {
+    format!("\"{}\"", shortened(&text.replace('"', "\"\"")))
+}
+
+/// The first `QUOTED` characters of a text, and how many more there are.
+fn shortened(text: &str) -> String {
+    let count = text.chars().count();
+
+    match count > QUOTED {
+        true => format!(
+            "{}... and {} more characters",
+            text.chars().take(QUOTED).collect::<String>(),
+            count - QUOTED
+        ),
+        false => text.to_string(),
     }
 }
 
 /// A value by reference that is defined by itself, through the values
 /// told, which is not a value.
 pub(crate) fn defined_by_itself(way: &[String]) -> Problem {
-    // The last is one before it again.
-    let names: Vec<String> = way[1..way.len() - 1]
-        .iter()
-        .map(|name| format!("'{name}'"))
-        .collect();
-    let through = match names.as_slice() {
-        [] => String::new(),
-        [one] => format!(", through {one}"),
-        [first @ .., last] => format!(", through {} and {last}", first.join(", ")),
+    // The last is one before it again, or one being resolved.
+    let through = match way.len() {
+        0..=2 => &[][..],
+        len => &way[1..len - 1],
+    };
+    let through = match listed(through) {
+        listed if listed.is_empty() => String::new(),
+        listed => format!(", through {listed}"),
     };
 
     Problem::NotOfType(
         format!("'{}'", way[0]),
-        format!("is defined by itself{through}, and is not a value"),
+        format!("{DEFINED_BY_ITSELF}{through}, and is not a value"),
     )
 }
 
-/// A problem of a value told with the value by reference it was written
-/// as, if any.
-fn as_written(problem: Problem, first: Option<&str>) -> Problem {
-    match (problem, first) {
-        (Problem::NotOfType(value, why), Some(first)) if value != format!("'{first}'") => {
-            Problem::NotOfType(format!("'{first}' ({value})"), why)
-        }
-        (problem, _) => problem,
+/// The problem of the value at `start` of a cycle of values that each
+/// name the next, the last naming the first: it is defined by itself,
+/// through the others, of which the first are told.
+fn cycle_problem(cycle: &[String], start: usize) -> Problem {
+    let others: Vec<String> = (1..cycle.len())
+        .take(LISTED + 1)
+        .map(|k| cycle[(start + k) % cycle.len()].clone())
+        .collect();
+    let through = match cycle.len() > LISTED + 1 {
+        true => format!(
+            ", through {} and {} more",
+            listed(&others[..LISTED]).replace(" and ", ", "),
+            cycle.len() - 1 - LISTED
+        ),
+        false if others.is_empty() => String::new(),
+        false => format!(", through {}", listed(&others)),
+    };
+
+    Problem::NotOfType(
+        format!("'{}'", cycle[start]),
+        format!("{DEFINED_BY_ITSELF}{through}, and is not a value"),
+    )
+}
+
+/// How a message tells that a value is defined by itself.
+const DEFINED_BY_ITSELF: &str = "is defined by itself";
+
+/// How many warnings of a limit are told; of the others, how many.
+const SHOWN: usize = 5;
+
+/// How many names a message lists, before it tells how many more there
+/// are.
+const LISTED: usize = 5;
+
+/// Names, quoted, as a message lists them: the first `LISTED`, and how
+/// many more there are.
+fn listed(names: &[String]) -> String {
+    let quoted: Vec<String> = names
+        .iter()
+        .take(LISTED)
+        .map(|name| format!("'{name}'"))
+        .collect();
+
+    match (quoted.as_slice(), names.len() > LISTED) {
+        ([], _) => String::new(),
+        (_, true) => format!("{} and {} more", quoted.join(", "), names.len() - LISTED),
+        ([one], false) => one.clone(),
+        ([first @ .., last], false) => format!("{} and {last}", first.join(", ")),
     }
+}
+
+/// A problem of a value told with the value by reference it was written
+/// as, if any: `'x' (1.5)` for a value `x` of which the value is 1.5,
+/// however many values are on the way to it, told once.
+fn as_written(problem: Problem, first: Option<&str>) -> Problem {
+    let (Problem::NotOfType(value, why), Some(first)) = (&problem, first) else {
+        return problem;
+    };
+
+    if why.starts_with(DEFINED_BY_ITSELF) || *value == format!("'{first}'") {
+        return problem;
+    }
+
+    // What the value that was named is, as told already.
+    let value = match value
+        .strip_prefix('\'')
+        .and_then(|rest| rest.split_once("' ("))
+    {
+        Some((_, inner)) if value.ends_with(')') => inner[..inner.len() - 1].to_string(),
+        _ => value.clone(),
+    };
+
+    Problem::NotOfType(format!("'{first}' ({value})"), why.clone())
 }
 
 /// The type of a type as a message tells it: its name, and the built-in
@@ -410,7 +577,39 @@ pub(crate) struct Values<'a> {
     /// The types being followed, of which what is in them is not
     /// followed again.
     following: RefCell<HashSet<(usize, usize)>>,
+    /// The kinds of the types followed already, as `chains`.
+    kinds: RefCell<HashMap<(usize, usize), Option<KindAt<'a>>>>,
+    /// The value assignments resolved already, each as a value of its
+    /// own type, by module and place.
+    assigned: RefCell<HashMap<(usize, usize), Assigned<'a>>>,
+    /// The value assignments being resolved, of which one met again is
+    /// defined by itself.
+    resolving: RefCell<HashSet<(usize, usize)>>,
+    /// How many values, in braces and by reference, are being resolved in
+    /// one another.
+    depth: std::cell::Cell<usize>,
+    /// The warnings of the check, and what each was told once for: its
+    /// kind and the assignment.
+    told: RefCell<Vec<Warning>>,
+    told_once: RefCell<HashSet<(&'static str, String)>>,
+    /// How many values met a limit, and what it is.
+    limits: RefCell<(usize, String)>,
+    /// How many steps the check has taken: a value on a way of values, a
+    /// value read as written, a named number or an item checked. Each is
+    /// taken once, which the tests count.
+    steps: std::cell::Cell<usize>,
 }
+
+/// The kind of a type, and the module its parts are found in.
+type KindAt<'a> = (Kind<'a>, usize);
+
+/// A value assignment as a value of its own type, with the type, as
+/// `Values::assigned()` gives it.
+type Assigned<'a> = Result<(Typed, Rc<Chain<'a>>, String), Problem>;
+
+/// How many values, in braces or by reference, are resolved in one
+/// another at most: deeper values are not checked, and that is told.
+pub(crate) const VALUE_DEPTH: usize = 256;
 
 /// The dummy parameters of a parameterized assignment, which are not
 /// followed: the module it is in, and their names.
@@ -423,6 +622,14 @@ impl<'a> Values<'a> {
             lookup: Lookup::new(modules),
             chains: RefCell::new(HashMap::new()),
             following: RefCell::new(HashSet::new()),
+            kinds: RefCell::new(HashMap::new()),
+            assigned: RefCell::new(HashMap::new()),
+            resolving: RefCell::new(HashSet::new()),
+            depth: std::cell::Cell::new(0),
+            steps: std::cell::Cell::new(0),
+            told: RefCell::new(Vec::new()),
+            told_once: RefCell::new(HashSet::new()),
+            limits: RefCell::new((0, String::new())),
         }
     }
 
@@ -683,7 +890,11 @@ impl<'a> Values<'a> {
             ) && let Some(singles) = self.singles_of_set(root, &chain.kind)
             {
                 sure.singles = Some(match sure.singles {
-                    Some(before) => before.into_iter().filter(|s| singles.contains(s)).collect(),
+                    Some(before) => {
+                        let singles: HashSet<Single> = singles.into_iter().collect();
+
+                        before.into_iter().filter(|s| singles.contains(s)).collect()
+                    }
                     None => singles,
                 });
             }
@@ -706,13 +917,13 @@ impl<'a> Values<'a> {
     ) -> Option<Ints> {
         match set {
             ElementSet::Union(sets) => {
-                let mut ints = Ints(Vec::new());
+                let mut ranges = Vec::new();
 
                 for set in sets {
-                    ints = ints.union(self.ints_of_set(set, named, module, dummies)?);
+                    ranges.extend(self.ints_of_set(set, named, module, dummies)?.0);
                 }
 
-                Some(ints)
+                Some(Ints::normalised(ranges))
             }
             // Of an intersection, what each has is a part of.
             ElementSet::Intersection(sets) => sets
@@ -724,7 +935,7 @@ impl<'a> Values<'a> {
                 let lower = self.bound(lower, true, named, module, dummies)?;
                 let upper = self.bound(upper, false, named, module, dummies)?;
 
-                Some(Ints(vec![(lower, upper)]))
+                Some(Ints::normalised(vec![(lower, upper)]))
             }
             ElementSet::Element(Element::Value(value)) => {
                 Some(Ints::one(self.integer(value, named, module, dummies)?))
@@ -755,8 +966,12 @@ impl<'a> Values<'a> {
         }
     }
 
-    /// An integer of a constraint: a number, a named number or a value by
-    /// reference that is an INTEGER.
+    /// An integer of a constraint or of a named number: a number, a named
+    /// number or a value by reference of an INTEGER, followed however long
+    /// the way, each value once. Only the kind of the type of each value
+    /// on the way is looked at, and not its constraints, which may name
+    /// other values in turn: that each value is of its type is checked
+    /// with the value itself.
     fn integer(
         &self,
         value: &Value,
@@ -764,33 +979,126 @@ impl<'a> Values<'a> {
         module: usize,
         dummies: Dummies,
     ) -> Option<BigInt> {
-        match value {
-            Value::Number(number) => integer_of(number),
-            Value::Identifier(name) => {
-                if let Some(number) = named.iter().find(|n| &n.name == name) {
-                    return self.integer(&number.number, &[], module, dummies);
+        match self.integer_walk(value, named, module, dummies) {
+            Walk::Number(number) => Some(number),
+            Walk::Cycle(_) | Walk::Unknown => None,
+        }
+    }
+
+    /// `integer()`, which tells a way that comes back to a value or a
+    /// named number passed on it, with the names on it.
+    fn integer_walk(
+        &self,
+        value: &Value,
+        named: &[NamedNumber],
+        module: usize,
+        dummies: Dummies,
+    ) -> Walk {
+        let mut way: Vec<String> = Vec::new();
+        let mut numbers_passed: HashSet<usize> = HashSet::new();
+        let mut passed: HashSet<(usize, usize)> = HashSet::new();
+        let (mut value, mut named, mut module, mut dummies) =
+            (value.clone(), named, module, dummies);
+
+        loop {
+            let name = match &value {
+                Value::Number(number) => {
+                    return integer_of(number).map_or(Walk::Unknown, Walk::Number);
+                }
+                Value::Identifier(name) => name.clone(),
+                _ => return Walk::Unknown,
+            };
+
+            if let Some(number) = named.iter().find(|n| n.name == name) {
+                // A named number is written where its type is, which is
+                // passed once.
+                way.push(name.clone());
+
+                if !numbers_passed.insert(number as *const NamedNumber as usize) {
+                    return Walk::Cycle(way);
                 }
 
-                match self.referred(name, module, dummies) {
-                    Ok(Typed::Integer(number)) => Some(number),
-                    _ => None,
-                }
+                (value, named) = (number.number.clone(), &[]);
+
+                continue;
             }
-            _ => None,
+
+            if Self::is_dummy(dummies, module, &name) {
+                return Walk::Unknown;
+            }
+
+            let Some((m, v)) = self.lookup.at(module, Section::Value, &name) else {
+                return Walk::Unknown;
+            };
+
+            way.push(name.clone());
+
+            if !passed.insert((m, v)) {
+                return Walk::Cycle(way);
+            }
+
+            let assignment = &self.modules[m].values[v];
+            let Some(type_) = self.type_of_value(m, v) else {
+                return Walk::Unknown;
+            };
+            let Some((Kind::Integer(numbers), _)) = self.kind_of(type_, m) else {
+                return Walk::Unknown;
+            };
+
+            (value, named, module, dummies) = (assignment.value.clone(), numbers, m, None);
         }
+    }
+
+    /// The kind of a type, written in `module`, and the module its parts
+    /// are found in, past references, each followed once, without its
+    /// constraints.
+    pub(crate) fn kind_of(&self, type_: &'a Type, module: usize) -> Option<(Kind<'a>, usize)> {
+        let key = |type_: &Type, module: usize| (type_ as *const Type as usize, module);
+        let mut way: Vec<(usize, usize)> = Vec::new();
+        let (mut current, mut current_module) = (type_, module);
+
+        let found = loop {
+            let Ok(module) = self.context(current, current_module) else {
+                break None;
+            };
+            let at = key(current, module);
+
+            if let Some(found) = self.kinds.borrow().get(&at) {
+                break *found;
+            }
+
+            if way.contains(&at) {
+                break None;
+            }
+
+            way.push(at);
+
+            match self.step(current, module, None) {
+                Ok(Step::Next(next, m)) => (current, current_module) = (next, m),
+                Ok(Step::End(kind)) => break Some((kind, module)),
+                Err(_) => break None,
+            }
+        };
+        let mut kinds = self.kinds.borrow_mut();
+
+        for at in way {
+            kinds.insert(at, found);
+        }
+
+        found
     }
 
     /// The sizes a set of a constraint surely has all values of within.
     fn sizes_of_set(&self, set: &ElementSet, module: usize, dummies: Dummies) -> Option<Ints> {
         match set {
             ElementSet::Union(sets) => {
-                let mut ints = Ints(Vec::new());
+                let mut ranges = Vec::new();
 
                 for set in sets {
-                    ints = ints.union(self.sizes_of_set(set, module, dummies)?);
+                    ranges.extend(self.sizes_of_set(set, module, dummies)?.0);
                 }
 
-                Some(ints)
+                Some(Ints::normalised(ranges))
             }
             ElementSet::Intersection(sets) => sets
                 .iter()
@@ -870,11 +1178,11 @@ impl<'a> Values<'a> {
     }
 
     /// A value, written in `module`, as a value of `governing`, or, if
-    /// it is not given, as a value of the type of the value it refers to.
-    /// A value by reference is followed to the value it is, however long
-    /// the way, and judged by the type of each value on the way: gives
-    /// the value, and the kind and the description of the type of the
-    /// last.
+    /// it is not given, as a value of the type of the value it refers to:
+    /// gives the value, and the type and the description of the type it
+    /// is a value of. A value by reference is the value of its assignment,
+    /// which is resolved once (`assigned()`), and then a value of
+    /// `governing`.
     fn follow(
         &self,
         value: &Value,
@@ -882,129 +1190,255 @@ impl<'a> Values<'a> {
         governing: Option<(&Rc<Chain<'a>>, &str)>,
         dummies: Dummies,
     ) -> Result<(Typed, Option<Rc<Chain<'a>>>, String), Problem> {
-        // The values by reference on the way, each with the type of the
-        // value it names, the first first.
-        let mut way: Vec<String> = Vec::new();
-        let mut types: Vec<(Rc<Chain<'a>>, String)> = Vec::new();
-        let mut passed: HashSet<(usize, usize)> = HashSet::new();
-        let (mut value, mut module) = (value, module);
-        let mut current: Option<(Rc<Chain<'a>>, String)> =
-            governing.map(|(chain, what)| (chain.clone(), what.to_string()));
-        let first = |way: &[String]| way.first().cloned();
-
-        while let Value::Identifier(name) = value {
-            // A name the type has for one of its values.
-            if let Some((chain, _)) = &current {
-                match chain.kind {
-                    Kind::Enumerated(items) if has_item(items, name) => break,
-                    Kind::Integer(named) if named.iter().any(|n| &n.name == name) => break,
-                    Kind::Open => break,
-                    _ => {}
-                }
-            }
-
-            if Self::is_dummy(if way.is_empty() { dummies } else { None }, module, name) {
-                return Err(Problem::Unresolved(format!(
-                    "'{name}' is a dummy parameter"
-                )));
-            }
-
-            match self.lookup.find(module, Section::Value, name) {
-                Found::At(m, v) => {
-                    way.push(name.clone());
-
-                    if !passed.insert((m, v)) {
-                        return Err(defined_by_itself(&way));
-                    }
-
-                    let assignment = &self.modules[m].values[v];
-                    let type_ = assignment.source.type_.as_deref().ok_or_else(|| {
-                        Problem::Unresolved(format!("the type of '{name}' is not read"))
-                    })?;
-
-                    if assignment.source.parameterized {
-                        return Err(Problem::Unresolved(format!("'{name}' is parameterized")));
-                    }
-
-                    let chain = self.chain(type_, m, None)?;
-                    let what = type_description(type_, &chain.kind);
-
-                    if let Some(previous) = current.take() {
-                        types.push(previous);
-                    }
-
-                    current = Some((chain, what));
-                    (value, module) = (&assignment.value, m);
-                }
-                Found::Elsewhere(from) => {
-                    return Err(Problem::Imported(
-                        format!(
-                            "value '{name}' is imported from module '{from}', which is not given"
-                        ),
-                        from,
-                    ));
-                }
-                Found::Nowhere => {
-                    let elsewhere = [Section::Object, Section::ObjectSet, Section::Type]
-                        .into_iter()
-                        .any(|section| self.lookup.at(module, section, name).is_some());
-
-                    if elsewhere {
-                        return Err(Problem::Unresolved(format!(
-                            "'{name}' names no value, but something else"
-                        )));
-                    }
-
-                    let problem = match &current {
-                        Some((chain, what)) => match chain.kind {
-                            Kind::Enumerated(_) => Problem::NotOfType(
-                                format!("'{name}'"),
-                                format!("is not an item of {what}, and names no value"),
-                            ),
-                            Kind::Integer(named) if !named.is_empty() => Problem::NotOfType(
-                                format!("'{name}'"),
-                                format!("is not a named number of {what}, and names no value"),
-                            ),
-                            _ => Problem::NotOfType(
-                                format!("'{name}'"),
-                                format!("names no value, of {what} or any other type"),
-                            ),
-                        },
-                        None => {
-                            Problem::NotOfType(format!("'{name}'"), "names no value".to_string())
-                        }
-                    };
-
-                    return Err(as_written(problem, first(&way).as_deref()));
-                }
-            }
-        }
-
-        let Some((chain, what)) = current else {
-            // A value that is not by reference, with no type.
-            return Err(Problem::Unresolved("its type is not told".to_string()));
+        // A name the type has for one of its values.
+        let named = |name: &str| match governing.map(|(chain, _)| chain.kind) {
+            Some(Kind::Enumerated(items)) => has_item(items, name),
+            Some(Kind::Integer(named)) => named.iter().any(|n| n.name == name),
+            Some(Kind::Open) => true,
+            _ => false,
         };
 
-        let mut typed = self
-            .literal(
-                value,
-                module,
-                &chain,
-                &what,
-                if way.is_empty() { dummies } else { None },
-            )
-            .map_err(|problem| as_written(problem, first(&way).as_deref()))?;
-        let (mut from, mut from_what) = (chain, what);
+        let Value::Identifier(name) = value else {
+            let Some((chain, what)) = governing else {
+                return Err(Problem::Unresolved("its type is not told".to_string()));
+            };
 
-        // Each type on the way back, of which the value must be one too.
-        while let Some((to, to_what)) = types.pop() {
-            typed = self
-                .converted(typed, &from, &from_what, &to, &to_what)
-                .map_err(|problem| as_written(problem, first(&way).as_deref()))?;
-            (from, from_what) = (to, to_what);
+            return self
+                .literal(value, module, chain, what, dummies)
+                .map(|typed| (typed, Some(chain.clone()), what.to_string()));
+        };
+
+        if named(name) {
+            let (chain, what) = governing.unwrap();
+
+            return self
+                .literal(value, module, chain, what, dummies)
+                .map(|typed| (typed, Some(chain.clone()), what.to_string()));
         }
 
-        Ok((typed, Some(from), from_what))
+        let (m, v) = self.find_value(name, module, governing, dummies)?;
+        let (typed, chain, what) = self
+            .assigned(m, v)
+            .map_err(|problem| as_written(problem, Some(name)))?;
+
+        match governing {
+            None => Ok((typed, Some(chain), what)),
+            Some((to, to_what)) => self
+                .converted(typed, &chain, &what, to, to_what)
+                .map(|typed| (typed, Some(to.clone()), to_what.to_string()))
+                .map_err(|problem| as_written(problem, Some(name))),
+        }
+    }
+
+    /// The value assignment a value reference, written in `module`, names,
+    /// or why it names none.
+    fn find_value(
+        &self,
+        name: &str,
+        module: usize,
+        governing: Option<(&Rc<Chain<'a>>, &str)>,
+        dummies: Dummies,
+    ) -> Result<(usize, usize), Problem> {
+        if Self::is_dummy(dummies, module, name) {
+            return Err(Problem::Unresolved(format!(
+                "'{name}' is a dummy parameter"
+            )));
+        }
+
+        match self.lookup.find(module, Section::Value, name) {
+            Found::At(m, v) => Ok((m, v)),
+            Found::Elsewhere(from) => Err(Problem::Imported(
+                format!("value '{name}' is imported from module '{from}', which is not given"),
+                from,
+            )),
+            Found::Nowhere => {
+                let elsewhere = [Section::Object, Section::ObjectSet, Section::Type]
+                    .into_iter()
+                    .any(|section| self.lookup.at(module, section, name).is_some());
+
+                if elsewhere {
+                    return Err(Problem::Unresolved(format!(
+                        "'{name}' names no value, but something else"
+                    )));
+                }
+
+                Err(match governing {
+                    Some((chain, what)) => match chain.kind {
+                        Kind::Enumerated(_) => Problem::NotOfType(
+                            format!("'{name}'"),
+                            format!("is not an item of {what}, and names no value"),
+                        ),
+                        Kind::Integer(named) if !named.is_empty() => Problem::NotOfType(
+                            format!("'{name}'"),
+                            format!("is not a named number of {what}, and names no value"),
+                        ),
+                        _ => Problem::NotOfType(
+                            format!("'{name}'"),
+                            format!("names no value, of {what} or any other type"),
+                        ),
+                    },
+                    None => Problem::NotOfType(format!("'{name}'"), "names no value".to_string()),
+                })
+            }
+        }
+    }
+
+    /// Value assignment `v` of module `m` as a value of its own type, with
+    /// the type, resolved once. A way of values that each name the next
+    /// is followed without going deeper, however long, and each value on
+    /// it is kept; a value met again while it is being resolved, in it or
+    /// in a value in it, is defined by itself. The problem of a value is
+    /// told of what is written in it.
+    fn assigned(&self, m: usize, v: usize) -> Assigned<'a> {
+        if let Some(found) = self.assigned.borrow().get(&(m, v)) {
+            return found.clone();
+        }
+
+        // The assignments on the way, each with its type, the first first.
+        let mut way: Vec<((usize, usize), Rc<Chain<'a>>, String)> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        let mut current = (m, v);
+        // Where on the way a value is met again, which those from it on
+        // are each defined by.
+        let mut cycle: Option<usize> = None;
+        // What the way ends at: a value resolved already, or the value of
+        // its last assignment, written as it is.
+        let end: Result<Option<(Typed, Rc<Chain<'a>>, String)>, Problem> = loop {
+            self.count_step();
+
+            let assignment = &self.modules[current.0].values[current.1];
+
+            if let Some(found) = self.assigned.borrow().get(&current) {
+                names.push(assignment.name.clone());
+
+                break found.clone().map(Some);
+            }
+
+            if let Some(at) = way.iter().position(|(at, ..)| *at == current) {
+                cycle = Some(at);
+
+                break Err(cycle_problem(&names[at..], 0));
+            }
+
+            names.push(assignment.name.clone());
+
+            if self.resolving.borrow().contains(&current) {
+                break Err(defined_by_itself(&names[names.len() - 1..]));
+            }
+
+            let Some(type_) = self.type_of_value(current.0, current.1) else {
+                break Err(Problem::Unresolved(format!(
+                    "the type of '{}' is not read, or it is parameterized",
+                    assignment.name
+                )));
+            };
+            let chain = match self.chain(type_, current.0, None) {
+                Ok(chain) => chain,
+                Err(problem) => break Err(problem),
+            };
+            let what = type_description(type_, &chain.kind);
+            let governing = Some((&chain, what.as_str()));
+
+            way.push((current, chain.clone(), what.clone()));
+
+            // A value that names another, but for a name of its type.
+            if let Value::Identifier(name) = &assignment.value
+                && !matches!(chain.kind, Kind::Open)
+                && !matches!(chain.kind, Kind::Enumerated(items) if has_item(items, name))
+                && !matches!(chain.kind, Kind::Integer(named) if named.iter().any(|n| &n.name == name))
+            {
+                match self.find_value(name, current.0, governing, None) {
+                    Ok(next) => {
+                        current = next;
+                        continue;
+                    }
+                    Err(problem) => break Err(problem),
+                }
+            }
+
+            break Ok(None);
+        };
+
+        // The value of the last, which may name those on the way in it.
+        let mut result = match end {
+            Ok(Some(found)) => Ok(found),
+            Ok(None) => {
+                let ((lm, lv), chain, what) = way.last().cloned().unwrap();
+                let entered: Vec<(usize, usize)> = way.iter().map(|(at, ..)| *at).collect();
+
+                self.resolving.borrow_mut().extend(entered.iter().copied());
+
+                let typed = self.deeper(|| {
+                    self.literal(&self.modules[lm].values[lv].value, lm, &chain, &what, None)
+                });
+
+                let mut resolving = self.resolving.borrow_mut();
+
+                for at in &entered {
+                    resolving.remove(at);
+                }
+
+                drop(resolving);
+                way.pop();
+
+                let result = typed.map(|typed| (typed, chain, what));
+
+                self.assigned.borrow_mut().insert((lm, lv), result.clone());
+
+                result
+            }
+            Err(problem) => Err(problem),
+        };
+
+        // Each on the way back, of which the value is one of its type too.
+        while let Some((at, to, to_what)) = way.pop() {
+            let name = names.get(way.len() + 1).cloned();
+
+            // Each of a cycle is defined by itself, through the others.
+            if let Some(start) = cycle
+                && way.len() >= start
+            {
+                result = Err(cycle_problem(&names[start..], way.len() - start));
+                self.assigned.borrow_mut().insert(at, result.clone());
+
+                continue;
+            }
+
+            result = match result {
+                Ok((typed, from, from_what)) => self
+                    .converted(typed, &from, &from_what, &to, &to_what)
+                    .map(|typed| (typed, to, to_what))
+                    .map_err(|problem| as_written(problem, name.as_deref())),
+                Err(problem) => Err(as_written(problem, name.as_deref())),
+            };
+
+            self.assigned.borrow_mut().insert(at, result.clone());
+        }
+
+        result
+    }
+
+    fn count_step(&self) {
+        self.steps.set(self.steps.get() + 1);
+    }
+
+    /// Runs `resolve` one level deeper in values, if the limit of depth
+    /// is not met.
+    fn deeper<T>(&self, resolve: impl FnOnce() -> Result<T, Problem>) -> Result<T, Problem> {
+        if self.depth.get() >= VALUE_DEPTH {
+            return Err(Problem::Limit(format!(
+                "values in values, in braces and by reference, are followed {VALUE_DEPTH} \
+                 levels deep at most"
+            )));
+        }
+
+        self.depth.set(self.depth.get() + 1);
+
+        let result = resolve();
+
+        self.depth.set(self.depth.get() - 1);
+
+        result
     }
 
     /// A value of the type of `from` as a value of that of `to`.
@@ -1052,6 +1486,8 @@ impl<'a> Values<'a> {
         what: &str,
         dummies: Dummies,
     ) -> Result<Typed, Problem> {
+        self.count_step();
+
         let not_of_type = || {
             Err(Problem::NotOfType(
                 notation(value),
@@ -1083,11 +1519,16 @@ impl<'a> Values<'a> {
                 None => return not_of_type(),
             },
             (Kind::Integer(named), Value::Identifier(name)) => {
-                let number = named.iter().find(|n| &n.name == name);
+                let walk = match named.iter().find(|n| &n.name == name) {
+                    Some(number) => self.integer_walk(&number.number, &[], chain.module, None),
+                    None => Walk::Unknown,
+                };
 
-                match number.and_then(|n| self.integer(&n.number, &[], chain.module, None)) {
-                    Some(number) => Typed::Integer(number),
-                    None => {
+                match walk {
+                    Walk::Number(number) => Typed::Integer(number),
+                    // The named number is the value it is written in.
+                    Walk::Cycle(way) => return Err(defined_by_itself(&way)),
+                    Walk::Unknown => {
                         return Err(Problem::Unresolved(format!(
                             "the number of '{name}' is not followed"
                         )));
@@ -1128,6 +1569,19 @@ impl<'a> Values<'a> {
                 Typed::Other(value.clone())
             }
             (Kind::Null, _) => return not_of_type(),
+            // Of two components, the first a name, in a value in braces,
+            // which is read as a member and its value (X.680 32.3).
+            (Kind::ObjectIdentifier | Kind::RelativeOid, Value::SequenceValue(members))
+                if members.len() == 1 =>
+            {
+                let (name, component) = &members[0];
+                let components =
+                    Value::List(vec![Value::Identifier(name.clone()), component.clone()]);
+
+                self.literal(&components, module, chain, what, dummies)?;
+
+                Typed::Other(value.clone())
+            }
             (Kind::ObjectIdentifier | Kind::RelativeOid, Value::List(components)) => {
                 for component in components {
                     let number = match component {
@@ -1409,7 +1863,7 @@ impl<'a> Values<'a> {
         (type_, type_module): (&'a Type, usize),
         dummies: Dummies,
     ) -> Result<(), Problem> {
-        match self.typed(inner, module, type_, type_module, dummies) {
+        match self.deeper(|| self.typed(inner, module, type_, type_module, dummies)) {
             Err(Problem::NotOfType(inner, why)) => Err(Problem::NotOfType(
                 notation(value),
                 format!("has {inner} for '{name}', which {why}"),
@@ -1428,7 +1882,7 @@ impl<'a> Values<'a> {
         (type_, type_module): (&'a Type, usize),
         dummies: Dummies,
     ) -> Result<(), Problem> {
-        match self.typed(item, module, type_, type_module, dummies) {
+        match self.deeper(|| self.typed(item, module, type_, type_module, dummies)) {
             Err(Problem::NotOfType(inner, why)) => Err(Problem::NotOfType(
                 notation(value),
                 format!("has {inner}, which {why}"),
@@ -1542,7 +1996,7 @@ fn describe_typed(typed: &Typed) -> String {
         Typed::Boolean(false) => "FALSE".to_string(),
         Typed::Integer(number) => number.to_string(),
         Typed::Enumerated(name) => name.clone(),
-        Typed::Text(text) => format!("\"{}\"", text.replace('"', "\"\"")),
+        Typed::Text(text) => quoted_text(text),
         Typed::Null => "NULL".to_string(),
         Typed::Other(value) => notation(value),
     }
@@ -1551,116 +2005,121 @@ fn describe_typed(typed: &Typed) -> String {
 // ----------------------------------------------------------------------
 // The check of a specification
 
-/// What the elements of a constraint are, of which some types can not
-/// have some (X.680 51).
-#[derive(Clone, Copy)]
-enum Form {
-    Range,
-    Size,
-    From,
-    Pattern,
+/// The forms of the elements of a constraint (X.680 51.1), of which
+/// each type may have some (Tables 11 and 12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Form {
+    SingleValue,
+    ContainedSubtype,
+    /// A value range, and, of the time types, a duration range, a time
+    /// point range and a recurrence range, which are written as one
+    /// (X.680 51.11 to 51.13).
+    ValueRange,
+    SizeConstraint,
+    PermittedAlphabet,
+    /// Inner subtyping of a type of one inner type, `WITH COMPONENT`
+    /// (X.680 51.8.4).
     WithComponent,
+    /// Inner subtyping of a type of several, `WITH COMPONENTS` (X.680
+    /// 51.8.5).
     WithComponents,
+    PatternConstraint,
 }
 
 impl Form {
     fn name(self) -> &'static str {
         match self {
-            Form::Range => "a range of values",
-            Form::Size => "SIZE",
-            Form::From => "FROM",
-            Form::Pattern => "PATTERN",
+            Form::SingleValue => "a single value",
+            Form::ContainedSubtype => "a contained subtype",
+            Form::ValueRange => "a range of values",
+            Form::SizeConstraint => "SIZE",
+            Form::PermittedAlphabet => "FROM",
             Form::WithComponent => "WITH COMPONENT",
             Form::WithComponents => "WITH COMPONENTS",
+            Form::PatternConstraint => "PATTERN",
         }
     }
+}
 
-    /// Whether a type of `kind` surely can not have it.
-    fn refused_by(self, kind: &Kind) -> bool {
-        use Kind::*;
+/// Whether a type of `kind` may have a constraint of `form`, as Tables 11
+/// and 12 of X.680 51.1 tell, or `None` if the compiler can not tell, as
+/// of an open type. A range of a restricted character string type is
+/// only in its `FROM` (`permits_in_alphabet()`).
+pub(crate) fn permits(kind: &Kind, form: Form) -> Option<bool> {
+    use Form::*;
 
-        match self {
-            // X.680 51.4.1, and FROM, of which ranges are looked at
-            // apart.
-            Form::Range => !matches!(kind, Integer(_) | Real | Open),
-            // X.680 51.5.1: of the time types, UTCTime and
-            // GeneralizedTime are character strings (X.680 46, 47), and so
-            // is ObjectDescriptor (X.680 48); the others are of TIME
-            // (X.680 38). CHARACTER STRING is one too.
-            Form::Size => match kind {
-                Time(name) => !matches!(*name, "UTCTime" | "GeneralizedTime" | "ObjectDescriptor"),
-                Structured(name) => *name != "CHARACTER STRING",
-                _ => matches!(
-                    kind,
-                    Boolean
-                        | Integer(_)
-                        | Enumerated(_)
-                        | Real
-                        | Null
-                        | ObjectIdentifier
-                        | RelativeOid
-                        | Sequence(_)
-                        | Set(_)
-                        | Choice(_)
-                ),
-            },
-            // X.680 51.7.1 and 51.9.1.
-            Form::From | Form::Pattern => matches!(
-                kind,
-                Boolean
-                    | Integer(_)
-                    | Enumerated(_)
-                    | Real
-                    | Null
-                    | ObjectIdentifier
-                    | RelativeOid
-                    | BitString(_)
-                    | OctetString
-                    | Sequence(_)
-                    | Set(_)
-                    | Choice(_)
-                    | SequenceOf(_)
-                    | SetOf(_)
-            ),
-            // X.680 51.8.1.
-            Form::WithComponent => matches!(
-                kind,
-                Boolean
-                    | Integer(_)
-                    | Enumerated(_)
-                    | Real
-                    | Null
-                    | ObjectIdentifier
-                    | RelativeOid
-                    | BitString(_)
-                    | OctetString
-                    | Text(_)
-                    | Sequence(_)
-                    | Set(_)
-                    | Choice(_)
-            ),
-            // X.680 51.8.1.
-            Form::WithComponents => matches!(
-                kind,
-                Boolean
-                    | Integer(_)
-                    | Enumerated(_)
-                    | Null
-                    | ObjectIdentifier
-                    | RelativeOid
-                    | BitString(_)
-                    | OctetString
-                    | Text(_)
-                    | SequenceOf(_)
-                    | SetOf(_)
-            ),
+    // Of each type: single value, contained subtype, value range, size
+    // constraint, permitted alphabet, inner subtyping and pattern
+    // constraint.
+    let (single, contained, range, size, alphabet, inner, pattern) = match kind {
+        Kind::Boolean
+        | Kind::Enumerated(_)
+        | Kind::Null
+        | Kind::ObjectIdentifier
+        | Kind::RelativeOid => (true, true, false, false, false, false, false),
+        Kind::Integer(_) => (true, true, true, false, false, false, false),
+        Kind::Real => (true, true, true, false, false, true, false),
+        Kind::BitString(_) | Kind::OctetString => (true, true, false, true, false, false, false),
+        Kind::Text(_) => (true, true, false, true, true, false, true),
+        Kind::Time("UTCTime" | "GeneralizedTime") => {
+            (true, true, false, false, false, false, false)
         }
-    }
+        Kind::Time("ObjectDescriptor") => (true, true, false, true, true, false, false),
+        // The time type (Table 12), of which a duration range, a time
+        // point range and a recurrence range are ranges of values, and
+        // inner subtyping is of durations only (38.4.4): DURATION is
+        // one, and a TIME may be.
+        Kind::Time("DURATION") => (true, true, true, false, false, true, false),
+        Kind::Time("TIME") if form == WithComponents => return None,
+        Kind::Time(_) => (true, true, true, false, false, false, false),
+        Kind::Sequence(_) | Kind::Set(_) | Kind::Choice(_) => {
+            (true, true, false, false, false, true, false)
+        }
+        Kind::SequenceOf(_) | Kind::SetOf(_) => (true, true, false, true, false, true, false),
+        Kind::Structured("CHARACTER STRING") => (true, false, false, true, false, true, false),
+        // EXTERNAL and EMBEDDED PDV.
+        Kind::Structured(_) => (true, false, false, false, false, true, false),
+        // A type constraint alone (51.6), which is read as a contained
+        // subtype.
+        Kind::Open => return None,
+    };
+    let of_one = matches!(kind, Kind::SequenceOf(_) | Kind::SetOf(_));
+
+    Some(match form {
+        SingleValue => single,
+        ContainedSubtype => contained,
+        ValueRange => range,
+        SizeConstraint => size,
+        PermittedAlphabet => alphabet,
+        WithComponent => inner && of_one,
+        WithComponents => inner && !of_one,
+        PatternConstraint => pattern,
+    })
+}
+
+/// Whether a range may be in the `FROM` of a restricted character string
+/// type (X.680 51.4.2, Table 11 a).
+pub(crate) fn permits_in_alphabet(kind: &Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Text(
+            "BMPString"
+                | "IA5String"
+                | "NumericString"
+                | "PrintableString"
+                | "VisibleString"
+                | "ISO646String"
+                | "UTF8String"
+                | "UniversalString"
+        )
+    )
 }
 
 /// Where something checked is: its path from the assignment, as
 /// `T.member[]` for the elements of a member, its module and its place.
 struct At<'p> {
+    /// The assignment it is in, as `type 'T' in module 'M'`.
+    root: String,
     path: &'p str,
     module: usize,
     location: Option<ast::Location>,
@@ -1687,7 +2146,7 @@ impl<'a> Values<'a> {
     /// constraint; at two named numbers, named bits or items with the
     /// same name, or two named numbers or named bits with the same
     /// number; and at a constraint of a form its type can not have.
-    pub(crate) fn check(&self, files: Option<&[String]>) -> Result<(), String> {
+    pub(crate) fn check(&self, files: Option<&[String]>) -> Result<Vec<Warning>, String> {
         for (m, module) in self.modules.iter().enumerate() {
             for assignment in &module.types {
                 let names: Vec<String> = assignment
@@ -1705,6 +2164,7 @@ impl<'a> Values<'a> {
                     .as_ref()
                     .map(|_| (m, &names[..]));
                 let at = At {
+                    root: format!("type '{}' in module '{}'", assignment.name, module.name),
                     path: &assignment.name,
                     module: m,
                     location: assignment.location,
@@ -1714,23 +2174,23 @@ impl<'a> Values<'a> {
             }
 
             for (v, assignment) in module.values.iter().enumerate() {
-                let Some(type_) = self.type_of_value(m, v) else {
+                if self.type_of_value(m, v).is_none() {
                     continue;
-                };
+                }
 
-                let Err(Problem::NotOfType(value, why)) =
-                    self.typed(&assignment.value, m, type_, m, None)
-                else {
-                    continue;
-                };
                 let place = Self::place(files, assignment.location);
-                let own = Value::Identifier(assignment.name.clone());
+                let subject = format!("Value '{}' in module '{}'", assignment.name, module.name);
+                let (value, why) = match self.assigned(m, v) {
+                    Ok(_) => continue,
+                    Err(Problem::NotOfType(value, why)) => (value, why),
+                    Err(problem) => {
+                        self.tell(&problem, &subject, &subject, &place);
+                        continue;
+                    }
+                };
 
                 // A value defined by itself is told from itself.
-                if why.starts_with("is defined by itself")
-                    && let Err(Problem::NotOfType(value, why)) = self.typed(&own, m, type_, m, None)
-                    && value == format!("'{}'", assignment.name)
-                {
+                if why.starts_with(DEFINED_BY_ITSELF) && value == format!("'{}'", assignment.name) {
                     return Err(format!(
                         "Value {value} in module '{}' {why}{place}.",
                         module.name
@@ -1759,6 +2219,7 @@ impl<'a> Values<'a> {
 
                     let path = format!("{}.{}", class.name, field.name);
                     let at = At {
+                        root: format!("class '{}' in module '{}'", class.name, module.name),
                         path: &path,
                         module: m,
                         location: field.location.or(class.location),
@@ -1769,7 +2230,66 @@ impl<'a> Values<'a> {
             }
         }
 
-        Ok(())
+        Ok(self.told())
+    }
+
+    /// Tells, as a warning, a problem that is not that a value is not of
+    /// its type, of `subject` in the assignment `root`, at `place`: what
+    /// meets a limit of the compiler, once for each assignment.
+    fn tell(&self, problem: &Problem, subject: &str, root: &str, place: &str) {
+        let (kind, message) = match problem {
+            Problem::Limit(why) => (
+                crate::information::LIMIT_REACHED,
+                format!(
+                    "{subject} meets a limit of the compiler: {why}; it is not checked further{place}."
+                ),
+            ),
+            _ => return,
+        };
+
+        if !self.told_once.borrow_mut().insert((kind, root.to_string())) {
+            return;
+        }
+
+        // Of the warnings of a limit, the first are told, and then how
+        // many more there are.
+        if kind == crate::information::LIMIT_REACHED {
+            let (count, why) = &mut *self.limits.borrow_mut();
+
+            *count += 1;
+            *why = match problem {
+                Problem::Limit(limit) => limit.clone(),
+                _ => why.clone(),
+            };
+
+            if *count > SHOWN {
+                return;
+            }
+        }
+
+        self.told.borrow_mut().push(Warning {
+            kind: kind.to_string(),
+            message,
+        });
+    }
+
+    /// The warnings told, with how many more values met a limit than were
+    /// told.
+    fn told(&self) -> Vec<Warning> {
+        let mut told = self.told.take();
+        let (count, why) = &*self.limits.borrow();
+
+        if *count > SHOWN {
+            told.push(Warning {
+                kind: crate::information::LIMIT_REACHED.to_string(),
+                message: format!(
+                    "{} more values meet a limit of the compiler, which are not told: {why}.",
+                    count - SHOWN
+                ),
+            });
+        }
+
+        told
     }
 
     /// Checks a type and the types in it.
@@ -1814,20 +2334,31 @@ impl<'a> Values<'a> {
                     for member in members {
                         let path = format!("{}.{}", at.path, member.name);
                         let inner = At {
+                            root: at.root.clone(),
                             path: &path,
                             module: at.module,
                             location: member.location.or(at.location),
                         };
 
-                        if let Some(default) = &member.default
-                            && let Err(Problem::NotOfType(value, why)) =
-                                self.typed(default, at.module, &member.type_, at.module, dummies)
-                        {
-                            return Err(format!(
-                                "The default of '{path}' in module '{module_name}' is {value}, \
-                                 which {why}{}.",
-                                Self::place(files, inner.location)
-                            ));
+                        if let Some(default) = &member.default {
+                            let place = Self::place(files, inner.location);
+
+                            match self.typed(default, at.module, &member.type_, at.module, dummies)
+                            {
+                                Err(Problem::NotOfType(value, why)) => {
+                                    return Err(format!(
+                                        "The default of '{path}' in module '{module_name}' is \
+                                         {value}, which {why}{place}."
+                                    ));
+                                }
+                                Err(problem) => self.tell(
+                                    &problem,
+                                    &format!("The default of '{path}' in module '{module_name}'"),
+                                    &at.root,
+                                    &place,
+                                ),
+                                Ok(_) => {}
+                            }
                         }
 
                         self.check_type(&member.type_, &inner, dummies, files)?;
@@ -1837,6 +2368,7 @@ impl<'a> Values<'a> {
             Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
                 let path = format!("{}[]", at.path);
                 let inner = At {
+                    root: at.root.clone(),
                     path: &path,
                     module: at.module,
                     location: at.location,
@@ -1876,7 +2408,11 @@ impl<'a> Values<'a> {
         let subject = format!("'{}' in module '{}'", at.path, self.modules[at.module].name);
         // Each number told, which is that of each item before it, but
         // those not known.
-        let mut told: Vec<(&str, BigInt, usize)> = Vec::new();
+        let mut told: HashMap<BigInt, &str> = HashMap::new();
+        let mut names: HashSet<&str> = HashSet::new();
+        // The greatest number after the extension marker so far, and of
+        // which item.
+        let mut greatest: Option<(BigInt, &str)> = None;
         // How many items are in the root of an enumeration.
         let root = match &type_.body {
             Body::Enumerated(items) => items
@@ -1887,7 +2423,9 @@ impl<'a> Values<'a> {
         };
 
         for (index, number) in numbers.iter().enumerate() {
-            if numbers[..index].iter().any(|n| n.name == number.name) {
+            self.count_step();
+
+            if !names.insert(&number.name) {
                 return Err(format!(
                     "Type {subject} has two {what}s '{}', where each has a name of its own",
                     number.name
@@ -1928,7 +2466,7 @@ impl<'a> Values<'a> {
                 ));
             }
 
-            if let Some((other, ..)) = told.iter().find(|(_, other, _)| *other == value) {
+            if let Some(other) = told.get(&value) {
                 return Err(format!(
                     "Type {subject} has the number {value} for two {what}s, '{other}' and '{}', \
                      where each has a number of its own",
@@ -1938,21 +2476,22 @@ impl<'a> Values<'a> {
 
             // After the extension marker, each is greater than those
             // before it there (X.680 20.4).
-            if index >= root
-                && let Some((other, before, _)) = told
-                    .iter()
-                    .filter(|(.., at)| *at >= root)
-                    .max_by(|(_, a, _), (_, b, _)| a.cmp(b))
-                && value < *before
-            {
-                return Err(format!(
-                    "Type {subject} has the number {value} for {what} '{}' after the extension \
-                     marker, which is not greater than {before} of '{other}' before it there",
-                    number.name
-                ));
+            if index >= root {
+                if let Some((before, other)) = &greatest
+                    && value < *before
+                {
+                    return Err(format!(
+                        "Type {subject} has the number {value} for {what} '{}' after the \
+                         extension marker, which is not greater than {before} of '{other}' \
+                         before it there",
+                        number.name
+                    ));
+                }
+
+                greatest = Some((value.clone(), &number.name));
             }
 
-            told.push((&number.name, value, index));
+            told.insert(value, &number.name);
         }
 
         Ok(())
@@ -1967,6 +2506,12 @@ impl<'a> Values<'a> {
         at: &At,
         dummies: Dummies,
     ) -> Result<(), String> {
+        // The type of a field of a class is one of its own (Table 11),
+        // of which a constraint is most often a table constraint.
+        if matches!(&type_.body, Body::Referenced(name) if name.contains('&')) {
+            return Ok(());
+        }
+
         let Ok(chain) = self.chain(type_, at.module, dummies) else {
             return Ok(());
         };
@@ -2000,15 +2545,29 @@ impl<'a> Values<'a> {
         what: &str,
         module: usize,
         dummies: Dummies,
-        in_from: bool,
+        in_alphabet: bool,
     ) -> Result<(), String> {
         let refused = |form: Form| -> Result<(), String> {
-            match form.refused_by(&parent.kind) {
-                true => Err(format!(
+            let permitted = match in_alphabet {
+                // In a FROM, the four forms of 51.7.3, and ranges of some.
+                true => Some(match form {
+                    Form::ValueRange => permits_in_alphabet(&parent.kind),
+                    Form::SingleValue | Form::ContainedSubtype | Form::SizeConstraint => true,
+                    _ => false,
+                }),
+                false => permits(&parent.kind, form),
+            };
+
+            match permitted {
+                Some(false) if in_alphabet => Err(format!(
+                    "has {} in FROM, which a constraint of {what} can not have",
+                    form.name()
+                )),
+                Some(false) => Err(format!(
                     "has {}, which a constraint of {what} can not have",
                     form.name()
                 )),
-                false => Ok(()),
+                _ => Ok(()),
             }
         };
         let value_of = |value: &Value| -> Result<(), String> {
@@ -2026,38 +2585,39 @@ impl<'a> Values<'a> {
         match set {
             ElementSet::Union(sets) | ElementSet::Intersection(sets) => {
                 for set in sets {
-                    self.check_set(set, parent, what, module, dummies, in_from)?;
+                    self.check_set(set, parent, what, module, dummies, in_alphabet)?;
                 }
             }
             ElementSet::Except(set, exclusions) => {
-                self.check_set(set, parent, what, module, dummies, in_from)?;
-                self.check_set(exclusions, parent, what, module, dummies, in_from)?;
+                self.check_set(set, parent, what, module, dummies, in_alphabet)?;
+                self.check_set(exclusions, parent, what, module, dummies, in_alphabet)?;
             }
             ElementSet::All(exclusions) => {
-                self.check_set(exclusions, parent, what, module, dummies, in_from)?;
+                self.check_set(exclusions, parent, what, module, dummies, in_alphabet)?;
             }
             ElementSet::Element(element) => match element {
-                // A range of characters of a permitted alphabet.
-                Element::Value(Value::Range(lower, upper)) if in_from => {
-                    for bound in [lower, upper] {
-                        let bound = match bound.as_ref() {
-                            Value::Excluded(inner) => inner.as_ref(),
-                            other => other,
-                        };
+                Element::Value(Value::Range(lower, upper)) => {
+                    refused(Form::ValueRange)?;
 
-                        if !matches!(bound, Value::Min | Value::Max) {
-                            value_of(bound)?;
+                    // The bounds of a range of characters are strings.
+                    if in_alphabet {
+                        for bound in [lower, upper] {
+                            let bound = match bound.as_ref() {
+                                Value::Excluded(inner) => inner.as_ref(),
+                                other => other,
+                            };
+
+                            if !matches!(bound, Value::Min | Value::Max) {
+                                value_of(bound)?;
+                            }
                         }
                     }
                 }
-                Element::Value(Value::Range(..)) => refused(Form::Range)?,
-                // The integers of an INTEGER are checked as its
-                // constraints are worked out.
-                Element::Value(_) if matches!(parent.kind, Kind::Integer(_)) => {}
-                Element::Value(value) => value_of(value)?,
-                Element::Size(_) => refused(Form::Size)?,
+                Element::Value(_) => refused(Form::SingleValue)?,
+                Element::ContainedSubtype { .. } => refused(Form::ContainedSubtype)?,
+                Element::Size(_) => refused(Form::SizeConstraint)?,
                 Element::PermittedAlphabet(constraint) => {
-                    refused(Form::From)?;
+                    refused(Form::PermittedAlphabet)?;
 
                     if let Constraint::ElementSetSpecs {
                         root, additions, ..
@@ -2069,13 +2629,114 @@ impl<'a> Values<'a> {
                         }
                     }
                 }
-                Element::Pattern(_) => refused(Form::Pattern)?,
+                Element::Pattern(_) => refused(Form::PatternConstraint)?,
                 Element::InnerType(_) => refused(Form::WithComponent)?,
                 Element::InnerTypes { .. } => refused(Form::WithComponents)?,
-                Element::ContainedSubtype { .. } => {}
             },
         }
 
+        // A single value is one of the parent type (51.2.1); those of an
+        // INTEGER are checked as its constraints are worked out.
+        if let ElementSet::Element(Element::Value(value)) = set
+            && !matches!(value, Value::Range(..))
+            && !matches!(parent.kind, Kind::Integer(_))
+        {
+            value_of(value)?;
+        }
+
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn modules(body: &str) -> Vec<Module> {
+        let text = format!("M DEFINITIONS ::= BEGIN\n{body}\nEND\n");
+
+        crate::parse_tree(&crate::Input::String(text))
+            .unwrap()
+            .0
+            .modules
+    }
+
+    /// The steps of the check of `body`, which compiles.
+    fn steps(body: &str) -> usize {
+        let modules = modules(body);
+        let values = Values::new(&modules);
+
+        values.check(None).unwrap();
+
+        values.steps.get()
+    }
+
+    /// Each value of a way of values that each name the next is resolved
+    /// once: 20 000 took a step for each value on the way from each, 200
+    /// million, and 48 seconds.
+    #[test]
+    fn each_value_is_resolved_once() {
+        let count = 20_000;
+        let mut body: String = (0..count)
+            .map(|at| format!("v{at} INTEGER ::= v{}\n", at + 1))
+            .collect();
+
+        body.push_str(&format!("v{count} INTEGER ::= 1"));
+
+        assert!(steps(&body) <= 3 * count, "{}", steps(&body));
+
+        // Through constraints that name the next, as `v0 INTEGER (0..v1)`,
+        // which were followed one in another until the stack ran out.
+        let mut body: String = (0..count)
+            .map(|at| format!("v{at} INTEGER (0..v{}) ::= 0\n", at + 1))
+            .collect();
+
+        body.push_str(&format!("v{count} INTEGER ::= 1"));
+
+        assert!(steps(&body) <= 3 * count, "{}", steps(&body));
+    }
+
+    /// Of 100 000 named numbers, each is compared once with those before
+    /// it, where each was compared with each, which took 34 seconds.
+    #[test]
+    fn named_numbers_are_checked_once_each() {
+        let count = 100_000;
+        let numbers: Vec<String> = (0..count).map(|at| format!("n{at}({at})")).collect();
+        let body = format!("T ::= INTEGER {{ {} }}", numbers.join(", "));
+
+        assert!(steps(&body) <= count + 10, "{}", steps(&body));
+    }
+
+    /// The ranges of a constraint are kept merged, so that a set has no
+    /// more of them than bounds are written: 40 constraints of two ranges
+    /// each, one after the other, made 2^40 ranges, which took all the
+    /// memory.
+    #[test]
+    fn ranges_are_kept_merged() {
+        let body = format!("T ::= INTEGER {}", "(MIN..MAX | MIN..MAX)".repeat(40));
+        let modules = modules(&body);
+        let values = Values::new(&modules);
+        let chain = values.chain(&modules[0].types[0].type_, 0, None).unwrap();
+
+        assert_eq!(chain.sure.ints, Some(Ints(vec![(None, None)])));
+
+        let ranges = |pairs: &[(i64, i64)]| {
+            Ints::normalised(
+                pairs
+                    .iter()
+                    .map(|(a, b)| (Some(BigInt::from(*a)), Some(BigInt::from(*b))))
+                    .collect(),
+            )
+        };
+
+        // Ranges that overlap or touch are one; one that is empty is none.
+        assert_eq!(
+            ranges(&[(5, 9), (0, 3), (4, 4), (12, 11)]),
+            ranges(&[(0, 9)])
+        );
+        assert_eq!(
+            ranges(&[(0, 3), (5, 9)]).intersection(&ranges(&[(2, 6), (8, 20)])),
+            ranges(&[(2, 3), (5, 6), (8, 9)])
+        );
     }
 }

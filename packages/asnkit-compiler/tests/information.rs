@@ -590,7 +590,7 @@ fn sets_in_sets_are_followed_however_many_there_are() {
     ));
     let started = std::time::Instant::now();
     let (warnings, view) = std::thread::Builder::new()
-        .stack_size(8 << 20)
+        .stack_size(2 << 20)
         .spawn(move || (warnings_of(&input), information_objects(&input).unwrap()))
         .unwrap()
         .join()
@@ -630,7 +630,7 @@ fn objects_in_objects_are_followed_to_a_depth() {
     let nested = "{ NEXT ".repeat(200) + "{ ID 1 }" + &" ID 1 }".repeat(200);
     let input = module(&format!("{class}o C ::= {nested}"));
     let (warnings, view) = std::thread::Builder::new()
-        .stack_size(8 << 20)
+        .stack_size(2 << 20)
         .spawn(move || (warnings_of(&input), information_objects(&input).unwrap()))
         .unwrap()
         .join()
@@ -1209,7 +1209,7 @@ fn an_object_set_field_of_a_class_that_is_not_found_is_an_error_as_an_object_fie
 /// of a program, as the tests run on smaller ones.
 fn on_large_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
-        .stack_size(8 << 20)
+        .stack_size(2 << 20)
         .spawn(f)
         .unwrap()
         .join()

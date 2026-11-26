@@ -118,7 +118,7 @@ fn a_real_too_large_for_a_double_is_an_error() {
 /// `asnkitcc` compiles on, and not of the 2 MiB of a test.
 fn on_main_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
-        .stack_size(8 << 20)
+        .stack_size(2 << 20)
         .spawn(f)
         .unwrap()
         .join()

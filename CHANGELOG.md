@@ -90,6 +90,19 @@ security fixes.
 
 ### Changed
 
+- A value in braces nested more than 64 levels deep, in a value
+  assignment, a `DEFAULT` or a setting, or after the names of
+  alternatives of a CHOICE, is an error that says so, as a type or a
+  constraint nested so deep was: one of 600 levels compiled, and one of
+  20 000 overflowed the stack. Values in values, in braces and by
+  reference, are checked 256 levels deep, and what is deeper is told as
+  a `LimitReached`. The README of `asnkit-compiler` tells every limit
+  of the compiler.
+- `asnkit-compiler` works on a thread of its own, with 64 MiB of stack,
+  so that a caller needs no more than a thread of 2 MiB has, but in
+  WebAssembly. Ways of values or types that each name the next are
+  followed however long they are, each once, where values in values
+  were followed one in another.
 - A compiled specification leaves out object fields and object-set
   fields, which no type can use. `.asni` files are as they were. A
   field whose type is another field, as `&value &Type`, and a value-set
@@ -177,17 +190,25 @@ security fixes.
   - The number of a named number or of an item of an enumeration that
     is zero written with a minus, as `-0` or `-00`, which a number is
     not (X.680 19) and which was taken for 0. It is a `ParseError`.
-  - A constraint of a form its type can not have, which was dropped: a
-    single value that is not of the type, as `IA5String (5)`,
-    `BOOLEAN (1)` or `REAL (TRUE)`; a range of a type other than an
-    `INTEGER` or a `REAL`, as `IA5String ("a".."z")`; `SIZE` of a type
-    that is not a bit string, an octet string, a character string, a
-    `SEQUENCE OF` or a `SET OF` (X.680 51.5.1), as `BOOLEAN (SIZE (1))`,
-    `INTEGER (1..5 ^ SIZE (4))`, `DATE (SIZE (10))` or `EXTERNAL
-    (SIZE (1))`; `FROM` and `PATTERN` of a
-    type that is not a string; `WITH COMPONENT` and `WITH COMPONENTS` of
-    a type that has no components; and a value in `FROM` that is not of
-    the string type, as `IA5String (FROM (1..5))` (X.680 51).
+  - A constraint of a form its type can not have, by Tables 11 and 12
+    of X.680 51.1, which was dropped: a single value that is not of the
+    type (51.2.1), as `IA5String (5)`, `BOOLEAN (1)` or `REAL (TRUE)`; a
+    range of a type other than an `INTEGER`, a `REAL` or a time type
+    (51.4.2), as `IA5String ("a".."z")` or `UTCTime ("0"..."1")`, where
+    `DATE ("2000-01-01".."2020-12-31")` is a time point range (51.12)
+    and compiles; a range in the `FROM` of a string type other than the
+    seven of note a) of Table 11, as `TeletexString (FROM ("a".."z"))`;
+    `SIZE` of a type that is not a bit string, an octet string, a
+    character string, a `SEQUENCE OF` or a `SET OF` (51.5.2), as
+    `BOOLEAN (SIZE (1))`, `INTEGER (1..5 ^ SIZE (4))`, `DATE (SIZE
+    (10))`, `UTCTime (SIZE (11))` or `EXTERNAL (SIZE (1))`; `FROM` of a
+    type that is not a restricted character string (51.7.2), or
+    `ObjectDescriptor`; `PATTERN` of one (51.9); `WITH COMPONENT` of a
+    type other than a `SEQUENCE OF` or a `SET OF`, and `WITH COMPONENTS`
+    of one that has no components (51.8.4, 51.8.5); a contained subtype
+    of `EXTERNAL`, `EMBEDDED PDV` or `CHARACTER STRING`; and a value in
+    `FROM` that is not of the string type, as `IA5String (FROM
+    (1..5))`.
   - A setting of an information object, or a `DEFAULT` of a field of a
     class, that is not a value of the type of its field, as above, which
     was the warning `ValueNotOfType`: the kind is no more. What is in
@@ -235,6 +256,8 @@ security fixes.
 
 ### Fixed
 
+- A single value of a CHOICE in a constraint, as `C (a : 1)`, was a
+  syntax error. It is read, and not looked into further.
 - The items of an `ENUMERATED` without a number are numbered as X.680
   20.3 and 20.6 say, with the numbers given by reference counted, in
   the syntax tree and in what is compiled: the parser numbered them

@@ -313,6 +313,38 @@ pub fn parse(input: &Input) -> Result<Value, Error> {
 /// The syntax tree of an input, and the names of its files, if it is
 /// files.
 fn parse_tree(input: &Input) -> Result<(ast::SyntaxTree, Option<Vec<String>>), Error> {
+    with_stack(|| parse_tree_here(input))
+}
+
+/// How much stack the work of the compiler has, on a thread of its own:
+/// what it reads in one another is bounded by its limits (see
+/// [`information`] and `DEPTH`), and needs more than a caller may have
+/// given its own thread, as 2 MiB. The thread is made for each call.
+#[cfg(not(target_arch = "wasm32"))]
+const STACK: usize = 64 << 20;
+
+/// Runs `work` on a thread of its own, with a stack of `STACK`, and gives
+/// what it gives, or panics as it does.
+#[cfg(not(target_arch = "wasm32"))]
+fn with_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("asnkit-compiler".to_string())
+            .stack_size(STACK)
+            .spawn_scoped(scope, work)
+            .expect("a thread for the compiler")
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+/// WebAssembly has no threads: the work is done on the stack it has.
+#[cfg(target_arch = "wasm32")]
+fn with_stack<T>(work: impl FnOnce() -> T) -> T {
+    work()
+}
+
+fn parse_tree_here(input: &Input) -> Result<(ast::SyntaxTree, Option<Vec<String>>), Error> {
     let (sources, names) = read_sources(input)?;
     let string = sources.join("\n");
     let sizes: Vec<usize> = sources.iter().map(|s| s.len() + 1).collect();
@@ -453,11 +485,18 @@ fn compile_all(
     input: &Input,
     options: &CompileOptions,
 ) -> Result<(Value, Vec<Warning>, information::InformationObjects), Error> {
+    with_stack(|| compile_all_here(input, options))
+}
+
+fn compile_all_here(
+    input: &Input,
+    options: &CompileOptions,
+) -> Result<(Value, Vec<Warning>, information::InformationObjects), Error> {
     let compile_error = |message| Error {
         kind: "CompileError".to_string(),
         message,
     };
-    let (tree, files) = parse_tree(input)?;
+    let (tree, files) = parse_tree_here(input)?;
     // What the objects are read from, as resolving leaves them out.
     let parsed = tree.modules.clone();
     let mut compiler = compile::Compiler {
@@ -472,11 +511,13 @@ fn compile_all(
         .map_err(compile_error)?;
     // What is written is checked once what the errors of the resolver
     // are told: a value that is not of its type.
-    values::Values::new(&parsed)
+    let value_warnings = values::Values::new(&parsed)
         .check(compiler.files.as_deref())
         .map_err(compile_error)?;
 
     let mut warnings = compiler.warnings();
+
+    warnings.extend(value_warnings);
     let (objects, object_warnings) =
         information::build(&parsed, &compiler).map_err(compile_error)?;
 

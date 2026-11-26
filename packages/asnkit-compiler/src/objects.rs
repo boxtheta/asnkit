@@ -14,7 +14,7 @@ use crate::grammar::{
     ClassReads, Classes, Input, Reader, bare_reference, braced_text, conversion_error_at, read_at,
     read_object, read_object_set, read_setting, read_text, value_set_field,
 };
-use crate::grammar::{Enumeration, Given, Written, enumeration_numbers};
+use crate::grammar::{DEPTH, Enumeration, Given, Written, enumeration_numbers, too_deep};
 use crate::lookup::{Lookup, Section};
 use crate::values::{Typed, Values};
 use num_bigint::BigInt;
@@ -544,7 +544,22 @@ pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
                         data = RawData::Fields(fields);
                     }
                 } else {
-                    data = RawData::Data(convert_value_text(&format!("{{{text}}}")));
+                    let text = format!("{{{text}}}");
+
+                    // Read in one another as deep as it goes, as a value
+                    // read in place is.
+                    if too_deep(&text, DEPTH).is_some() {
+                        return conversion_error_at(
+                            i,
+                            format!(
+                                "Types, constraints and values are nested more than {DEPTH} \
+                                 levels deep"
+                            ),
+                            raw.source.offset.unwrap_or_default(),
+                        );
+                    }
+
+                    data = RawData::Data(convert_value_text(&text));
                 }
             }
 

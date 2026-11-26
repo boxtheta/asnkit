@@ -58,11 +58,21 @@ not be resolved, as an object of a parameterized class, is told in
 `unresolved` of each object and set, with a reason and a place.
 
 The compiler has limits, which no specification of the tests comes
-near, so that one made to be slow is not:
+near, so that one made to be slow, or deep, is neither slow nor a
+crash:
 
+- Types, constraints and values written in one another are read 64
+  levels deep: a type in a type, a constraint in a constraint, and a
+  value in braces in a value, or after the name of an alternative of a
+  CHOICE, in a value assignment, a `DEFAULT` or a setting alike. What
+  is deeper is an error, `Types, constraints and values are nested more
+  than 64 levels deep`, with its place. An object with what is deeper
+  in it is not read, and is told as a `LimitReached`, as below.
+- Values in values, in braces and by reference, as `a S ::= { b }` and
+  `b S ::= { c }`, are checked 256 levels deep. A value deeper than
+  that is not checked, which is told as a `LimitReached`.
 - Objects in objects are followed 64 levels deep, and two types are
   compared 64 levels deep.
-- Types, values and objects are read nested 64 levels deep.
 - The object sets of a specification have 1 048 576 objects in all at
   most, with those of the sets in them.
 - Objects of a set with the same value of a `UNIQUE` field are compared
@@ -77,6 +87,13 @@ What meets a limit is not resolved, with a reason that says so, and the
 compiler warns of it with a `LimitReached`, which tells what is
 therefore not checked. Of the warnings of one limit, the first five are
 told, and then how many more there are.
+
+A way of references, of values that each name the next or of types
+that each refer to the next, is followed however long it is, each
+value and each type once, and not one in another. So that a caller
+need give it no more stack than a thread of 2 MiB has, the compiler
+works on a thread of its own, with 64 MiB of stack, but in
+WebAssembly, which has no threads.
 
 ```rust
 use asnkit_compiler::information::{Setting, TypeSetting};
