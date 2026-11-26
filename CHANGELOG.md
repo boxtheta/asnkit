@@ -39,18 +39,25 @@ security fixes.
 - Warnings of information objects that are wrong, which compiled in
   silence: `UnknownObjectClass`, an object or a set of a class that is
   not defined or imported; `ObjectNotOfSyntax`, an object that does not
-  follow the syntax of its class; `UnknownType`, a type setting that
-  names a type that does not exist; `SettingOfWrongKind`, a setting
-  that is not of the kind of its field, or an object of another class;
+  follow the syntax of its class, or gives a field twice;
+  `UnknownType`, a type setting that names a type that does not exist;
+  `SettingOfWrongKind`, a setting that is not of the kind of its field,
+  as `TYPE 5` for a type field, or an object of another class;
   `ValueNotOfType`, a value setting that is not a value of the type of
-  its field, as a text for an `INTEGER` or a number outside its
-  constraint; `MissingSetting`, an object with no setting of a field
+  its field, as a text for an `INTEGER`, a number outside its
+  constraint, or a number for an `OCTET STRING`, of which only the form
+  is checked; `MissingSetting`, an object with no setting of a field
   that is not `OPTIONAL` and has no `DEFAULT`; and `UnknownObject`, a
-  name in an object set or an object setting that names nothing. What
-  the compiler cannot read is not warned of: a parameterized class,
-  object or object set, whose names may be dummy parameters, an object
-  of a class given with actual parameters, and what has one of them in
-  it are not resolved, and `information_objects()` tells so.
+  name in an object set or an object setting that names nothing. An
+  object that does not follow the syntax of its class is read again,
+  to tell it from one with settings of the wrong kind and from one with
+  settings the compiler does not read. What the compiler cannot read is
+  not warned of: a setting in a form it does not read, as information
+  from objects (X.681 15), `INSTANCE OF` or a type nested too deep, a
+  parameterized class, object or object set, whose names may be dummy
+  parameters, an object of a class given with actual parameters, and
+  what has one of them in it are not resolved, and
+  `information_objects()` tells so.
 
 ### Changed
 

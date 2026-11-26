@@ -413,21 +413,26 @@ runtimes do not check table constraints:
 - `UnknownObjectClass`: an object or an object set of a class that is
   not defined or imported.
 - `ObjectNotOfSyntax`: an object that does not follow the syntax of its
-  class, or gives a field its class does not have.
+  class, or gives a field its class does not have, or a field twice.
 - `UnknownType`: a type setting that names a type that does not exist.
 - `SettingOfWrongKind`: a setting that is not of the kind of its field,
-  as a value for a type field, or an object of another class than that
-  of the field or the set.
+  as `TYPE 5` where `TYPE &Type` is in the syntax of the class, or an
+  object of another class than that of the field or the set.
 - `ValueNotOfType`: a value setting that is not a value of the type of
-  its field, as a text for an `INTEGER`, or a number outside its
-  constraint.
+  its field, as a text for an `INTEGER`, a number outside its
+  constraint, or a number for an `OCTET STRING`. Of a type that is not
+  a number, a text, a `BOOLEAN`, an `ENUMERATED` or `NULL`, only the form
+  of the value is checked: what is in braces is not.
 - `MissingSetting`: an object with no setting of a field that is not
   `OPTIONAL` and has no `DEFAULT`.
 - `UnknownObject`: a member of an object set, or an object setting,
   that names nothing.
 
-What the compiler cannot read, as a parameterized class, is not warned
-of. It refuses, as errors, what no runtime could use:
+What the compiler cannot read is not warned of: a parameterized class,
+or a setting in a form it does not read, as information from objects
+(`e1.&code`, X.681 15), `INSTANCE OF` or a type nested too deep. Such
+an object is not resolved, and `information_objects()` tells which
+setting is not read. It refuses, as errors, what no runtime could use:
 
 - A type defined by itself alone, through references, as `A ::= B` and
   `B ::= [0] A`, or through `COMPONENTS OF`, which no runtime loads.

@@ -376,7 +376,12 @@ pub enum SettingValue {
     Null,
     /// A value of any other type, as the syntax tree has it, read with
     /// the type of the field: an OBJECT IDENTIFIER, a REAL, a BIT
-    /// STRING, a SEQUENCE.
+    /// STRING, a SEQUENCE. Only its form is checked against the type: a
+    /// number, a text, `TRUE` or `NULL` is not a value of an OCTET
+    /// STRING, a BIT STRING, an OBJECT IDENTIFIER, a SEQUENCE, a SET or
+    /// a CHOICE, and the like. What is in braces is as written, and not
+    /// checked: `{ a "x" }` passes for a SEQUENCE whose `a` is an
+    /// INTEGER.
     Other(ast::Value),
 }
 
@@ -861,6 +866,30 @@ fn describe(raw: &Raw) -> String {
         Raw::Word(word) => format!("'{word}'"),
         Raw::Null => "NULL".to_string(),
         Raw::Other(_) => "a value".to_string(),
+    }
+}
+
+/// Whether a value may be of the built-in type `name` by its form: a
+/// number, a text, `TRUE` or `NULL` where only some types take one. What
+/// is in braces is not looked into.
+fn of_form(name: &str, raw: &Raw) -> bool {
+    let (number, text, boolean, null) = match name {
+        "GeneralizedTime" | "UTCTime" | "DATE" | "TIME-OF-DAY" | "DATE-TIME" | "DURATION"
+        | "ObjectDescriptor" | "TIME" => (false, true, false, false),
+        "REAL" => (true, false, false, false),
+        "OCTET STRING" | "BIT STRING" | "OBJECT IDENTIFIER" | "RELATIVE-OID" | "SEQUENCE"
+        | "SET" | "SEQUENCE OF" | "SET OF" | "CHOICE" | "EXTERNAL" | "EMBEDDED PDV" => {
+            (false, false, false, false)
+        }
+        _ => return true,
+    };
+
+    match raw {
+        Raw::Int(_) | Raw::Float => number,
+        Raw::Text(_) => text,
+        Raw::Bool(_) => boolean,
+        Raw::Null => null,
+        Raw::Word(_) | Raw::Other(_) => true,
     }
 }
 
@@ -1694,6 +1723,25 @@ impl<'a> Builder<'a> {
             return Ok((object, meta));
         }
 
+        // A field given twice (X.681 11.5 has each once).
+        if let Some(twice) = fields
+            .iter()
+            .enumerate()
+            .find(|(at, field)| fields[..*at].iter().any(|before| before.name == field.name))
+            .map(|(_, field)| &field.name)
+        {
+            self.warn(
+                OBJECT_NOT_OF_SYNTAX,
+                format!("{subject} gives field '{twice}' twice"),
+                context,
+            );
+            object
+                .unresolved
+                .push(self.unresolved(format!("it gives field '{twice}' twice"), context));
+
+            return Ok((object, meta));
+        }
+
         // What each setting is as written, should it not be followed.
         let mut written: Vec<&'a ast::Value> = Vec::new();
 
@@ -1890,10 +1938,33 @@ impl<'a> Builder<'a> {
 
                     Ok((setting, meta))
                 }
+                // A name of what is not a type.
+                ast::Value::Identifier(name)
+                    if let Some(section) = self.found_as(
+                        context.module,
+                        name,
+                        &[Section::Object, Section::ObjectSet, Section::Value],
+                    ) =>
+                {
+                    let what = section.what();
+
+                    self.warn(
+                        SETTING_OF_WRONG_KIND,
+                        format!("{subject} is '{name}', which is {what}, not a type"),
+                        context,
+                    );
+
+                    unresolved(self, problems, format!("'{name}' is {what}, not a type"))
+                }
                 ast::Value::Number(_)
                 | ast::Value::Bool(_)
                 | ast::Value::Str(_)
-                | ast::Value::Identifier(_) => wrong_kind(self, problems, "a value"),
+                | ast::Value::Identifier(_)
+                | ast::Value::BinaryString(_)
+                | ast::Value::HexString(_)
+                | ast::Value::PlusInfinity
+                | ast::Value::MinusInfinity
+                | ast::Value::NotANumber => wrong_kind(self, problems, "a value"),
                 _ => unresolved(self, problems, "it is not read".to_string()),
             },
             FieldKind::Value => {
@@ -1976,6 +2047,30 @@ impl<'a> Builder<'a> {
 
                         Ok((Setting::Object(id), meta))
                     }
+                    // A name that is not of an object, as that of a set.
+                    ast::Value::Type(type_)
+                        if is_plain(type_) && matches!(type_.body, Body::Referenced(_)) =>
+                    {
+                        let Body::Referenced(name) = &type_.body else {
+                            unreachable!()
+                        };
+                        let what = self
+                            .found_as(
+                                context.module,
+                                name,
+                                &[Section::ObjectSet, Section::Type, Section::Class],
+                            )
+                            .map(Section::what)
+                            .unwrap_or("a type");
+
+                        self.warn(
+                            SETTING_OF_WRONG_KIND,
+                            format!("{subject} is '{name}', which is {what}, not an object"),
+                            context,
+                        );
+
+                        unresolved(self, problems, format!("'{name}' is {what}, not an object"))
+                    }
                     ast::Value::Type(_) => wrong_kind(self, problems, "a type"),
                     ast::Value::Number(_) | ast::Value::Bool(_) | ast::Value::Str(_) => {
                         wrong_kind(self, problems, "a value")
@@ -2031,15 +2126,16 @@ impl<'a> Builder<'a> {
 
     /// Whether the text of an object that was left unread is an object
     /// of class `c` of module `m`, read again from where it begins, as
-    /// one left unread only for how deep it is in others is.
+    /// one left unread only for how deep it is in others is, or has in it
+    /// what is too deep to be read.
     fn reads_as_object(&self, text: &str, (m, c): (usize, usize)) -> bool {
         let class = &self.modules[m].object_classes[c];
         let mut reader = Reader::new(self);
-
-        read_text(&format!("{{{text}}}"), |i| {
+        let read = read_text(&format!("{{{text}}}"), |i| {
             read_object(i, &mut reader, m, class)
-        })
-        .is_some()
+        });
+
+        read.is_some() || reader.unreadable
     }
 
     /// The class of an object field or an object-set field.
@@ -2174,8 +2270,9 @@ impl<'a> Builder<'a> {
             return Setting::Type(TypeSetting::Other(type_.clone()));
         };
 
-        // A field of a class, `OP.&Result`, and a type that is built in.
-        if name.contains('.') || name.contains('&') || is_builtin_type_name(name) {
+        // A field of a class, `OP.&Result`, and a type that is built in,
+        // whether the compiler supports it or not.
+        if name.contains('.') || name.contains('&') || crate::compile::is_x680_type_name(name) {
             return Setting::Type(TypeSetting::Other(type_.clone()));
         }
 
@@ -2588,6 +2685,11 @@ impl<'a> Builder<'a> {
                     );
                 }
                 Body::BitString(_) => return Simple::Other(Some("BIT STRING".to_string())),
+                Body::Sequence(_)
+                | Body::Set(_)
+                | Body::Choice(_)
+                | Body::SequenceOf(..)
+                | Body::SetOf(..) => return Simple::Other(Some(type_.type_name())),
                 Body::Referenced(name) if is_builtin_type_name(name) => return builtin(name),
                 Body::Referenced(name) if !name.contains('&') => {
                     match compiler.lookup_type(name, context) {
@@ -2716,6 +2818,7 @@ impl<'a> Builder<'a> {
             )),
             (Simple::Text(_), Raw::Text(text)) => Ok(SettingValue::String(text)),
             (Simple::Null, Raw::Null) => Ok(SettingValue::Null),
+            (Simple::Other(Some(name)), raw) if !of_form(name, &raw) => not_of_type(&raw),
             (Simple::Other(_), raw) => Ok(SettingValue::Other(match raw {
                 Raw::Bool(value) => ast::Value::Bool(value),
                 Raw::Int(Some(number)) => match i64::try_from(number) {

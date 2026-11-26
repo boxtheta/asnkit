@@ -19,7 +19,7 @@ use winnow::ModalResult;
 
 /// Types that are not those of an object class, although they have no
 /// lower case letters.
-const NOT_CLASS_NAMES: [&str; 36] = [
+const NOT_CLASS_NAMES: [&str; 40] = [
     "ANY",
     "BMPString",
     "BOOLEAN",
@@ -56,6 +56,10 @@ const NOT_CLASS_NAMES: [&str; 36] = [
     "SEQUENCE",
     "SET",
     "CHOICE",
+    "RELATIVE-OID",
+    "TIME",
+    "OID-IRI",
+    "RELATIVE-OID-IRI",
 ];
 
 fn is_object_class_name(name: &str) -> bool {

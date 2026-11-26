@@ -101,11 +101,12 @@ impl std::error::Error for Error {}
 /// - Of information objects, which no type uses as the runtimes do not
 ///   check table constraints: `UnknownObjectClass`, an object or a set
 ///   of a class that is not defined or imported; `ObjectNotOfSyntax`,
-///   an object that does not follow the syntax of its class;
-///   `UnknownType`, a type setting that names a type that does not
-///   exist; `SettingOfWrongKind`, a setting that is not of the kind of
-///   its field, or an object of another class; `ValueNotOfType`, a
-///   value setting that is not a value of the type of its field;
+///   an object that does not follow the syntax of its class, or gives
+///   a field twice; `UnknownType`, a type setting that names a type
+///   that does not exist; `SettingOfWrongKind`, a setting that is not
+///   of the kind of its field, or an object of another class;
+///   `ValueNotOfType`, a value setting that is not a value of the type
+///   of its field;
 ///   `MissingSetting`, an object with no setting of a field that needs
 ///   one; and `UnknownObject`, a name in an object set or an object
 ///   setting that names nothing.

@@ -1302,3 +1302,234 @@ fn names_are_found_through_a_chain_of_imports() {
         ["k", "a"]
     );
 }
+
+#[test]
+fn settings_the_compiler_does_not_read_are_not_resolved_and_not_told() {
+    // Information from objects (X.681 15), INSTANCE OF, EMBEDDED PDV, a
+    // selection type and a type nested deeper than the parser reads, in
+    // objects that follow the syntax of their class.
+    let deep = "SEQUENCE { a ".repeat(70) + "INTEGER" + &" }".repeat(70);
+    let input = module(&format!(
+        "IMPORTS EXT FROM Other;\n\
+         ERR ::= CLASS {{ &code INTEGER, &Param OPTIONAL }} WITH SYNTAX {{ CODE &code [PARAM &Param] }}\n\
+         OP ::= CLASS {{ &code INTEGER, &Arg OPTIONAL, &err ERR OPTIONAL }} \
+         WITH SYNTAX {{ CODE &code [ARG &Arg] [ERR &err] }}\n\
+         Ch ::= CHOICE {{ a INTEGER, b BOOLEAN }}\n\
+         e1 ERR ::= {{ CODE 1 }}\ne2 ERR ::= {{ CODE 2 PARAM INTEGER }}\n\
+         o1 OP ::= {{ CODE 1 ARG e2.&Param }}\no2 OP ::= {{ CODE e1.&code }}\n\
+         o3 OP ::= {{ CODE 3 ARG INSTANCE OF EXT }}\no4 OP ::= {{ CODE 4 ARG EMBEDDED PDV }}\n\
+         o5 OP ::= {{ CODE 5 ARG a < Ch }}\no6 OP ::= {{ CODE 6 ARG {deep} }}\n\
+         o7 OP ::= {{ &code 7, &Arg e2.&Param }}\no8 OP ::= {{ CODE 8 ERR e2.&next }}"
+    ));
+    let (warnings, view) =
+        on_large_stack(move || (warnings_of(&input), information_objects(&input).unwrap()));
+
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    for (name, field) in [
+        ("o1", "&Arg"),
+        ("o2", "&code"),
+        ("o3", "&Arg"),
+        ("o4", "&Arg"),
+        ("o5", "&Arg"),
+        ("o6", "&Arg"),
+        ("o7", "&Arg"),
+        ("o8", "&err"),
+    ] {
+        let object = object(&view, name);
+
+        assert!(
+            matches!(object.setting(field), Some(Setting::Unresolved(_))),
+            "{name}: {object:?}"
+        );
+        assert_eq!(
+            object.unresolved.len(),
+            1,
+            "{name}: {:?}",
+            object.unresolved
+        );
+        assert!(
+            object.unresolved[0]
+                .reason
+                .starts_with(&format!("setting '{field}': ")),
+            "{name}: {:?}",
+            object.unresolved
+        );
+    }
+
+    // The built-in types of X.680 that the compiler does not support are
+    // built-in types, and not names that are not found.
+    let class = "C ::= CLASS { &Type } WITH SYNTAX { TYPE &Type }\n";
+
+    for type_ in ["TIME", "OID-IRI", "RELATIVE-OID-IRI", "RELATIVE-OID"] {
+        let input = module(&format!("{class}o C ::= {{ TYPE {type_} }}"));
+
+        assert!(warnings_of(&input).is_empty(), "{type_}");
+        assert_eq!(
+            builtin(object(&information_objects(&input).unwrap(), "o").setting("&Type")),
+            type_
+        );
+    }
+}
+
+#[test]
+fn settings_of_the_wrong_kind_and_fields_given_twice_are_told() {
+    let classes = "E ::= CLASS { &n INTEGER } WITH SYNTAX { N &n }\n\
+                   Sq ::= SEQUENCE { a INTEGER }\n\
+                   C ::= CLASS { &id INTEGER, &Type OPTIONAL, &o E OPTIONAL, &S E OPTIONAL, \
+                   &os OCTET STRING OPTIONAL, &bs BIT STRING OPTIONAL, &sq Sq OPTIONAL, \
+                   &oid OBJECT IDENTIFIER OPTIONAL, &r REAL OPTIONAL } \
+                   WITH SYNTAX { ID &id [TYPE &Type] [O &o] [SET &S] [OS &os] [BS &bs] [SQ &sq] \
+                   [OID &oid] [R &r] }\n\
+                   v INTEGER ::= 5\nen E ::= { N 1 }\nES E ::= { en }\nn C ::= { ID 0 }\n";
+    let warning_of = |body: &str| {
+        let input = module(&format!("{classes}{body}"));
+        let mut told = told(&input);
+
+        assert_eq!(told.len(), 1, "{body}: {told:?}");
+
+        let (kind, message) = told.remove(0);
+
+        (kind, message.split(", at line").next().unwrap().to_string())
+    };
+    let pair = |kind: &str, message: &str| (kind.to_string(), message.to_string());
+
+    for (body, expected) in [
+        // With the syntax of the class, as with its fields.
+        (
+            "o C ::= { ID 1 TYPE 5 }",
+            pair(
+                "SettingOfWrongKind",
+                "Setting '&Type' of object 'o' in module 'M' is a value, where its field takes \
+                 a type",
+            ),
+        ),
+        (
+            "o C ::= { ID 1 TYPE v }",
+            pair(
+                "SettingOfWrongKind",
+                "Setting '&Type' of object 'o' in module 'M' is 'v', which is a value, not a type",
+            ),
+        ),
+        (
+            "o C ::= { ID 1 TYPE n }",
+            pair(
+                "SettingOfWrongKind",
+                "Setting '&Type' of object 'o' in module 'M' is 'n', which is an object, not a \
+                 type",
+            ),
+        ),
+        (
+            "o C ::= { ID 1 O ES }",
+            pair(
+                "SettingOfWrongKind",
+                "Setting '&o' of object 'o' in module 'M' is 'ES', which is an object set, not \
+                 an object",
+            ),
+        ),
+        (
+            "o C ::= { ID 1 O 5 }",
+            pair(
+                "SettingOfWrongKind",
+                "Setting '&o' of object 'o' in module 'M' is a value, where its field takes an \
+                 object",
+            ),
+        ),
+        (
+            "o C ::= { ID 1 SET en }",
+            pair(
+                "SettingOfWrongKind",
+                "Setting '&S' of object 'o' in module 'M' is a name, where its field takes an \
+                 object set in braces",
+            ),
+        ),
+        (
+            "o C ::= { &id 1, &id 2 }",
+            pair(
+                "ObjectNotOfSyntax",
+                "Object 'o' in module 'M' gives field '&id' twice",
+            ),
+        ),
+        // The form of a value of a type the view does not convert.
+        (
+            "o C ::= { ID 1 OS 5 }",
+            pair(
+                "ValueNotOfType",
+                "Setting '&os' of object 'o' in module 'M' is 5, which is not a value of OCTET \
+                 STRING",
+            ),
+        ),
+        (
+            "o C ::= { ID 1 OS \"abc\" }",
+            pair(
+                "ValueNotOfType",
+                "Setting '&os' of object 'o' in module 'M' is \"abc\", which is not a value of \
+                 OCTET STRING",
+            ),
+        ),
+        (
+            "o C ::= { ID 1 BS TRUE }",
+            pair(
+                "ValueNotOfType",
+                "Setting '&bs' of object 'o' in module 'M' is TRUE, which is not a value of BIT \
+                 STRING",
+            ),
+        ),
+        (
+            "o C ::= { ID 1 SQ 5 }",
+            pair(
+                "ValueNotOfType",
+                "Setting '&sq' of object 'o' in module 'M' is 5, which is not a value of SEQUENCE",
+            ),
+        ),
+        (
+            "o C ::= { ID 1 OID \"1.2\" }",
+            pair(
+                "ValueNotOfType",
+                "Setting '&oid' of object 'o' in module 'M' is \"1.2\", which is not a value of \
+                 OBJECT IDENTIFIER",
+            ),
+        ),
+        (
+            "o C ::= { ID 1 R TRUE }",
+            pair(
+                "ValueNotOfType",
+                "Setting '&r' of object 'o' in module 'M' is TRUE, which is not a value of REAL",
+            ),
+        ),
+    ] {
+        assert_eq!(warning_of(body), expected, "{body}");
+    }
+
+    // The fields given twice are not resolved.
+    let view =
+        information_objects(&module(&format!("{classes}o C ::= {{ &id 1, &id 2 }}"))).unwrap();
+
+    assert_eq!(
+        reasons(&object(&view, "o").unresolved),
+        ["it gives field '&id' twice"]
+    );
+
+    // What is in braces is as written, and not checked.
+    let input = module(&format!(
+        "{classes}o C ::= {{ ID 1 OS 'FF'H BS {{ }} SQ {{ a \"x\" }} OID {{ 1 2 }} R 5 }}"
+    ));
+
+    assert!(warnings_of(&input).is_empty(), "{:?}", warnings_of(&input));
+
+    let view = information_objects(&input).unwrap();
+    let o = object(&view, "o");
+
+    assert!(o.is_resolved(), "{:?}", o.unresolved);
+
+    for field in ["&os", "&bs", "&sq", "&oid", "&r"] {
+        assert!(
+            matches!(
+                o.setting(field),
+                Some(Setting::Value(SettingValue::Other(_)))
+            ),
+            "{field}: {:?}",
+            o.setting(field)
+        );
+    }
+}

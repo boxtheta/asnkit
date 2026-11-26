@@ -4045,6 +4045,17 @@ pub(crate) struct Reader<'a> {
     /// a module, and where each ended. One is read once, however often a
     /// syntax with optional groups tries it.
     read: std::collections::HashMap<(usize, usize, String), (Value, usize)>,
+    /// Whether the object being read is read again, as it did not match
+    /// the syntax of its class: a setting that is not of the kind of its
+    /// field is kept as it is, and one that can not be read is skipped,
+    /// up to what may come after it, and is an `UnsupportedValue`.
+    lenient: bool,
+    /// The words of the syntax of the class of the object being read,
+    /// which may come after a setting.
+    stops: Vec<String>,
+    /// Whether a setting was not read for an error that is not one of
+    /// syntax, as one nested too deep, which is not skipped.
+    pub(crate) unreadable: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -4052,6 +4063,20 @@ impl<'a> Reader<'a> {
         Reader {
             classes,
             read: std::collections::HashMap::new(),
+            lenient: false,
+            stops: Vec::new(),
+            unreadable: false,
+        }
+    }
+}
+
+/// The words of a syntax, which are not settings.
+fn syntax_words(tokens: &[SyntaxToken], words: &mut Vec<String>) {
+    for token in tokens {
+        match token {
+            SyntaxToken::Word(word) if !word.starts_with('&') => words.push(word.clone()),
+            SyntaxToken::Word(_) => {}
+            SyntaxToken::Optional(group) => syntax_words(group, words),
         }
     }
 }
@@ -4109,6 +4134,37 @@ pub(crate) fn read_object<'a>(
     module: usize,
     class: &'a ObjectClassAssignment,
 ) -> R<Vec<ObjectField>> {
+    let checkpoint = i.checkpoint();
+    let mut stops = Vec::new();
+
+    syntax_words(class.syntax.as_deref().unwrap_or_default(), &mut stops);
+
+    let outer = (r.lenient, std::mem::replace(&mut r.stops, stops));
+
+    r.lenient = false;
+
+    let mut result = read_object_once(i, r, module, class);
+
+    // Again, to tell an object that does not follow the syntax from one
+    // with settings that are not read or not of their kind.
+    if result.is_err() {
+        forget_failure(i, &checkpoint);
+        r.lenient = true;
+        result = read_object_once(i, r, module, class);
+    }
+
+    (r.lenient, r.stops) = outer;
+
+    result
+}
+
+/// `read_object()`, once, as `r` reads.
+fn read_object_once<'a>(
+    i: &mut Input,
+    r: &mut Reader<'a>,
+    module: usize,
+    class: &'a ObjectClassAssignment,
+) -> R<Vec<ObjectField>> {
     lit(i, "{")?;
     let mut fields = Vec::new();
     let next = peek_char_ws(i);
@@ -4124,7 +4180,7 @@ pub(crate) fn read_object<'a>(
                 return backtrack();
             };
 
-            let (setting, text) = read_field_setting(i, r, module, field)?;
+            let (setting, text) = setting_of(i, r, module, field)?;
             fields.push(ObjectField {
                 name,
                 setting,
@@ -4193,6 +4249,128 @@ pub(crate) fn read_setting(
     field: &ObjectClassField,
 ) -> R<Value> {
     read_field_setting(i, r, module, field).map(|(setting, _)| setting)
+}
+
+/// The setting of `field` in an object being read, and the text of a
+/// value setting: by the kind of the field or, if the object is read
+/// again as it did not match (see `Reader::lenient`), as it is.
+fn setting_of(
+    i: &mut Input,
+    r: &mut Reader,
+    module: usize,
+    field: &ObjectClassField,
+) -> R<(Value, Option<String>)> {
+    if !r.lenient {
+        return read_field_setting(i, r, module, field);
+    }
+
+    let checkpoint = i.checkpoint();
+
+    match read_field_setting(i, r, module, field) {
+        Ok(read) if at_stop(i, r) => return Ok(read),
+        // Too deep to read: the object is not read, as it was not.
+        Err(error) if i.state.conversion_error.is_some() => {
+            r.unreadable = true;
+
+            return Err(error);
+        }
+        _ => {}
+    }
+
+    forget_failure(i, &checkpoint);
+
+    // A setting of another kind: a value for a type, a type or a name
+    // for a value, an object or a set.
+    let other = match field.kind() {
+        FieldKind::Type => value_tokens(i).map(|tokens| (setting_value(&tokens), None)),
+        _ if peek_char_ws(i).is_some_and(|c| c.is_ascii_uppercase()) => {
+            type_setting(i).map(|type_| (Value::Type(Box::new(type_)), None))
+        }
+        _ => value_tokens(i).map(|tokens| (setting_value(&tokens), None)),
+    };
+
+    if let Ok(read) = other
+        && at_stop(i, r)
+    {
+        return Ok(read);
+    }
+
+    forget_failure(i, &checkpoint);
+    skip_setting(i, r)?;
+
+    Ok((Value::UnsupportedValue, None))
+}
+
+/// Whether what comes next may come after a setting: the end of the
+/// object, a comma, or a word of the syntax of its class.
+fn at_stop(i: &mut Input, r: &Reader) -> bool {
+    match peek_char_ws(i) {
+        None | Some('}' | ',') => true,
+        Some(c) if c.is_ascii_alphanumeric() => {
+            let checkpoint = i.checkpoint();
+            let word = take_while_chars(i, |c| c.is_ascii_alphanumeric() || c == '-');
+
+            i.reset(&checkpoint);
+
+            r.stops.contains(&word)
+        }
+        Some(_) => false,
+    }
+}
+
+/// Skips a setting that can not be read, up to what may come after it
+/// (`at_stop()`), with what is in brackets, braces and quotes.
+fn skip_setting(i: &mut Input, r: &Reader) -> R<()> {
+    let offset = here(i);
+    let mut depth = 0usize;
+
+    loop {
+        ws(i);
+
+        let Some(c) = peek_char(i) else {
+            break;
+        };
+
+        if depth == 0 && at_stop(i, r) {
+            break;
+        }
+
+        match c {
+            '{' | '(' | '[' => {
+                depth += 1;
+                i.next_token();
+            }
+            '}' | ')' | ']' => {
+                if depth == 0 {
+                    break;
+                }
+
+                depth -= 1;
+                i.next_token();
+            }
+            '"' | '\'' => {
+                i.next_token();
+
+                while let Some(next) = i.next_token() {
+                    if next == c {
+                        break;
+                    }
+                }
+            }
+            c if c.is_ascii_alphanumeric() || c == '-' || c == '&' => {
+                take_while_chars(i, |c| c.is_ascii_alphanumeric() || c == '-' || c == '&');
+            }
+            _ => {
+                i.next_token();
+            }
+        }
+    }
+
+    if here(i) == offset {
+        return fail(i, offset, "setting");
+    }
+
+    Ok(())
 }
 
 /// `read_setting()`, and the text of a value setting as it is written.
@@ -4308,7 +4486,7 @@ fn syntax_match<'a>(
             SyntaxToken::Word(word) if !word.starts_with('&') => syntax_keyword(i, word)?,
             SyntaxToken::Word(word) => {
                 let (setting, text) = match class.fields.iter().find(|f| &f.name == word) {
-                    Some(field) => read_field_setting(i, r, module, field)?,
+                    Some(field) => setting_of(i, r, module, field)?,
                     // A field the class does not have is read by the case
                     // of its name, as when the class was not known.
                     None if word[1..].starts_with(|c: char| c.is_ascii_uppercase()) => {
