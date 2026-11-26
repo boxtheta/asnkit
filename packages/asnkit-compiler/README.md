@@ -145,7 +145,10 @@ It does not read `COMPONENTS OF` of a type written in place, as
 `COMPONENTS OF SEQUENCE { e INTEGER }`, which is valid (X.680 25.5):
 a syntax tree names the type of `COMPONENTS OF`, and so the compiler
 refuses it with an error that says so. Name the type in a type
-assignment of its own.
+assignment of its own. Nor does it read `COMPONENTS OF` a dummy
+parameter in a module of `AUTOMATIC TAGS`, of which the automatic tags
+are given after what it takes in once the type is given its actual
+parameters (X.680 25.4): that is an error that says so too.
 
 What meets a limit is not resolved, with a reason that says so, and the
 compiler warns of it with a `LimitReached`, which tells what is

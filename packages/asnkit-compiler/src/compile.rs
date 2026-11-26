@@ -523,6 +523,10 @@ pub(crate) struct Taking {
     /// How deep in the types of members what is taken in is, of the type
     /// being worked out.
     in_member: usize,
+    /// The dummy parameters of the type being worked out, of which
+    /// `COMPONENTS OF` is taken in once the type is given its actual
+    /// parameters.
+    dummies: Vec<String>,
     /// How many members `COMPONENTS OF` in the types of members has taken
     /// in, in all the types of the specification.
     in_members: usize,
@@ -559,6 +563,12 @@ impl Compiler {
                     self.take_in_items(group, module, taking)?,
                 )),
                 MemberItem::ExtensionMarker => expanded.push(MemberItem::ExtensionMarker),
+                MemberItem::ComponentsOf(type_)
+                    if type_.common.actual_parameters.is_none()
+                        && taking.dummies.contains(&type_.type_name()) =>
+                {
+                    expanded.push(item.clone());
+                }
                 MemberItem::ComponentsOf(type_) => {
                     let (root, m, size) = self.root_of(type_, module, taking)?;
 
@@ -704,11 +714,13 @@ impl Compiler {
             let items = root(members_ref(&given).map(Vec::as_slice).unwrap_or_default());
 
             let in_member = std::mem::take(&mut taking.in_member);
+            let dummies = std::mem::take(&mut taking.dummies);
 
             taking.depth += 1;
             let taken = self.take_in_items(&items, m, taking);
             taking.depth -= 1;
             taking.in_member = in_member;
+            taking.dummies = dummies;
 
             let taken = taken?;
             let size = members_in(&taken);
@@ -741,6 +753,7 @@ impl Compiler {
         let (found, found_module) = self.referred_sequence(m, t)?;
         // What it takes in is counted as that type's.
         let in_member = std::mem::take(&mut taking.in_member);
+        let dummies = std::mem::take(&mut taking.dummies);
         let taken = match found.common.actual_parameters.is_some() {
             true => self
                 .root_of(&found, found_module, taking)
@@ -754,7 +767,7 @@ impl Compiler {
         };
 
         taking.in_member = in_member;
-
+        taking.dummies = dummies;
         taking.taking.remove(&(m, t));
 
         let (taken, written_in) = taken?;
@@ -820,6 +833,14 @@ impl Compiler {
         for index in 0..self.modules[module].types.len() {
             let mut type_ = self.modules[module].types[index].type_.clone();
 
+            taking.dummies = type_
+                .common
+                .parameters
+                .iter()
+                .flatten()
+                .map(|parameter| parameter.name.clone())
+                .collect();
+
             if has_components_of_in(&type_) {
                 let assignment = &self.modules[module].types[index];
 
@@ -828,6 +849,8 @@ impl Compiler {
                 self.modules[module].types[index].type_ = type_;
             }
         }
+
+        taking.dummies.clear();
 
         for class in 0..self.modules[module].object_classes.len() {
             for field in 0..self.modules[module].object_classes[class].fields.len() {
@@ -845,6 +868,34 @@ impl Compiler {
         *in_members = taking.in_members;
 
         Ok(())
+    }
+}
+
+/// Gives the type of each `COMPONENTS OF` in `type_`, at any depth, the
+/// module `name` as `of_module_named()` does, as that of a dummy parameter
+/// is the type given for it where the type is given its actual parameters.
+fn qualify_components_of(type_: &mut Type, name: &str) {
+    match &mut type_.body {
+        Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+            for item in items.iter_mut() {
+                match item {
+                    MemberItem::ComponentsOf(taken) => of_module_named(taken, name),
+                    MemberItem::Member(member) => qualify_components_of(&mut member.type_, name),
+                    MemberItem::Group(group) => {
+                        for inner in group.iter_mut() {
+                            if let MemberItem::Member(member) = inner {
+                                qualify_components_of(&mut member.type_, name);
+                            }
+                        }
+                    }
+                    MemberItem::ExtensionMarker => {}
+                }
+            }
+        }
+        Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
+            qualify_components_of(element, name)
+        }
+        _ => {}
     }
 }
 
@@ -1099,6 +1150,29 @@ impl Compiler {
         module: usize,
         parameters: &[String],
     ) -> CompileResult<()> {
+        // Of members with `COMPONENTS OF` a dummy parameter, which takes
+        // in members only once the type is given its actual parameters,
+        // the tags are worked out then. Automatic tags are given after what
+        // is taken in is (X.680 25.4), the tags of which are given already
+        // then, and can not be told from those written.
+        if let Some(MemberItem::ComponentsOf(taken)) = members.iter().find(|item| {
+            matches!(item, MemberItem::ComponentsOf(taken)
+                if taken.common.actual_parameters.is_none()
+                    && parameters.contains(&taken.type_name()))
+        }) {
+            if module_tags == "AUTOMATIC" {
+                return Err(format!(
+                    "COMPONENTS OF the dummy parameter '{}' in a module of AUTOMATIC TAGS is not \
+                     read, a limit of asnkit, as the tags of what it takes in are given before \
+                     it is: give the type a parameter of its own in a module of EXPLICIT or \
+                     IMPLICIT TAGS",
+                    taken.type_name()
+                ));
+            }
+
+            return Ok(());
+        }
+
         // Groups are flattened, one level.
         let mut flat: Vec<&mut Member> = Vec::new();
 
@@ -1556,6 +1630,20 @@ fn dummy_to_actual_type(
     left: &std::cell::Cell<Option<usize>>,
 ) {
     if let Some(members) = members_of(type_) {
+        // `COMPONENTS OF` a dummy parameter is of the type given for it,
+        // which is taken in once the type is given its actual parameters.
+        for item in members.iter_mut() {
+            if let MemberItem::ComponentsOf(taken) = item {
+                for (dummy, actual) in dummy_parameters.iter().zip(actual_parameters) {
+                    if let (Value::Type(actual), None) = (actual, &taken.common.actual_parameters)
+                        && taken.type_name() == *dummy
+                    {
+                        **taken = (**actual).clone();
+                    }
+                }
+            }
+        }
+
         // Of the members, and of those of extension addition groups, the
         // types and the defaults, which may be dummy values.
         let mut flat: Vec<&mut Member> = Vec::new();
@@ -1895,6 +1983,26 @@ impl Compiler {
         }
 
         self.parameterization_step_1_type(&mut copy, type_name, parameterized_module, depth + 1)?;
+
+        // What `COMPONENTS OF` a dummy parameter takes in, now that it is
+        // the type given for it, which is looked up where it is given.
+        if has_components_of_in(&copy) {
+            if module != parameterized_module {
+                let name = self.modules[module].name.clone();
+
+                qualify_components_of(&mut copy, &name);
+            }
+
+            self.take_in_type(&mut copy, parameterized_module, &mut Taking::default())?;
+
+            let tags = self.modules[parameterized_module]
+                .tags
+                .clone()
+                .unwrap_or_else(|| "EXPLICIT".to_string());
+
+            self.pre_process_tags_type(&mut copy, &tags, parameterized_module, &[])?;
+        }
+
         update(type_, &copy);
 
         if type_.common.module_name.is_none() && module != parameterized_module {

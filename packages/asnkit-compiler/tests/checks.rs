@@ -525,6 +525,35 @@ fn components_of_a_type_by_reference_takes_in_its_members() {
     );
 }
 
+/// `COMPONENTS OF` a dummy parameter takes in the members of the type
+/// given for it, once the type is given its actual parameters, at the top
+/// and in a type in a type, which was a false error, `Type 'T' not found`,
+/// at base too. In a module of AUTOMATIC TAGS, of which the tags of what
+/// is taken in would be given before it is, it is an error that says so,
+/// a limit of asnkit.
+#[test]
+fn components_of_a_dummy_parameter_takes_in_the_type_given() {
+    let types = "P {T} ::= SEQUENCE { m SEQUENCE { COMPONENTS OF T, z BOOLEAN } }\n\
+                 Q {T} ::= SET { COMPONENTS OF T, z BOOLEAN }\n\
+                 A ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL }\nS ::= P {A}\nR ::= Q {A}";
+
+    for tags in ["", "EXPLICIT TAGS", "IMPLICIT TAGS"] {
+        let input = Input::String(format!("Foo DEFINITIONS {tags} ::= BEGIN\n{types}\nEND\n"));
+
+        assert_eq!(compiled_members(&input, "Foo", "S"), "m{a b z}", "{tags}");
+        assert_eq!(compiled_members(&input, "Foo", "R"), "a b z", "{tags}");
+    }
+
+    assert!(
+        error_of(types).starts_with(
+            "COMPONENTS OF the dummy parameter 'T' in a module of AUTOMATIC TAGS is not read, a \
+             limit of asnkit"
+        ),
+        "{}",
+        error_of(types)
+    );
+}
+
 /// Every name in a member taken in by `COMPONENTS OF` from another module
 /// is looked up in the module it is written in (X.680 25.5): its default,
 /// the tag of its type and the named number its default names, which were

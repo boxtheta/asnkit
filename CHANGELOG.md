@@ -488,6 +488,15 @@ security fixes.
 
 ### Fixed
 
+- `COMPONENTS OF T`, where `T` is a dummy parameter, as in `P {T} ::=
+  SEQUENCE { m SEQUENCE { COMPONENTS OF T, z BOOLEAN } }`, was a false
+  error, `Type 'T' not found`, as at base. It takes in the members of the
+  type given for `T`, looked up where it is given, once the type is
+  given its actual parameters. In a module of `AUTOMATIC TAGS`, where
+  automatic tags are given after what is taken in is (X.680 25.4), and
+  the tags of that are given before it is, it is an error that says so, a
+  limit of asnkit.
+
 - `COMPONENTS OF A`, where `A` is a sequence type by reference, as `A ::=
   B`, with a tag or a constraint of its own, which are ignored, or given
   actual parameters, as `A ::= P {INTEGER}`, took in nothing, in silence,
