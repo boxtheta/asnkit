@@ -242,6 +242,13 @@ security fixes.
     B)`. Each compiled. A constraint of the type of a field of values,
     as `C.&id (1..2)`, is not held to the row of Table 11 of object
     class field types, of which it is not clear whether it is meant.
+  - A value of a `SEQUENCE` or a `SET` with a member of an extension
+    addition group and not another of it that is neither `OPTIONAL` nor
+    `DEFAULT` (X.680 25.13, 27.4), as `{ x 1, p 2 }` where the group is
+    `[[ p INTEGER, q INTEGER ]]`, and a value of a `SEQUENCE` with an
+    extension addition and not one before it that is neither (25.15),
+    as `{ a 1, c 3 }` of `SEQUENCE { a INTEGER, ..., b INTEGER, c
+    INTEGER }`. Each compiled.
   - An actual parameter given for a dummy value that is not a value of
     its governor, or of the type given for it if it is a dummy, as `Q
     {9}` where `Q {INTEGER (0..5):d} ::= ...` (X.683 9.2, 9.3), which

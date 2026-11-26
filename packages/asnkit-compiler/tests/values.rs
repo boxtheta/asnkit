@@ -1527,6 +1527,49 @@ fn zero_written_as_a_real_number_is_taken_against_x680_12_9() {
     compiles("x REAL ::= 0.0\ny REAL ::= -0.0\nz REAL ::= 0e0\nT ::= REAL (0.0..1.0)");
 }
 
+/// A value of a SEQUENCE or a SET that has a member of an extension
+/// addition group has those of the group that are neither OPTIONAL nor
+/// DEFAULT (X.680 25.13, 27.4), and one of a SEQUENCE that has an
+/// extension addition has those before it that are neither (25.15), of
+/// which a group as a whole is optional. Each compiled.
+#[test]
+fn a_value_has_what_its_extension_additions_need() {
+    for (body, expected) in [
+        (
+            "S ::= SEQUENCE { x INTEGER, ..., [[ p INTEGER, q INTEGER ]] }\nv S ::= { x 1, p 2 }",
+            "Value 'v' in module 'M' is { x 1, p 2 }, which has 'p' of an extension addition \
+             group, and not 'q' of it, which is neither OPTIONAL nor DEFAULT (X.680 25.13)",
+        ),
+        (
+            "S ::= SET { x INTEGER, ..., [[ p INTEGER OPTIONAL, q INTEGER ]] }\n\
+             v S ::= { x 1, p 2 }",
+            "Value 'v' in module 'M' is { x 1, p 2 }, which has 'p' of an extension addition \
+             group, and not 'q' of it, which is neither OPTIONAL nor DEFAULT (X.680 25.13)",
+        ),
+        (
+            "S ::= SEQUENCE { a INTEGER, ..., b INTEGER, c INTEGER }\nv S ::= { a 1, c 3 }",
+            "Value 'v' in module 'M' is { a 1, c 3 }, which has 'c', an extension addition, and \
+             not 'b' before it, which is neither OPTIONAL nor DEFAULT (X.680 25.15)",
+        ),
+        (
+            "S ::= SEQUENCE { a INTEGER, ..., b INTEGER, [[ c INTEGER ]] }\n\
+             T ::= SEQUENCE { s S DEFAULT { a 1, c 3 } }",
+            "The default of 'T.s' in module 'M' is { a 1, c 3 }, which has 'c', an extension \
+             addition, and not 'b' before it, which is neither OPTIONAL nor DEFAULT (X.680 25.15)",
+        ),
+    ] {
+        assert_eq!(error_of(body), expected, "{body}");
+    }
+
+    compiles(
+        "S ::= SEQUENCE { x INTEGER, ..., [[ p INTEGER, q INTEGER OPTIONAL ]], [[ r INTEGER ]] }\n\
+         a S ::= { x 1 }\nb S ::= { x 1, p 2 }\nc S ::= { x 1, r 3 }\n\
+         T ::= SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL, c INTEGER DEFAULT 0, d INTEGER, \
+         ..., z INTEGER }\nd T ::= { a 1, d 4, z 9 }\ne T ::= { a 1, z 9 }\n\
+         U ::= SET { a INTEGER, ..., b INTEGER, c INTEGER }\nf U ::= { a 1, c 3 }",
+    );
+}
+
 /// A real number written is held as the double of IEEE 754 nearest it,
 /// as an `.asni` file and the runtimes hold it, and must be that double:
 /// one beyond the greatest, so near zero that it is another, or of more

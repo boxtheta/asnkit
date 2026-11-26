@@ -2645,6 +2645,68 @@ impl<'a> Values<'a> {
             }
         }
 
+        // The extension additions of the type itself, as `COMPONENTS OF`
+        // takes in the root alone (25.5), in order: each the members of a
+        // group, or one alone.
+        let mut additions: Vec<(Vec<&ast::Member>, bool)> = Vec::new();
+        let mut markers = 0;
+
+        for item in items {
+            match item {
+                MemberItem::ExtensionMarker => markers += 1,
+                MemberItem::Member(member) if markers == 1 => additions.push((vec![member], false)),
+                MemberItem::Group(group) => additions.push((
+                    group
+                        .iter()
+                        .filter_map(|inner| match inner {
+                            MemberItem::Member(member) => Some(member),
+                            _ => None,
+                        })
+                        .collect(),
+                    true,
+                )),
+                _ => {}
+            }
+        }
+
+        let needed = |member: &ast::Member| !member.optional && member.default.is_none();
+        for (at, (group, is_group)) in additions.iter().enumerate() {
+            let Some(present) = group
+                .iter()
+                .find(|member| seen.contains(member.name.as_str()))
+            else {
+                continue;
+            };
+
+            // Of a group given in part, those it needs (25.13, 27.4).
+            if *is_group
+                && let Some(missing) = group
+                    .iter()
+                    .find(|member| needed(member) && !seen.contains(member.name.as_str()))
+            {
+                return wrong(format!(
+                    "has '{}' of an extension addition group, and not '{}' of it, which is \
+                     neither OPTIONAL nor DEFAULT (X.680 25.13)",
+                    present.name, missing.name
+                ));
+            }
+
+            // Of a SEQUENCE, the extension additions before one given that
+            // are neither OPTIONAL nor DEFAULT (25.15); a group as a whole
+            // is optional (25.13).
+            if in_order
+                && let Some((missing, _)) = additions[..at].iter().find(|(before, is_group)| {
+                    !is_group && needed(before[0]) && !seen.contains(before[0].name.as_str())
+                })
+            {
+                return wrong(format!(
+                    "has '{}', an extension addition, and not '{}' before it, which is neither \
+                     OPTIONAL nor DEFAULT (X.680 25.15)",
+                    present.name, missing[0].name
+                ));
+            }
+        }
+
         Ok(())
     }
 
