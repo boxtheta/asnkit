@@ -550,9 +550,10 @@ security fixes.
   before.
 
 - XER named an element of no name of a `SEQUENCE OF` or a `SET OF` of
-  `EXTERNAL` `<EXTERNAL>`, in the runtimes for Rust, Python and the JVM
-  and in the schemas of `asnkitcc schema`, where X.680 Table 4 has
-  `SEQUENCE` for an `ExternalType` (12.36). It is `<SEQUENCE>`.
+  `EXTERNAL` `<EXTERNAL>`, in the runtimes for Rust, Python and the JVM,
+  where X.680 Table 4 has `SEQUENCE` for an `ExternalType` (12.36). It
+  is `<SEQUENCE>`. (`asnkitcc schema` writes no schema of an `EXTERNAL`,
+  of which a member is an open type.)
 
 - The decoders of JER and XER of the runtimes for Rust, Python and the
   JVM took a `data-value-descriptor` in a value of a `CHARACTER STRING`,
@@ -611,13 +612,19 @@ security fixes.
 - The runtime for Rust took a default of an `OBJECT IDENTIFIER` in
   braces, as `DEFAULT { 1 2 3 }`, and a default with a `NULL` in it, as
   `DEFAULT fixed : NULL` of a `CHOICE`, as no default, and the member
-  had to be there. Each is the value it is.
+  had to be there. Each is the value it is. So the bytes of such a
+  member change in DER, PER, UPER and OER: one equal to its default,
+  which was written as if the member were mandatory, is left out (X.690
+  11.5, X.691 19.5, X.696 16.3), PER, UPER and OER write a presence bit
+  for it, which they did not, and a member left out is decoded as its
+  default, where it was an error.
 - The runtime for Python took a default of an `OBJECT IDENTIFIER` in
   braces, as `DEFAULT { 1 2 3 }`, as the list `[1, 2, 3]`, which it
   decoded too, and not as `"1.2.3"`.
 - The runtime for the JVM took a default of an `OBJECT IDENTIFIER` in
   braces, and one with a `NULL` in it, as no default, as that for Rust
-  did.
+  did, and its bytes of such a member in DER change as those of the
+  runtime for Rust do.
 
 - A REAL of a mantissa, a base and an exponent, as `{ mantissa 1, base
   10, exponent 400 }`, was compared with the bounds of a constraint as a
