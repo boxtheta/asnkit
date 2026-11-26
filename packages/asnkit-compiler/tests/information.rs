@@ -219,10 +219,10 @@ fn what_could_not_be_read_is_told() {
     let op2 = object(&view, "op2");
 
     assert!(matches!(
-        op2.setting("&Argument"),
+        view.setting(op2, "&Argument"),
         Some(Setting::Unresolved(_))
     ));
-    assert_eq!(op2.setting("&code"), Some(&integer(1)));
+    assert_eq!(view.setting(op2, "&code"), Some(&integer(1)));
     assert_eq!(
         reasons(&op2.unresolved),
         ["setting '&Argument': type 'Missing' is not found"]
@@ -231,8 +231,8 @@ fn what_could_not_be_read_is_told() {
     let op3 = object(&view, "op3");
 
     assert!(op3.is_resolved());
-    assert_eq!(builtin(op3.setting("&Argument")), "BOOLEAN");
-    assert_eq!(op3.setting("&code"), Some(&integer(1)));
+    assert_eq!(builtin(view.setting(op3, "&Argument")), "BOOLEAN");
+    assert_eq!(view.setting(op3, "&code"), Some(&integer(1)));
 
     let op4 = object(&view, "op4");
 
@@ -336,18 +336,18 @@ fn objects_in_objects_and_sets_in_sets_are_resolved() {
     let e1 = object(&view, "e1");
 
     assert!(e1.is_resolved());
-    assert_eq!(builtin(e1.setting("&Parameter")), "INTEGER");
-    assert_eq!(e1.setting("&code"), Some(&integer(1)));
+    assert_eq!(builtin(view.setting(e1, "&Parameter")), "INTEGER");
+    assert_eq!(view.setting(e1, "&code"), Some(&integer(1)));
 
     // An object by name, and one written in place, which is e1 again.
-    let Some(Setting::Object(error)) = object(&view, "op1").setting("&error") else {
+    let Some(Setting::Object(error)) = view.setting(object(&view, "op1"), "&error") else {
         panic!()
     };
 
     assert_eq!(view[*error], *e1);
 
     let op2 = object(&view, "op2");
-    let Some(Setting::Object(error)) = op2.setting("&error") else {
+    let Some(Setting::Object(error)) = view.setting(op2, "&error") else {
         panic!()
     };
     let error = &view[*error];
@@ -356,13 +356,13 @@ fn objects_in_objects_and_sets_in_sets_are_resolved() {
     assert_eq!(error.name, None);
     assert_eq!(error.class, name("M", "ERR"));
     assert_eq!(error.settings, e1.settings);
-    assert_eq!(op2.setting("&code"), Some(&integer(2)));
+    assert_eq!(view.setting(op2, "&code"), Some(&integer(2)));
 
     // A value of a SEQUENCE is read with the type of the field, with the
     // syntax of the class or with its fields.
     for op in ["op3", "op7"] {
         let op = object(&view, op);
-        let Some(Setting::Value(SettingValue::Other(value))) = op.setting("&seq") else {
+        let Some(Setting::Value(SettingValue::Other(value))) = view.setting(op, "&seq") else {
             panic!("{op:?}")
         };
 
@@ -377,11 +377,17 @@ fn objects_in_objects_and_sets_in_sets_are_resolved() {
     }
 
     // The INTEGER of the code has no constraint.
-    assert_eq!(object(&view, "op4").setting("&code"), Some(&integer(70000)));
+    assert_eq!(
+        view.setting(object(&view, "op4"), "&code"),
+        Some(&integer(70000))
+    );
 
     let op5 = object(&view, "op5");
 
-    assert!(matches!(op5.setting("&code"), Some(Setting::Unresolved(_))));
+    assert!(matches!(
+        view.setting(op5, "&code"),
+        Some(Setting::Unresolved(_))
+    ));
     assert_eq!(
         reasons(&op5.unresolved),
         ["setting '&code': it is \"x\", which is not a value of INTEGER"]
@@ -393,8 +399,8 @@ fn objects_in_objects_and_sets_in_sets_are_resolved() {
 
     let opa = object(&view, "opa");
 
-    assert_eq!(builtin(opa.setting("&Argument")), "SEQUENCE");
-    assert_eq!(opa.setting("&code"), Some(&integer(-5)));
+    assert_eq!(builtin(view.setting(opa, "&Argument")), "SEQUENCE");
+    assert_eq!(view.setting(opa, "&code"), Some(&integer(-5)));
 
     // op8 and the object written like it are one; op9 is after the
     // extension marker.
@@ -432,13 +438,16 @@ fn a_type_setting_tells_a_plain_reference_from_anything_else() {
 
     // Through the import, and by the name of the module.
     for op in ["op1", "op3"] {
-        assert_eq!(reference(object(&view, op).setting("&Argument")), &t);
+        assert_eq!(reference(view.setting(object(&view, op), "&Argument")), &t);
     }
 
     // A value by reference.
-    assert_eq!(object(&view, "op3").setting("&code"), Some(&integer(5)));
+    assert_eq!(
+        view.setting(object(&view, "op3"), "&code"),
+        Some(&integer(5))
+    );
 
-    let Some(Setting::Type(op2)) = object(&view, "op2").setting("&Argument") else {
+    let Some(Setting::Type(op2)) = view.setting(object(&view, "op2"), "&Argument") else {
         panic!()
     };
 
@@ -454,10 +463,10 @@ fn a_type_setting_tells_a_plain_reference_from_anything_else() {
 
     let op4 = object(&view, "op4");
 
-    assert_eq!(reference(op4.setting("&Argument")), &t);
-    assert_eq!(builtin(op4.setting("&Result")), "OP.&Result");
+    assert_eq!(reference(view.setting(op4, "&Argument")), &t);
+    assert_eq!(builtin(view.setting(op4, "&Result")), "OP.&Result");
 
-    let Some(Setting::Type(op7)) = object(&view, "op7").setting("&Argument") else {
+    let Some(Setting::Type(op7)) = view.setting(object(&view, "op7"), "&Argument") else {
         panic!()
     };
 
@@ -473,10 +482,10 @@ fn a_type_setting_tells_a_plain_reference_from_anything_else() {
     let op5 = object(&view, "op5");
 
     assert_eq!(
-        op5.setting("&path"),
+        view.setting(op5, "&path"),
         Some(&Setting::Value(SettingValue::String("a/b".to_string())))
     );
-    assert_eq!(object(&view, "op6").setting("&path"), None);
+    assert_eq!(view.setting(object(&view, "op6"), "&path"), None);
 
     let svc2 = set(&view, "Svc2");
 
@@ -604,7 +613,7 @@ fn objects_in_objects_are_followed_to_a_depth() {
     // tells that the one in it is not, down to the deepest.
     let mut object = object(&view, "o");
 
-    while let Some(Setting::Object(inner)) = object.setting("&next") {
+    while let Some(Setting::Object(inner)) = view.setting(object, "&next") {
         assert_eq!(
             reasons(&object.unresolved),
             ["setting '&next': the object in it is not resolved"]
@@ -847,7 +856,7 @@ fn values_are_followed_and_converted_by_the_types_of_their_fields() {
     assert!(warnings_of(&input).is_empty(), "{:?}", warnings_of(&input));
 
     let view = information_objects(&input).unwrap();
-    let value = |object: &Object, field: &str| match object.setting(field) {
+    let value = |object: &Object, field: &str| match view.setting(object, field) {
         Some(Setting::Value(value)) => value.clone(),
         other => panic!("{field}: {other:?}"),
     };
@@ -864,7 +873,7 @@ fn values_are_followed_and_converted_by_the_types_of_their_fields() {
     assert_eq!(value(a, "&name"), SettingValue::String("FALSE".to_string()));
     assert_eq!(value(a, "&null"), SettingValue::Null);
     assert!(matches!(value(a, "&id"), SettingValue::Other(_)));
-    assert!(a.settings.iter().all(|setting| !setting.from_default));
+    assert!(view.settings(a).all(|setting| !setting.from_default));
 
     // The defaults of the class, read as settings are.
     let b = object(&view, "b");
@@ -874,8 +883,11 @@ fn values_are_followed_and_converted_by_the_types_of_their_fields() {
         value(b, "&color"),
         SettingValue::Enumerated("green".to_string())
     );
-    assert!(b.settings.iter().all(|setting| setting.from_default));
-    assert_eq!(b.settings.len(), 2);
+    // Held once, by the class, which the object takes.
+    assert!(b.settings.is_empty());
+    assert!(view.settings(b).all(|setting| setting.from_default));
+    assert_eq!(view.settings(b).count(), 2);
+    assert!(view.takes_default(b, "&flag"));
 
     let class = view.class("M", "C").unwrap();
 
@@ -1077,7 +1089,7 @@ fn an_object_named_twice_is_held_once() {
 
     let top = object(&view, &format!("o{depth}"));
     let (Some(Setting::Object(a)), Some(Setting::Object(b))) =
-        (top.setting("&a"), top.setting("&b"))
+        (view.setting(top, "&a"), view.setting(top, "&b"))
     else {
         panic!("{top:?}")
     };
@@ -1090,13 +1102,14 @@ fn an_object_named_twice_is_held_once() {
 
     assert!(d.is_resolved(), "{:?}", d.unresolved);
 
-    let (Some(Setting::Object(a)), Some(Setting::Object(b))) = (d.setting("&a"), d.setting("&b"))
+    let (Some(Setting::Object(a)), Some(Setting::Object(b))) =
+        (view.setting(d, "&a"), view.setting(d, "&b"))
     else {
         panic!("{d:?}")
     };
 
     assert_ne!(a, b);
-    assert_eq!(view[*a].setting("&a"), view[*b].setting("&a"));
+    assert_eq!(view.setting(&view[*a], "&a"), view.setting(&view[*b], "&a"));
 }
 
 #[test]
@@ -1121,7 +1134,10 @@ fn objects_named_in_objects_are_followed_to_a_depth() {
         reasons(&o64.unresolved),
         ["it has objects in it more than 64 levels deep, which are not followed"]
     );
-    assert!(matches!(o64.setting("&next"), Some(Setting::Unresolved(_))));
+    assert!(matches!(
+        view.setting(o64, "&next"),
+        Some(Setting::Unresolved(_))
+    ));
     assert_eq!(
         reasons(&object(&view, "o65").unresolved),
         ["setting '&next': object 'o64' is not resolved"]
@@ -1246,27 +1262,44 @@ fn objects_are_the_same_only_if_surely_so() {
     }
 }
 
+/// Objects in a set, and a chain of sets: each name was looked up by
+/// scanning all the assignments, in time that grew with the square of
+/// their number. Four times the names take four times the time, or a
+/// little more, and not sixteen.
 #[test]
 fn names_are_looked_up_in_time_that_does_not_grow_with_their_number() {
-    // 20 000 objects in a set, and a chain of 20 000 sets.
-    let count = 20_000;
-    let objects: String = (0..count)
-        .map(|n| format!("o{n} C ::= {{ &id {n} }}\n"))
-        .collect();
-    let all: Vec<String> = (0..count).map(|n| format!("o{n}")).collect();
-    let chain: String = (1..count)
-        .map(|n| format!("S{n} C ::= {{ S{} }}\n", n - 1))
-        .collect();
-    let input = module(&format!(
-        "C ::= CLASS {{ &id INTEGER UNIQUE }}\n{objects}All C ::= {{ {} }}\nS0 C ::= {{ o0 }}\n{chain}",
-        all.join(" | ")
-    ));
-    let started = std::time::Instant::now();
-    let view = on_large_stack(move || information_objects(&input).unwrap());
+    let time = |count: usize| {
+        let objects: String = (0..count)
+            .map(|n| format!("o{n} C ::= {{ &id {n} }}\n"))
+            .collect();
+        let all: Vec<String> = (0..count).map(|n| format!("o{n}")).collect();
+        let chain: String = (1..count)
+            .map(|n| format!("S{n} C ::= {{ S{} }}\n", n - 1))
+            .collect();
+        let input = module(&format!(
+            "C ::= CLASS {{ &id INTEGER UNIQUE }}\n{objects}All C ::= {{ {} }}\nS0 C ::= {{ o0 }}\n{chain}",
+            all.join(" | ")
+        ));
+        let mut times = Vec::new();
 
-    assert!(started.elapsed() < std::time::Duration::from_secs(20));
-    assert_eq!(set(&view, "All").objects.len(), count);
-    assert_eq!(names(&view, set(&view, &format!("S{}", count - 1))), ["o0"]);
+        for _ in 0..2 {
+            let input = input.clone();
+            let started = std::time::Instant::now();
+            let view = on_large_stack(move || information_objects(&input).unwrap());
+
+            times.push(started.elapsed());
+            assert_eq!(set(&view, "All").objects.len(), count);
+            assert_eq!(names(&view, set(&view, &format!("S{}", count - 1))), ["o0"]);
+        }
+
+        times.into_iter().min().unwrap()
+    };
+    let (small, large) = (time(5000), time(20_000));
+
+    assert!(
+        large < small * 9,
+        "{small:?} for 5000 names, {large:?} for 20 000"
+    );
 }
 
 #[test]
@@ -1292,10 +1325,10 @@ fn names_are_found_through_a_chain_of_imports() {
 
     assert!(a.is_resolved(), "{:?}", a.unresolved);
     assert_eq!(a.class, name("C", "K"));
-    assert_eq!(a.setting("&id"), Some(&integer(7)));
-    assert_eq!(reference(a.setting("&Type")), &name("C", "T"));
+    assert_eq!(view.setting(a, "&id"), Some(&integer(7)));
+    assert_eq!(reference(view.setting(a, "&Type")), &name("C", "T"));
     assert!(
-        matches!(a.setting("&next"), Some(Setting::Object(k)) if view[*k].name == Some(name("C", "k")))
+        matches!(view.setting(a, "&next"), Some(Setting::Object(k)) if view[*k].name == Some(name("C", "k")))
     );
     assert_eq!(
         names(&view, view.object_set("A", "As").unwrap()),
@@ -1339,7 +1372,7 @@ fn settings_the_compiler_does_not_read_are_not_resolved_and_not_told() {
         let object = object(&view, name);
 
         assert!(
-            matches!(object.setting(field), Some(Setting::Unresolved(_))),
+            matches!(view.setting(object, field), Some(Setting::Unresolved(_))),
             "{name}: {object:?}"
         );
         assert_eq!(
@@ -1365,10 +1398,9 @@ fn settings_the_compiler_does_not_read_are_not_resolved_and_not_told() {
         let input = module(&format!("{class}o C ::= {{ TYPE {type_} }}"));
 
         assert!(warnings_of(&input).is_empty(), "{type_}");
-        assert_eq!(
-            builtin(object(&information_objects(&input).unwrap(), "o").setting("&Type")),
-            type_
-        );
+        let view = information_objects(&input).unwrap();
+
+        assert_eq!(builtin(view.setting(object(&view, "o"), "&Type")), type_);
     }
 }
 
@@ -1525,11 +1557,11 @@ fn settings_of_the_wrong_kind_and_fields_given_twice_are_told() {
     for field in ["&os", "&bs", "&sq", "&oid", "&r"] {
         assert!(
             matches!(
-                o.setting(field),
+                view.setting(o, field),
                 Some(Setting::Value(SettingValue::Other(_)))
             ),
             "{field}: {:?}",
-            o.setting(field)
+            view.setting(o, field)
         );
     }
 }

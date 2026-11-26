@@ -11,7 +11,7 @@
 use crate::ast::*;
 use crate::data::{Data, Where, convert_value_text, is_identifier, value_from_data};
 use crate::grammar::{
-    Classes, Input, Reader, conversion_error_at, read_at, read_object, read_object_set,
+    ClassReads, Classes, Input, Reader, conversion_error_at, read_at, read_object, read_object_set,
     read_setting, read_text, value_set_field,
 };
 use crate::lookup::{Lookup, Section};
@@ -72,6 +72,7 @@ fn is_object_class_name(name: &str) -> bool {
 pub struct Specification {
     pub modules: Vec<Module>,
     lookup: Lookup,
+    reads: ClassReads,
 }
 
 impl Specification {
@@ -131,6 +132,10 @@ impl Classes for Specification {
 
     fn builtin_type_name(&self, module: usize, type_name: &str) -> Option<String> {
         self.find_builtin_type_name(module, type_name)
+    }
+
+    fn reads(&self) -> &ClassReads {
+        &self.reads
     }
 }
 
@@ -430,7 +435,11 @@ fn read_defaults(i: &mut Input, specification: &mut Specification) {
 
 pub fn finish(i: &mut Input, modules: Vec<Module>) -> ModalResult<Vec<Module>> {
     let lookup = Lookup::new(&modules);
-    let mut specification = Specification { modules, lookup };
+    let mut specification = Specification {
+        modules,
+        lookup,
+        reads: ClassReads::default(),
+    };
     let count = specification.modules.len();
 
     tell_fields(i, &mut specification)?;

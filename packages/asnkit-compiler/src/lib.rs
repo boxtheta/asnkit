@@ -415,7 +415,7 @@ pub fn compile_with_options(input: &Input, options: &CompileOptions) -> Result<V
 /// assert!(ops.is_resolved() && ops.extensible);
 /// // A set names its objects, each held once in the view.
 /// assert_eq!(
-///     objects[ops.objects[0]].setting("&code"),
+///     objects.setting(&objects[ops.objects[0]], "&code"),
 ///     Some(&Setting::Value(SettingValue::Integer(1)))
 /// );
 /// # Ok::<(), asnkit_compiler::Error>(())

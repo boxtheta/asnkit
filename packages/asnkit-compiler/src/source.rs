@@ -121,6 +121,11 @@ pub struct Locator {
     string: String,
     source_offsets: Vec<usize>,
     newline_offsets: Vec<usize>,
+    /// Whether each line, in the order of `newline_offsets` and the last
+    /// after them, has only ASCII characters, whose columns are told
+    /// without counting them, so that many places in a long line are
+    /// told in time that does not grow with its length.
+    ascii_lines: Vec<bool>,
 }
 
 impl Locator {
@@ -138,10 +143,13 @@ impl Locator {
             .map(|(offset, _)| offset)
             .collect();
 
+        let ascii_lines = string.split('\n').map(str::is_ascii).collect();
+
         Locator {
             string: string.to_string(),
             source_offsets,
             newline_offsets,
+            ascii_lines,
         }
     }
 
@@ -159,7 +167,10 @@ impl Locator {
             source_offset
         };
 
-        let column = self.string[line_offset..offset].chars().count() + 1;
+        let column = match self.ascii_lines.get(line) {
+            Some(true) => offset - line_offset + 1,
+            _ => self.string[line_offset..offset].chars().count() + 1,
+        };
 
         (source, line - first_line + 1, column)
     }

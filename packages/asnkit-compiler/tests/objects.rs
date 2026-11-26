@@ -492,17 +492,14 @@ fn a_service_is_resolved_with_its_operations_and_their_errors() {
             name: name.to_string(),
         }))
     };
-    let value = |object: &Object, field: &str| match object.setting(field) {
+    let value = |object: &Object, field: &str| match view.setting(object, field) {
         Some(Setting::Value(value)) => value.clone(),
         other => panic!("{field}: {other:?}"),
     };
     let from_default = |object: &Object, field: &str| {
-        object
-            .settings
-            .iter()
-            .find(|setting| setting.field == field)
-            .unwrap()
-            .from_default
+        assert!(view.setting(object, field).is_some(), "{field}");
+
+        view.takes_default(object, field)
     };
 
     let greeter = view.object("Greeter", "greeter").unwrap();
@@ -514,7 +511,7 @@ fn a_service_is_resolved_with_its_operations_and_their_errors() {
         SettingValue::String("greeter.v1.Greeter".to_string())
     );
 
-    let Some(Setting::ObjectSet(operations)) = greeter.setting("&Operations") else {
+    let Some(Setting::ObjectSet(operations)) = view.setting(greeter, "&Operations") else {
         panic!()
     };
     let operations = &view[*operations];
@@ -532,11 +529,11 @@ fn a_service_is_resolved_with_its_operations_and_their_errors() {
 
     for operation in [say_hello, chat] {
         assert_eq!(
-            operation.setting("&Argument"),
+            view.setting(operation, "&Argument"),
             Some(&greeter_type("HelloRequest"))
         );
         assert_eq!(
-            operation.setting("&Result"),
+            view.setting(operation, "&Result"),
             Some(&greeter_type("HelloReply"))
         );
         assert_eq!(
@@ -556,9 +553,9 @@ fn a_service_is_resolved_with_its_operations_and_their_errors() {
         SettingValue::Enumerated("bidirectional".to_string())
     );
     assert!(!from_default(chat, "&streaming"));
-    assert_eq!(chat.setting("&Errors"), None);
+    assert_eq!(view.setting(chat, "&Errors"), None);
 
-    let Some(Setting::ObjectSet(errors)) = say_hello.setting("&Errors") else {
+    let Some(Setting::ObjectSet(errors)) = view.setting(say_hello, "&Errors") else {
         panic!()
     };
     let errors = &view[*errors];
@@ -571,7 +568,8 @@ fn a_service_is_resolved_with_its_operations_and_their_errors() {
     assert_eq!(unknown_name.name.as_ref().unwrap().name, "unknownName");
     assert_eq!(value(unknown_name, "&code"), SettingValue::Integer(1));
 
-    let Some(Setting::Type(TypeSetting::Other(parameter))) = unknown_name.setting("&Parameter")
+    let Some(Setting::Type(TypeSetting::Other(parameter))) =
+        view.setting(unknown_name, "&Parameter")
     else {
         panic!()
     };
@@ -579,7 +577,7 @@ fn a_service_is_resolved_with_its_operations_and_their_errors() {
     assert_eq!(parameter.type_name(), "UTF8String");
     assert_eq!(rate_limited.name.as_ref().unwrap().name, "rateLimited");
     assert_eq!(value(rate_limited, "&code"), SettingValue::Integer(2));
-    assert_eq!(rate_limited.setting("&Parameter"), None);
+    assert_eq!(view.setting(rate_limited, "&Parameter"), None);
 
     // The class, with the defaults of its fields.
     let operation = view.class("AsnkitRpc", "OPERATION").unwrap();
@@ -926,7 +924,7 @@ fn a_real_number_is_never_an_integer() {
 
     for name in ["a", "b"] {
         assert!(matches!(
-            view.object("Foo", name).unwrap().setting("&code"),
+            view.setting(view.object("Foo", name).unwrap(), "&code"),
             Some(Setting::Unresolved(_))
         ));
     }

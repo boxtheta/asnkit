@@ -2955,13 +2955,6 @@ fn assign_once(i: &mut Input, module: &Module, name: &str, offset: usize) -> R<(
     Ok(())
 }
 
-fn replace_or_push<T>(items: &mut Vec<T>, item: T, same: impl Fn(&T) -> bool) {
-    match items.iter_mut().find(|existing| same(existing)) {
-        Some(existing) => *existing = item,
-        None => items.push(item),
-    }
-}
-
 // ----------------------------------------------------------------------
 // Information objects
 
@@ -4030,6 +4023,9 @@ pub(crate) trait Classes {
     /// The name of the built-in type that the type `type_name` is, as
     /// seen from `module`, past references, if it is found.
     fn builtin_type_name(&self, module: usize, type_name: &str) -> Option<String>;
+
+    /// Where what readers tell of the classes is kept.
+    fn reads(&self) -> &ClassReads;
 }
 
 /// What reads objects once their classes are known, by the kind of each
@@ -4047,7 +4043,8 @@ pub(crate) struct Reader<'a> {
     lenient: bool,
     /// The words of the syntax of the class of the object being read,
     /// which may come after a setting.
-    stops: Vec<String>,
+    stops: std::rc::Rc<std::collections::HashSet<String>>,
+
     /// Whether a setting was not read for an error that is not one of
     /// syntax, as one nested too deep, which is not skipped.
     pub(crate) unreadable: bool,
@@ -4059,17 +4056,63 @@ impl<'a> Reader<'a> {
             classes,
             read: std::collections::HashMap::new(),
             lenient: false,
-            stops: Vec::new(),
+            stops: Default::default(),
             unreadable: false,
         }
     }
 }
 
+/// What readers tell of a class once.
+#[derive(Clone)]
+pub(crate) struct ClassRead {
+    /// The place of each field, by its name.
+    fields: std::rc::Rc<std::collections::HashMap<String, usize>>,
+    /// The words of its syntax.
+    stops: std::rc::Rc<std::collections::HashSet<String>>,
+}
+
+/// What readers tell of each class objects are read with, once, by the
+/// place of the class in memory, which does not change while the classes
+/// are read with.
+#[derive(Default)]
+pub(crate) struct ClassReads(std::cell::RefCell<std::collections::HashMap<usize, ClassRead>>);
+
+impl Reader<'_> {
+    /// What is told of `class` once.
+    fn class_read(&mut self, class: &ObjectClassAssignment) -> ClassRead {
+        let key = class as *const ObjectClassAssignment as usize;
+
+        self.classes
+            .reads()
+            .0
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| {
+                let mut fields = std::collections::HashMap::new();
+                let mut stops = std::collections::HashSet::new();
+
+                for (at, field) in class.fields.iter().enumerate() {
+                    fields.entry(field.name.clone()).or_insert(at);
+                }
+
+                syntax_words(class.syntax.as_deref().unwrap_or_default(), &mut stops);
+
+                ClassRead {
+                    fields: std::rc::Rc::new(fields),
+                    stops: std::rc::Rc::new(stops),
+                }
+            })
+            .clone()
+    }
+}
+
 /// The words of a syntax, which are not settings.
-fn syntax_words(tokens: &[SyntaxToken], words: &mut Vec<String>) {
+fn syntax_words(tokens: &[SyntaxToken], words: &mut std::collections::HashSet<String>) {
     for token in tokens {
         match token {
-            SyntaxToken::Word(word) if !word.starts_with('&') => words.push(word.clone()),
+            SyntaxToken::Word(word) if !word.starts_with('&') => {
+                words.insert(word.clone());
+            }
             SyntaxToken::Word(_) => {}
             SyntaxToken::Optional(group) => syntax_words(group, words),
         }
@@ -4130,11 +4173,8 @@ pub(crate) fn read_object<'a>(
     class: &'a ObjectClassAssignment,
 ) -> R<Vec<ObjectField>> {
     let checkpoint = i.checkpoint();
-    let mut stops = Vec::new();
-
-    syntax_words(class.syntax.as_deref().unwrap_or_default(), &mut stops);
-
-    let outer = (r.lenient, std::mem::replace(&mut r.stops, stops));
+    let read = r.class_read(class);
+    let outer = (r.lenient, std::mem::replace(&mut r.stops, read.stops));
 
     r.lenient = false;
 
@@ -4171,9 +4211,10 @@ fn read_object_once<'a>(
 
             // A field the class does not have is read as when the class
             // was not known.
-            let Some(field) = class.fields.iter().find(|f| f.name == name) else {
+            let Some(&at) = r.class_read(class).fields.get(&name) else {
                 return backtrack();
             };
+            let field = &class.fields[at];
 
             let setting = setting_of(i, r, module, field)?;
             fields.push(ObjectField { name, setting });
@@ -4197,10 +4238,17 @@ fn read_object_once<'a>(
 
     // The fields are a dictionary, so a name that is given again takes
     // the place of its first, which keeps its place.
-    let mut unique: Vec<ObjectField> = Vec::new();
+    let mut unique: Vec<ObjectField> = Vec::with_capacity(fields.len());
+    let mut places: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
 
     for field in fields {
-        replace_or_push(&mut unique, field.clone(), |f| f.name == field.name);
+        match places.get(&field.name) {
+            Some(&at) => unique[at] = field,
+            None => {
+                places.insert(field.name.clone(), unique.len());
+                unique.push(field);
+            }
+        }
     }
 
     Ok(unique)
@@ -4466,7 +4514,8 @@ fn syntax_match<'a>(
             SyntaxToken::Word(word) if word == "," => lit(i, ",")?,
             SyntaxToken::Word(word) if !word.starts_with('&') => syntax_keyword(i, word)?,
             SyntaxToken::Word(word) => {
-                let setting = match class.fields.iter().find(|f| &f.name == word) {
+                let at = r.class_read(class).fields.get(word).copied();
+                let setting = match at.map(|at| &class.fields[at]) {
                     Some(field) => setting_of(i, r, module, field)?,
                     // A field the class does not have is read by the case
                     // of its name, as when the class was not known.

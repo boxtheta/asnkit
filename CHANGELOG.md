@@ -25,7 +25,10 @@ security fixes.
   the defaults of its class, types and objects found through imports,
   values by reference followed and converted by the types of their
   fields, and each set flattened, the sets in it opened and each
-  object once. Each object and each set is held once, in `objects` and
+  object once. A default is held once, by its class: `setting()` gives
+  the setting an object gives, or the default it takes, `settings()`
+  all of them, and `takes_default()` tells which. Each object and each
+  set is held once, in `objects` and
   `object_sets`, and named by an `ObjectId` or an `ObjectSetId` where it
   is used, in a setting, a set or a default. What could not be
   resolved is told for each object and set, with a reason and a place;
@@ -119,6 +122,10 @@ security fixes.
   their number to parse, as each name was compared with those before
   it to tell one assigned twice. A module of 100 000 objects is parsed
   and compiled in less than a second, where it took 15.
+- The place of something in a long line, as in a class of thousands of
+  fields written in one line, is told without counting the characters
+  before it in the line, where each place took time that grew with the
+  length of the line.
 
 ## [2.0.0-rc9] - 2026-11-25
 

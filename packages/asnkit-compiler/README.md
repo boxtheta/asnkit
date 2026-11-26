@@ -45,11 +45,13 @@ repository lists them.
 
 `information_objects()` compiles an input and gives its information
 object classes, objects and object sets (X.681) with the work of
-reading them done: the settings of each object, with the defaults of
-its class, types and objects found through imports, values by
-reference followed and converted by the types of their fields, and
-each set flattened, the sets in it opened and each object once.
-Each object and each set is held once, in `objects` and `object_sets`,
+reading them done: the settings of each object, types and objects
+found through imports, values by reference followed and converted by
+the types of their fields, and each set flattened, the sets in it
+opened and each object once. A default is held once, by its class, and
+`setting()` gives the setting an object gives of a field or else the
+default it takes. Each object and each set is held once, in `objects`
+and `object_sets`,
 and named by an `ObjectId` or an `ObjectSetId` wherever it is used, in
 a setting, a set or a default: `objects[id]` is the object. What could
 not be resolved, as an object of a parameterized class, is told in
@@ -69,7 +71,9 @@ let objects = information_objects(&input)?;
 let operations = objects.object_set("Greeter", "Operations").unwrap();
 
 for operation in objects.objects_of(operations) {
-    if let Some(Setting::Type(TypeSetting::Reference(argument))) = operation.setting("&Argument") {
+    if let Some(Setting::Type(TypeSetting::Reference(argument))) =
+        objects.setting(operation, "&Argument")
+    {
         println!("{}.{}", argument.module, argument.name);
     }
 }

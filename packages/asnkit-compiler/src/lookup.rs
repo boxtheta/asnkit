@@ -79,6 +79,8 @@ pub(crate) struct Lookup {
     defined: Vec<[HashMap<String, usize>; 5]>,
     /// For each module, the first import of each name.
     imported: Vec<HashMap<String, From>>,
+    /// How many imports have been followed.
+    steps: std::cell::Cell<usize>,
 }
 
 impl Lookup {
@@ -158,6 +160,7 @@ impl Lookup {
             modules: names,
             defined,
             imported,
+            steps: std::cell::Cell::new(0),
         }
     }
 
@@ -175,20 +178,20 @@ impl Lookup {
     /// Where `name` is, as seen from `module`: defined in it, or
     /// imported, from a module that defines it or imports it in turn. A
     /// name imported in a circle is nowhere.
+    ///
+    /// Each step goes to another module, and a way with no circle in it
+    /// passes each module once, so a way of more steps than there are
+    /// modules is a circle: it is told so without keeping the modules
+    /// passed, in time that grows with the length of the way alone.
     pub(crate) fn find(&self, module: usize, section: Section, name: &str) -> Found {
         let mut module = module;
-        let mut through: Vec<usize> = Vec::new();
 
-        loop {
+        for _ in 0..=self.defined.len() {
             if let Some(index) = self.defined(module, section, name) {
                 return Found::At(module, index);
             }
 
-            if through.contains(&module) {
-                return Found::Nowhere;
-            }
-
-            through.push(module);
+            self.steps.set(self.steps.get() + 1);
 
             match self.imported[module].get(name) {
                 Some(From::Module(from)) => module = *from,
@@ -196,6 +199,15 @@ impl Lookup {
                 None => return Found::Nowhere,
             }
         }
+
+        Found::Nowhere
+    }
+
+    /// How many imports `find()` has followed, in all, to test that it
+    /// follows each once.
+    #[cfg(test)]
+    pub(crate) fn steps(&self) -> usize {
+        self.steps.get()
     }
 
     /// `find()`, if it is found in the input.
@@ -204,5 +216,91 @@ impl Lookup {
             Found::At(m, index) => Some((m, index)),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Modules `M0` to `M{count - 1}`, each importing `C` from the next,
+    /// and the last importing it from `M0` if `circle`, or else defining
+    /// it.
+    fn chain(count: usize, circle: bool) -> Vec<Module> {
+        let mut text = String::new();
+
+        for at in 0..count {
+            let next = (at + 1) % count;
+
+            text.push_str(&format!("M{at} DEFINITIONS ::= BEGIN\n"));
+
+            if at + 1 < count || circle {
+                text.push_str(&format!("IMPORTS C FROM M{next};\n"));
+            } else {
+                text.push_str("C ::= INTEGER\n");
+            }
+
+            text.push_str("END\n");
+        }
+
+        crate::parse_tree(&crate::Input::String(text))
+            .unwrap()
+            .0
+            .modules
+    }
+
+    /// A name found through a chain of imports is found in as many steps
+    /// as the chain is long, each module passed once, where the modules
+    /// passed were each compared with those before them.
+    #[test]
+    fn a_name_is_found_through_a_chain_of_imports_in_a_step_for_each() {
+        let modules = chain(2000, false);
+        let lookup = Lookup::new(&modules);
+
+        assert_eq!(lookup.find(0, Section::Type, "C"), Found::At(1999, 0));
+        assert_eq!(lookup.steps(), 1999);
+    }
+
+    /// The modules passed were each compared with those before them, so
+    /// a name found through a chain of imports took time that grew with
+    /// the square of its length. The same steps through a chain eight
+    /// times as long take the same time, or a little more, and not eight
+    /// times as much.
+    #[test]
+    fn a_chain_of_imports_is_followed_in_time_that_grows_with_its_length() {
+        let time = |count: usize, finds: usize| {
+            let modules = chain(count, false);
+            let lookup = Lookup::new(&modules);
+
+            (0..3)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+
+                    for _ in 0..finds {
+                        assert!(matches!(lookup.find(0, Section::Type, "C"), Found::At(..)));
+                    }
+
+                    started.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        let (short, long) = (time(500, 4000), time(4000, 500));
+
+        assert!(
+            long < short * 4,
+            "{short:?} through 500, {long:?} through 4000"
+        );
+    }
+
+    /// A name imported in a circle is nowhere, told in no more steps than
+    /// there are modules.
+    #[test]
+    fn a_name_imported_in_a_circle_is_nowhere() {
+        let modules = chain(50, true);
+        let lookup = Lookup::new(&modules);
+
+        assert_eq!(lookup.find(7, Section::Type, "C"), Found::Nowhere);
+        assert!(lookup.steps() <= 51, "{}", lookup.steps());
     }
 }

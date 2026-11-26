@@ -4,8 +4,10 @@
 
 //! The information object classes, the objects and the object sets of a
 //! specification (X.681), with the work of reading them done: names
-//! followed through imports, defaults applied, values converted by the
-//! types of their fields, and object sets flattened.
+//! followed through imports, values converted by the types of their
+//! fields, and object sets flattened. A default of a field is held once,
+//! by its class, and [`InformationObjects::setting()`] gives it for an
+//! object that gives no setting of the field.
 //!
 //! [`information_objects()`](crate::information_objects) gives them.
 //!
@@ -51,11 +53,13 @@ use crate::compile::{
     Compiler, capitalize, cycles, is_builtin_type_name, is_restricted_string_type,
 };
 
-use crate::grammar::{Classes, DEPTH, Reader, read_object, read_text};
+use crate::grammar::{ClassReads, Classes, DEPTH, Reader, read_object, read_text};
 use crate::lookup::{Found, Lookup, Section};
 use serde_json::Value as Json;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The kinds of the warnings told of objects.
 const UNKNOWN_OBJECT_CLASS: &str = "UnknownObjectClass";
@@ -78,7 +82,7 @@ const FLATTENED: usize = 1 << 20;
 
 /// How many steps objects with the same value of a `UNIQUE` field are
 /// compared for, in all.
-const COMPARED: usize = 1 << 20;
+const COMPARED: usize = 1 << 24;
 
 /// An object of [`InformationObjects::objects`], by its place there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -122,6 +126,8 @@ pub struct InformationObjects {
     /// type, is not one. An [`ObjectSetId`] is a place in it.
     pub object_sets: Vec<ObjectSet>,
     names: Names,
+    /// How many steps of comparing objects were taken.
+    steps: usize,
 }
 
 /// The classes, objects and sets that have names, by them.
@@ -152,6 +158,73 @@ impl InformationObjects {
         let id = self.names.sets.get(&Name::new(module, name))?;
 
         Some(&self[*id])
+    }
+
+    /// The class of `object`, if its settings were read with it.
+    pub fn class_of(&self, object: &Object) -> Option<&ObjectClass> {
+        object.class_at.map(|at| &self.classes[at])
+    }
+
+    /// The setting of the field `name` of `object`, as `&code`: the one
+    /// it gives, or else the default of its class.
+    pub fn setting<'s>(&'s self, object: &'s Object, name: &str) -> Option<&'s Setting> {
+        let Some(class) = self.class_of(object) else {
+            return object.given(name);
+        };
+        let index = class.field_index(name)?;
+
+        match object
+            .settings
+            .binary_search_by_key(&index, |given| given.index)
+        {
+            Ok(at) => Some(&object.settings[at].setting),
+            Err(_) => class.fields[index].default.as_ref(),
+        }
+    }
+
+    /// Whether `object` takes the default of its class for the field
+    /// `name`, as it gives no setting of it.
+    pub fn takes_default(&self, object: &Object, name: &str) -> bool {
+        self.class_of(object).is_some_and(|class| {
+            class
+                .field(name)
+                .is_some_and(|field| field.default.is_some())
+                && object.given(name).is_none()
+        })
+    }
+
+    /// The settings of `object`, the defaults of its class with them,
+    /// in the order of the fields of the class.
+    pub fn settings<'s>(&'s self, object: &'s Object) -> impl Iterator<Item = SettingOf<'s>> + 's {
+        let class = self.class_of(object);
+        let fields = class
+            .map(|class| class.fields.as_slice())
+            .unwrap_or_default();
+        let mut given = object.settings.iter().peekable();
+
+        fields.iter().enumerate().filter_map(move |(index, field)| {
+            match given.next_if(|setting| setting.index == index) {
+                Some(setting) => Some(SettingOf {
+                    field,
+                    setting: &setting.setting,
+                    from_default: false,
+                }),
+                None => field.default.as_ref().map(|setting| SettingOf {
+                    field,
+                    setting,
+                    from_default: true,
+                }),
+            }
+        })
+    }
+
+    /// How many steps the compiler took to compare objects of a set
+    /// with the same value of a `UNIQUE` field, of the 16 777 216 it may
+    /// take (see the [module](self)): one for each pair of objects, each
+    /// setting and each type compared, and each reference to a type
+    /// followed.
+    pub fn comparison_steps(&self) -> usize {
+        self.steps
     }
 
     /// The objects of `set`.
@@ -232,12 +305,19 @@ pub struct ObjectClass {
     /// What of it, and of the defaults of its fields, could not be
     /// resolved.
     pub unresolved: Vec<Unresolved>,
+    /// The place of each field in `fields`, by its name.
+    by_name: HashMap<String, usize>,
 }
 
 impl ObjectClass {
     /// The field `name`, as `&code`.
     pub fn field(&self, name: &str) -> Option<&Field> {
-        self.fields.iter().find(|field| field.name == name)
+        self.by_name.get(name).map(|at| &self.fields[*at])
+    }
+
+    /// The place of the field `name` in `fields`.
+    pub fn field_index(&self, name: &str) -> Option<usize> {
+        self.by_name.get(name).copied()
     }
 
     /// Whether all of it is resolved.
@@ -258,7 +338,9 @@ pub struct Field {
     pub class: Option<Name>,
     pub optional: bool,
     pub unique: bool,
-    /// Its default, resolved as a setting is.
+    /// Its default, resolved as a setting is. It is held here once, and
+    /// an object that gives no setting of the field takes it: see
+    /// [`InformationObjects::setting()`].
     pub default: Option<Setting>,
 }
 
@@ -274,13 +356,20 @@ pub struct Object {
     /// Its class. If the class is not found, its module is that of the
     /// object, and the object is not resolved.
     pub class: Name,
-    /// A setting for each field of its class that has one, in the order
-    /// of the fields, with the defaults of the class where the object
-    /// gives none.
-    pub settings: Vec<FieldSetting>,
+    /// The settings the object gives, in the order of the fields of its
+    /// class. A field it gives no setting of takes the default of the
+    /// class, which is held once, in [`Field::default`]:
+    /// [`InformationObjects::setting()`] and
+    /// [`InformationObjects::settings()`] give the settings with the
+    /// defaults. An object that is another, as `a OP ::= b`, shares
+    /// the settings of the other.
+    pub settings: Arc<[FieldSetting]>,
     /// What of it could not be resolved, and the objects and sets in it
     /// that are not.
     pub unresolved: Vec<Unresolved>,
+    /// The place of its class in [`InformationObjects::classes`], if its
+    /// settings were read with it.
+    class_at: Option<usize>,
 }
 
 impl Object {
@@ -289,8 +378,9 @@ impl Object {
         self.unresolved.is_empty()
     }
 
-    /// The setting of the field `name`, as `&code`.
-    pub fn setting(&self, name: &str) -> Option<&Setting> {
+    /// The setting the object gives of the field `name`, as `&code`,
+    /// without the default of its class.
+    pub fn given(&self, name: &str) -> Option<&Setting> {
         self.settings
             .iter()
             .find(|setting| setting.field == name)
@@ -298,12 +388,22 @@ impl Object {
     }
 }
 
-/// The setting of a field of an object.
+/// The setting an object gives of a field.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldSetting {
     /// The name of the field, with its `&`.
     pub field: String,
+    /// The place of the field in the fields of the class.
+    pub index: usize,
     pub setting: Setting,
+}
+
+/// A setting of a field of an object, given or taken from the default of
+/// its class.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SettingOf<'s> {
+    pub field: &'s Field,
+    pub setting: &'s Setting,
     /// Whether it is the default of the class, as the object gives none.
     pub from_default: bool,
 }
@@ -427,11 +527,13 @@ struct Meta {
     key: Option<u32>,
     /// How deep the objects in it are, it counting as one.
     depth: usize,
-    /// Of each setting, in the order of the settings.
-    settings: Vec<SettingMeta>,
+    /// Its class, if its settings were read with it.
+    class: Option<(usize, usize)>,
+    /// Of each setting it gives, in the order of its settings.
+    settings: Rc<[SettingMeta]>,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct SettingMeta {
     /// The module the setting is written in, where the names in it are
     /// looked up.
@@ -449,6 +551,57 @@ struct SetMeta {
     /// How deep the objects of the set are.
     depth: usize,
 }
+
+/// The default of a field, resolved once, and what of it is not.
+#[derive(Debug)]
+struct DefaultOf {
+    setting: Setting,
+    meta: SettingMeta,
+    problems: Vec<Unresolved>,
+    /// How deep the objects in it are.
+    depth: usize,
+}
+
+/// What is told of a class once, for its objects.
+#[derive(Debug, Default)]
+struct ClassInfo {
+    /// The place of each field, by its name.
+    fields: HashMap<String, usize>,
+    /// The fields that are not OPTIONAL and have no DEFAULT.
+    mandatory: Vec<usize>,
+    /// The fields that have a DEFAULT.
+    defaults: Vec<usize>,
+    /// The object fields and object-set fields that have a DEFAULT,
+    /// which may name objects and sets.
+    object_defaults: Vec<usize>,
+}
+
+/// What the defaults of a class tell its objects.
+#[derive(Debug, Default)]
+struct ClassDefaults {
+    /// The defaults with objects in them, and how deep, the deepest
+    /// first.
+    deep: Vec<(usize, usize)>,
+    /// The defaults that are not resolved, in the order of the fields.
+    unresolved: Vec<usize>,
+}
+
+/// The fields of `sorted` that are not in `given`, both in order.
+fn not_in<'s>(sorted: &'s [usize], given: &'s [usize]) -> impl Iterator<Item = usize> + 's {
+    let mut given = given.iter().peekable();
+
+    sorted.iter().copied().filter(move |field| {
+        while given.next_if(|g| **g < *field).is_some() {}
+
+        given.peek() != Some(&field)
+    })
+}
+
+/// A type past references, its module, and the type assignment it is.
+type Unfolded<'s> = (&'s Type, usize, Option<(usize, usize)>);
+
+/// The fields of a class as the compiler resolved it, by name.
+type CompiledClass<'a> = HashMap<&'a str, &'a ast::ObjectClassField>;
 
 /// What a comparison of two objects tells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -538,10 +691,11 @@ enum Item {
     /// The default of an object field or an object-set field: module,
     /// class, field.
     Default(usize, usize, usize),
+    /// The defaults of the object fields and object-set fields of a
+    /// class, which an object that takes one of them comes after:
+    /// module, class.
+    Defaults(usize, usize),
 }
-
-/// A default of a field, resolved, and what of it is not.
-type Default = (Setting, SettingMeta, Vec<Unresolved>);
 
 struct Builder<'a> {
     modules: &'a [Module],
@@ -554,14 +708,28 @@ struct Builder<'a> {
     set_meta: Vec<SetMeta>,
     named_objects: HashMap<(usize, usize), ObjectId>,
     named_sets: HashMap<(usize, usize), ObjectSetId>,
-    defaults: HashMap<(usize, usize, usize), Default>,
+    /// Of each class, by module and place.
+    infos: Vec<Vec<Rc<ClassInfo>>>,
+    /// The place in the view of the first class of each module.
+    first_class: Vec<usize>,
+    defaults: HashMap<(usize, usize, usize), Rc<DefaultOf>>,
+    class_defaults: HashMap<(usize, usize), Rc<ClassDefaults>>,
+    /// Whether the order is exact, each object after each default it
+    /// takes and no more (see `order()`).
+    exact: bool,
     simple: HashMap<(usize, usize, usize), Rc<Simple>>,
     /// The keys of objects, settings and sets, each by a number.
     keys: HashMap<String, u32>,
     /// How many objects the sets may still have, in all.
     flattened: usize,
-    /// How many steps of comparing objects are left.
-    compared: usize,
+    /// How many steps of comparing objects are left: one for each pair
+    /// of objects, of settings and of types compared.
+    compared: Cell<usize>,
+    /// What readers tell of the classes, to read objects again.
+    reads: ClassReads,
+    /// The classes as the compiler resolved them, by module and name,
+    /// with the place of each of their fields by name.
+    compiled: Vec<HashMap<&'a str, CompiledClass<'a>>>,
     /// The warnings of what is being resolved.
     warnings: Vec<Warning>,
     /// The warnings of each object, set and default, told in the order
@@ -587,11 +755,55 @@ pub(crate) fn build(
         set_meta: Vec::new(),
         named_objects: HashMap::new(),
         named_sets: HashMap::new(),
+        infos: modules
+            .iter()
+            .map(|module| {
+                module
+                    .object_classes
+                    .iter()
+                    .map(|class| Rc::new(class_info(class)))
+                    .collect()
+            })
+            .collect(),
+        first_class: modules
+            .iter()
+            .scan(0, |count, module| {
+                let first = *count;
+
+                *count += module.object_classes.len();
+
+                Some(first)
+            })
+            .collect(),
         defaults: HashMap::new(),
+        class_defaults: HashMap::new(),
+        exact: false,
         simple: HashMap::new(),
         keys: HashMap::new(),
         flattened: FLATTENED,
-        compared: COMPARED,
+        compared: Cell::new(COMPARED),
+        reads: ClassReads::default(),
+        compiled: compiler
+            .modules
+            .iter()
+            .map(|module| {
+                let mut classes = HashMap::new();
+
+                for class in &module.object_classes {
+                    classes.entry(class.name.as_str()).or_insert_with(|| {
+                        let mut fields = HashMap::new();
+
+                        for field in &class.fields {
+                            fields.entry(field.name.as_str()).or_insert(field);
+                        }
+
+                        fields
+                    });
+                }
+
+                classes
+            })
+            .collect(),
         warnings: Vec::new(),
         told: HashMap::new(),
     };
@@ -600,13 +812,18 @@ pub(crate) fn build(
 
     // What others name first, so that each is resolved once and nothing
     // is followed far.
-    for item in builder.order()? {
+    let (order, exact) = builder.order()?;
+
+    builder.exact = exact;
+
+    for item in order {
         match item {
             Item::Object(m, o) => builder.named_object(m, o)?,
             Item::ObjectSet(m, s) => builder.named_set(m, s)?,
             Item::Default(m, c, f) => {
                 builder.default(m, c, f)?;
             }
+            Item::Defaults(..) => {}
         }
     }
 
@@ -666,9 +883,53 @@ pub(crate) fn build(
             objects: builder.objects,
             object_sets: builder.sets,
             names,
+            steps: COMPARED - builder.compared.get(),
         },
         warnings,
     ))
+}
+
+/// What is told of `class` once, for its objects.
+fn class_info(class: &ast::ObjectClassAssignment) -> ClassInfo {
+    let mut info = ClassInfo::default();
+
+    for (f, field) in class.fields.iter().enumerate() {
+        info.fields.entry(field.name.clone()).or_insert(f);
+
+        if field.default.is_some() {
+            info.defaults.push(f);
+
+            if matches!(field.kind(), FieldKind::Object | FieldKind::ObjectSet) {
+                info.object_defaults.push(f);
+            }
+        } else if !field.optional {
+            info.mandatory.push(f);
+        }
+    }
+
+    info
+}
+
+/// Names as a message lists them: `'a'`, `'a' and 'b'`, or, of more
+/// than [`LISTED`], the first of them and how many more there are.
+fn listed(names: &[&str]) -> String {
+    let quoted =
+        |names: &[&str]| -> Vec<String> { names.iter().map(|name| format!("'{name}'")).collect() };
+
+    match names.len() {
+        0 => String::new(),
+        1 => quoted(names)[0].clone(),
+        count if count > LISTED => format!(
+            "{} and {} more",
+            quoted(&names[..LISTED]).join(", "),
+            count - LISTED
+        ),
+        count => format!(
+            "{} and {}",
+            quoted(&names[..count - 1]).join(", "),
+            quoted(&names[count - 1..])[0]
+        ),
+    }
 }
 
 /// `text` with its first letter in lower case, to be told after
@@ -942,6 +1203,10 @@ impl Classes for Builder<'_> {
 
         None
     }
+
+    fn reads(&self) -> &ClassReads {
+        &self.reads
+    }
 }
 
 impl<'a> Builder<'a> {
@@ -1069,8 +1334,9 @@ impl<'a> Builder<'a> {
                     name: Some(Name::new(&module.name, &assignment.name)),
                     place: self.place(assignment.location),
                     class: Name::new(&module.name, &assignment.class_name),
-                    settings: Vec::new(),
+                    settings: Arc::new([]),
                     unresolved: Vec::new(),
+                    class_at: None,
                 });
                 self.meta.push(Meta::default());
                 self.named_objects.insert((m, o), id);
@@ -1153,12 +1419,15 @@ impl<'a> Builder<'a> {
     }
 
     /// The objects, sets and defaults an object names, in its settings,
-    /// in the objects written in it and as the defaults of its class.
+    /// in the objects written in it and as the defaults of its class it
+    /// takes: each of them if `exact`, or else the defaults of its class
+    /// as one item, `Item::Defaults`.
     fn object_names(
         &self,
         value: &ast::Value,
         class: Option<(usize, usize)>,
         module: usize,
+        exact: bool,
         out: &mut Vec<Item>,
     ) {
         match value {
@@ -1171,30 +1440,41 @@ impl<'a> Builder<'a> {
                 let Some((cm, cc)) = class.filter(|class| !self.is_parameterized(*class)) else {
                     return;
                 };
+                let info = &self.infos[cm][cc];
+                let mut given = Vec::with_capacity(fields.len());
 
-                for (f, field) in self.modules[cm].object_classes[cc]
-                    .fields
-                    .iter()
-                    .enumerate()
-                {
-                    let Some(given) = fields.iter().find(|g| g.name == field.name) else {
-                        if self.is_default_item(cm, cc, f) {
-                            out.push(Item::Default(cm, cc, f));
-                        }
-
+                for field in fields {
+                    let Some(&f) = info.fields.get(&field.name) else {
                         continue;
                     };
                     let class = self.field_class(cm, cc, f);
 
-                    match (field.kind(), &given.setting) {
+                    given.push(f);
+
+                    match (
+                        self.modules[cm].object_classes[cc].fields[f].kind(),
+                        &field.setting,
+                    ) {
                         (FieldKind::Object, setting) => {
-                            self.object_names(setting, class, module, out);
+                            self.object_names(setting, class, module, exact, out);
                         }
                         (FieldKind::ObjectSet, ast::Value::ObjectSet(members)) => {
-                            self.set_names(members, class, module, out);
+                            self.set_names(members, class, module, exact, out);
                         }
                         _ => {}
                     }
+                }
+
+                given.sort_unstable();
+
+                let mut taken = not_in(&info.object_defaults, &given)
+                    .filter(|f| self.is_default_item(cm, cc, *f))
+                    .peekable();
+
+                match exact {
+                    true => out.extend(taken.map(|f| Item::Default(cm, cc, f))),
+                    false if taken.peek().is_some() => out.push(Item::Defaults(cm, cc)),
+                    false => {}
                 }
             }
             _ => {}
@@ -1207,19 +1487,21 @@ impl<'a> Builder<'a> {
         members: &[ast::Value],
         class: Option<(usize, usize)>,
         module: usize,
+        exact: bool,
         out: &mut Vec<Item>,
     ) {
         for member in members {
             match member {
                 ast::Value::Str(name) => out.extend(self.member_item(module, name)),
-                ast::Value::Object(_) => self.object_names(member, class, module, out),
+                ast::Value::Object(_) => self.object_names(member, class, module, exact, out),
                 _ => {}
             }
         }
     }
 
-    /// What an item names.
-    fn names_of(&self, item: Item) -> Vec<Item> {
+    /// What an item names, with the defaults an object takes each an
+    /// item if `exact`.
+    fn names_of(&self, item: Item, exact: bool) -> Vec<Item> {
         let mut names = Vec::new();
 
         match item {
@@ -1231,13 +1513,13 @@ impl<'a> Builder<'a> {
                 let object = &self.modules[m].objects[o];
                 let class = self.find_class(m, &object.class_name);
 
-                self.object_names(&object.object, class, m, &mut names);
+                self.object_names(&object.object, class, m, exact, &mut names);
             }
             Item::ObjectSet(m, s) => {
                 let set = &self.modules[m].object_sets[s];
                 let class = self.find_class(m, &set.class_name);
 
-                self.set_names(&set.members, class, m, &mut names);
+                self.set_names(&set.members, class, m, exact, &mut names);
             }
             Item::Default(m, c, f) => {
                 let field = &self.modules[m].object_classes[c].fields[f];
@@ -1245,14 +1527,21 @@ impl<'a> Builder<'a> {
 
                 match (field.kind(), &field.default) {
                     (FieldKind::Object, Some(value)) => {
-                        self.object_names(value, class, m, &mut names)
+                        self.object_names(value, class, m, exact, &mut names)
                     }
                     (FieldKind::ObjectSet, Some(ast::Value::ObjectSet(members))) => {
-                        self.set_names(members, class, m, &mut names)
+                        self.set_names(members, class, m, exact, &mut names)
                     }
                     _ => {}
                 }
             }
+            Item::Defaults(m, c) => names.extend(
+                self.infos[m][c]
+                    .object_defaults
+                    .iter()
+                    .filter(|f| self.is_default_item(m, c, **f))
+                    .map(|f| Item::Default(m, c, *f)),
+            ),
         }
 
         names
@@ -1262,7 +1551,22 @@ impl<'a> Builder<'a> {
     /// defaults of object fields and object-set fields, in an order in
     /// which each comes after those it names, or an error if one names
     /// itself, through others or not.
-    fn order(&self) -> Result<Vec<Item>, String> {
+    ///
+    /// An object that takes defaults of its class comes after all the
+    /// defaults of object fields and object-set fields of the class,
+    /// which are one item, so that the objects of a class of many
+    /// defaults do not each have an edge to each. Only if that makes a
+    /// cycle is the order made again with an edge to each default an
+    /// object takes, to tell a cycle that is from one that is not.
+    fn order(&self) -> Result<(Vec<Item>, bool), String> {
+        match self.order_with(false)? {
+            Some(order) => Ok((order, false)),
+            None => Ok((self.order_with(true)?.unwrap_or_default(), true)),
+        }
+    }
+
+    /// The order, or `None` if not `exact` and there is a cycle.
+    fn order_with(&self, exact: bool) -> Result<Option<Vec<Item>>, String> {
         let mut items = Vec::new();
 
         for (m, module) in self.modules.iter().enumerate() {
@@ -1281,6 +1585,10 @@ impl<'a> Builder<'a> {
                         .filter(|f| self.is_default_item(m, c, *f))
                         .map(|f| Item::Default(m, c, f)),
                 );
+
+                if !exact && !self.infos[m][c].object_defaults.is_empty() {
+                    items.push(Item::Defaults(m, c));
+                }
             }
         }
 
@@ -1292,7 +1600,7 @@ impl<'a> Builder<'a> {
         let edges: Vec<Vec<usize>> = items
             .iter()
             .map(|item| {
-                self.names_of(*item)
+                self.names_of(*item, exact)
                     .iter()
                     .filter_map(|name| ids.get(name).copied())
                     .collect()
@@ -1300,6 +1608,10 @@ impl<'a> Builder<'a> {
             .collect();
 
         if let Some(cycle) = cycles(&edges).first() {
+            if !exact {
+                return Ok(None);
+            }
+
             return Err(self.cycle_error(&items, &edges, cycle));
         }
 
@@ -1333,7 +1645,7 @@ impl<'a> Builder<'a> {
             }
         }
 
-        Ok(order)
+        Ok(Some(order))
     }
 
     /// The error of a group of objects, sets and defaults that name one
@@ -1378,11 +1690,12 @@ impl<'a> Builder<'a> {
 
                 format!("{}.{}", class.name, class.fields[f].name)
             }
+            Item::Defaults(m, c) => self.modules[m].object_classes[c].name.clone(),
         };
         // The objects and sets on the way, which are what is written.
         let names: Vec<String> = way
             .iter()
-            .filter(|id| !matches!(items[**id], Item::Default(..)))
+            .filter(|id| !matches!(items[**id], Item::Default(..) | Item::Defaults(..)))
             .map(|id| format!("'{}'", name(items[*id])))
             .collect();
         let through = match names.len() {
@@ -1422,6 +1735,13 @@ impl<'a> Builder<'a> {
                     class.fields[f].location.or(class.location),
                 )
             }
+            // Not in an exact order, which alone tells of a cycle.
+            Item::Defaults(m, c) => (
+                "The defaults of class",
+                "refer to themselves",
+                m,
+                self.modules[m].object_classes[c].location,
+            ),
         };
 
         format!(
@@ -1457,14 +1777,14 @@ impl<'a> Builder<'a> {
                 // The default may be a dummy parameter.
                 Some(default) if parameterized => Some(Setting::Unresolved(default.clone())),
                 Some(_) => {
-                    let (setting, _, problems) = self.default(m, c, f)?;
+                    let default = self.default(m, c, f)?;
 
-                    unresolved.extend(problems.into_iter().map(|problem| Unresolved {
+                    unresolved.extend(default.problems.iter().map(|problem| Unresolved {
                         reason: format!("the default of '{}': {}", field.name, problem.reason),
-                        place: problem.place,
+                        place: problem.place.clone(),
                     }));
 
-                    Some(setting)
+                    Some(default.setting.clone())
                 }
                 None => None,
             };
@@ -1489,12 +1809,13 @@ impl<'a> Builder<'a> {
             place: self.place(class.location),
             fields,
             unresolved,
+            by_name: self.infos[m][c].fields.clone(),
         })
     }
 
     /// The default of field `f` of class `c` of module `m`, resolved
     /// once, and what of it is not.
-    fn default(&mut self, m: usize, c: usize, f: usize) -> Result<Default, String> {
+    fn default(&mut self, m: usize, c: usize, f: usize) -> Result<Rc<DefaultOf>, String> {
         if let Some(default) = self.defaults.get(&(m, c, f)) {
             return Ok(default.clone());
         }
@@ -1514,11 +1835,71 @@ impl<'a> Builder<'a> {
         let (setting, meta) = self.telling(Item::Default(m, c, f), |builder| {
             builder.setting(value, (m, c), f, &context, &subject, &mut problems)
         })?;
-        let default = (setting, meta, problems);
+        let depth = self.depth_of(&setting);
+        let default = Rc::new(DefaultOf {
+            setting,
+            meta,
+            problems,
+            depth,
+        });
 
         self.defaults.insert((m, c, f), default.clone());
 
         Ok(default)
+    }
+
+    /// What the defaults of class `c` of module `m` tell its objects,
+    /// worked out once: the defaults with objects in them, the deepest
+    /// first, and those not resolved. While the order is exact (see
+    /// `order()`), only the defaults an object takes are resolved before
+    /// it, and this is worked out again for each object, from them.
+    fn class_defaults(&mut self, m: usize, c: usize) -> Result<Rc<ClassDefaults>, String> {
+        if let Some(defaults) = self.class_defaults.get(&(m, c)) {
+            return Ok(defaults.clone());
+        }
+
+        let info = self.infos[m][c].clone();
+        let mut defaults = ClassDefaults::default();
+
+        for &f in &info.defaults {
+            if self.exact
+                && self.is_default_item(m, c, f)
+                && !self.defaults.contains_key(&(m, c, f))
+            {
+                continue;
+            }
+
+            let default = self.default(m, c, f)?;
+
+            if default.depth > 0 {
+                defaults.deep.push((f, default.depth));
+            }
+
+            if !default.problems.is_empty() {
+                defaults.unresolved.push(f);
+            }
+        }
+
+        defaults
+            .deep
+            .sort_by_key(|(_, depth)| std::cmp::Reverse(*depth));
+
+        let defaults = Rc::new(defaults);
+
+        if !self.exact {
+            self.class_defaults.insert((m, c), defaults.clone());
+        }
+
+        Ok(defaults)
+    }
+
+    /// How deep the objects in a setting are.
+    fn depth_of(&self, setting: &Setting) -> usize {
+        match setting {
+            Setting::Object(id) => self.meta[id.0].depth,
+            Setting::ObjectSet(id) => self.set_meta[id.0].depth,
+            _ => 0,
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1549,8 +1930,9 @@ impl<'a> Builder<'a> {
                     name: Some(name),
                     place: self.place(assignment.location),
                     class,
-                    settings: Vec::new(),
+                    settings: Arc::new([]),
                     unresolved: vec![self.unresolved(reason, &context)],
+                    class_at: None,
                 };
 
                 (object, Meta::default())
@@ -1617,13 +1999,15 @@ impl<'a> Builder<'a> {
             name,
             place: self.place(context.location),
             class: class_name,
-            settings: Vec::new(),
+            settings: Arc::new([]),
             unresolved: Vec::new(),
+            class_at: None,
         };
         let mut meta = Meta {
             key: None,
             depth: 1,
-            settings: Vec::new(),
+            class: None,
+            settings: Rc::new([]),
         };
 
         let (m, c) = match class {
@@ -1690,6 +2074,7 @@ impl<'a> Builder<'a> {
 
                 if let Setting::Object(other) = setting {
                     object.settings = self.objects[other.0].settings.clone();
+                    object.class_at = self.objects[other.0].class_at;
                     meta = self.meta[other.0].clone();
                 }
 
@@ -1704,38 +2089,42 @@ impl<'a> Builder<'a> {
             }
         };
 
+        let info = self.infos[m][c].clone();
+        // The place of each given field in the fields of the class.
+        let mut given: Vec<(usize, &'a ast::ObjectField)> = Vec::with_capacity(fields.len());
+
         // A field the class does not have: the object was read without
         // its class, and nothing else of it is told.
-        if let Some(field) = fields
-            .iter()
-            .find(|field| !class.fields.iter().any(|f| f.name == field.name))
-        {
-            self.warn(
-                OBJECT_NOT_OF_SYNTAX,
-                format!(
-                    "{subject} gives field '{}', which its class '{}' does not have",
-                    field.name, class.name
-                ),
-                context,
-            );
-            object.unresolved.push(self.unresolved(
-                format!(
-                    "it gives field '{}', which its class does not have",
-                    field.name
-                ),
-                context,
-            ));
+        for field in fields {
+            let Some(&f) = info.fields.get(&field.name) else {
+                self.warn(
+                    OBJECT_NOT_OF_SYNTAX,
+                    format!(
+                        "{subject} gives field '{}', which its class '{}' does not have",
+                        field.name, class.name
+                    ),
+                    context,
+                );
+                object.unresolved.push(self.unresolved(
+                    format!(
+                        "it gives field '{}', which its class does not have",
+                        field.name
+                    ),
+                    context,
+                ));
 
-            return Ok((object, meta));
+                return Ok((object, meta));
+            };
+
+            given.push((f, field));
         }
 
         // A field given twice (X.681 11.5 has each once).
-        if let Some(twice) = fields
-            .iter()
-            .enumerate()
-            .find(|(at, field)| fields[..*at].iter().any(|before| before.name == field.name))
-            .map(|(_, field)| &field.name)
-        {
+        let mut seen = HashSet::with_capacity(given.len());
+
+        if let Some((_, twice)) = given.iter().find(|(f, _)| !seen.insert(*f)) {
+            let twice = &twice.name;
+
             self.warn(
                 OBJECT_NOT_OF_SYNTAX,
                 format!("{subject} gives field '{twice}' twice"),
@@ -1748,99 +2137,164 @@ impl<'a> Builder<'a> {
             return Ok((object, meta));
         }
 
+        given.sort_by_key(|(f, _)| *f);
+
+        let mut settings = Vec::with_capacity(given.len());
+        let mut metas = Vec::with_capacity(given.len());
         // What each setting is as written, should it not be followed.
-        let mut written: Vec<&'a ast::Value> = Vec::new();
+        let mut written: Vec<&'a ast::Value> = Vec::with_capacity(given.len());
 
-        for (f, field) in class.fields.iter().enumerate() {
-            let given = fields.iter().find(|given| given.name == field.name);
+        for (f, given) in &given {
+            let field = &class.fields[*f];
 
-            match given {
-                Some(given) => {
-                    let subject = format!("Setting '{}' of {}", field.name, context.owner);
-                    let mut problems = Vec::new();
-                    let (setting, setting_meta) =
-                        self.setting(&given.setting, (m, c), f, context, &subject, &mut problems)?;
+            // The default it does not take, to tell a setting that is the
+            // same as it; that of an object field or an object-set field
+            // is resolved in its turn.
+            if field.default.is_some() && !self.is_default_item(m, c, *f) {
+                self.default(m, c, *f)?;
+            }
+            let subject = format!("Setting '{}' of {}", field.name, context.owner);
+            let mut problems = Vec::new();
+            let (setting, setting_meta) =
+                self.setting(&given.setting, (m, c), *f, context, &subject, &mut problems)?;
 
-                    object.unresolved.extend(problems);
-                    object.settings.push(FieldSetting {
-                        field: field.name.clone(),
-                        setting,
-                        from_default: false,
-                    });
-                    meta.settings.push(setting_meta);
-                    written.push(&given.setting);
-                }
-                None if field.default.is_some() => {
-                    let (setting, setting_meta, problems) = self.default(m, c, f)?;
+            object.unresolved.extend(problems);
+            settings.push(FieldSetting {
+                field: field.name.clone(),
+                index: *f,
+                setting,
+            });
+            metas.push(setting_meta);
+            written.push(&given.setting);
+        }
 
-                    object
-                        .unresolved
-                        .extend(problems.into_iter().map(|problem| Unresolved {
-                            reason: format!("the default of '{}': {}", field.name, problem.reason),
-                            place: problem.place,
-                        }));
-                    object.settings.push(FieldSetting {
-                        field: field.name.clone(),
-                        setting,
-                        from_default: true,
-                    });
-                    meta.settings.push(setting_meta);
-                    written.push(field.default.as_ref().unwrap());
-                }
-                None if field.optional => {}
-                None => {
-                    self.warn(
-                        MISSING_SETTING,
-                        format!(
-                            "{subject} has no setting of field '{}', which is not OPTIONAL \
-                             and has no DEFAULT",
-                            field.name
-                        ),
-                        context,
-                    );
-                    object.unresolved.push(self.unresolved(
-                        format!("it has no setting of field '{}'", field.name),
-                        context,
-                    ));
-                }
+        let indices: Vec<usize> = given.iter().map(|(f, _)| *f).collect();
+        let missing: Vec<&str> = not_in(&info.mandatory, &indices)
+            .map(|f| class.fields[f].name.as_str())
+            .collect();
+
+        match missing.as_slice() {
+            [] => {}
+            [field] => {
+                self.warn(
+                    MISSING_SETTING,
+                    format!(
+                        "{subject} has no setting of field '{field}', which is not OPTIONAL and \
+                         has no DEFAULT"
+                    ),
+                    context,
+                );
+                object.unresolved.push(
+                    self.unresolved(format!("it has no setting of field '{field}'"), context),
+                );
+            }
+            fields => {
+                let fields = listed(fields);
+
+                self.warn(
+                    MISSING_SETTING,
+                    format!(
+                        "{subject} has no setting of fields {fields}, which are not OPTIONAL and \
+                         have no DEFAULT"
+                    ),
+                    context,
+                );
+                object.unresolved.push(
+                    self.unresolved(format!("it has no setting of fields {fields}"), context),
+                );
             }
         }
 
-        self.finish(&mut object, &mut meta, &written, context);
+        // The defaults it takes, which are held once, by the class: how
+        // deep the objects in them are, and those not resolved. Of those
+        // the class tells, the first that the object does not give.
+        let defaults = self.class_defaults(m, c)?;
+        let given_at = |f: &usize| indices.binary_search(f).is_ok();
+        let deepest = defaults
+            .deep
+            .iter()
+            .find(|(f, _)| !given_at(f))
+            .map_or(0, |(_, depth)| *depth);
+        let taken = defaults.unresolved.len()
+            - indices
+                .iter()
+                .filter(|f| defaults.unresolved.binary_search(f).is_ok())
+                .count();
+
+        if taken > 0 {
+            let mut names: Vec<&str> = defaults
+                .unresolved
+                .iter()
+                .filter(|f| !given_at(f))
+                .take(LISTED + 1)
+                .map(|f| class.fields[*f].name.as_str())
+                .collect();
+            let names = match taken > LISTED {
+                true => {
+                    names.truncate(LISTED);
+
+                    let quoted: Vec<String> =
+                        names.iter().map(|name| format!("'{name}'")).collect();
+
+                    format!("{} and {} more", quoted.join(", "), taken - LISTED)
+                }
+                false => listed(&names),
+            };
+            let (what, are) = match taken {
+                1 => ("the default", "is"),
+                _ => ("the defaults", "are"),
+            };
+
+            object.unresolved.push(self.unresolved(
+                format!("{what} of {names} of its class, which it takes, {are} not resolved"),
+                context,
+            ));
+        }
+
+        object.class_at = Some(self.first_class[m] + c);
+        meta.class = Some((m, c));
+        self.finish(
+            &mut object,
+            &mut meta,
+            settings,
+            metas,
+            &written,
+            deepest,
+            context,
+        );
 
         Ok((object, meta))
     }
 
     /// Tells how deep the objects in an object are, leaves out those
-    /// deeper than `DEPTH`, and gives it its key.
+    /// deeper than `DEPTH`, gives it its settings and its key.
+    #[allow(clippy::too_many_arguments)]
     fn finish(
         &mut self,
         object: &mut Object,
         meta: &mut Meta,
+        mut settings: Vec<FieldSetting>,
+        mut metas: Vec<SettingMeta>,
         written: &[&ast::Value],
+        defaults_depth: usize,
         context: &Context,
     ) {
-        let depth_of = |builder: &Self, setting: &Setting| match setting {
-            Setting::Object(id) => builder.meta[id.0].depth,
-            Setting::ObjectSet(id) => builder.set_meta[id.0].depth,
-            _ => 0,
-        };
-        let depth = 1 + object
-            .settings
+        let depth = 1 + settings
             .iter()
-            .map(|setting| depth_of(self, &setting.setting))
+            .map(|setting| self.depth_of(&setting.setting))
             .max()
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .max(defaults_depth);
 
         meta.depth = depth;
 
         if depth > DEPTH {
             let mut cut = Vec::new();
 
-            for (index, setting) in object.settings.iter_mut().enumerate() {
+            for (index, setting) in settings.iter_mut().enumerate() {
                 if matches!(setting.setting, Setting::Object(_) | Setting::ObjectSet(_)) {
                     setting.setting = Setting::Unresolved(written[index].clone());
-                    meta.settings[index].key = None;
+                    metas[index].key = None;
                     cut.push(format!("setting '{}': ", setting.field));
                 }
             }
@@ -1866,21 +2320,40 @@ impl<'a> Builder<'a> {
 
         meta.key = None;
 
-        if !object.is_resolved() {
-            return;
+        if object.is_resolved() {
+            meta.key = self.object_key(object, meta.class, &settings, &metas);
         }
 
+        object.settings = settings.into();
+        meta.settings = metas.into();
+    }
+
+    /// The key of a resolved object of `class`: its class and the keys
+    /// of the settings it gives, but for those that are the same as the
+    /// default it would take.
+    fn object_key(
+        &mut self,
+        object: &Object,
+        class: Option<(usize, usize)>,
+        settings: &[FieldSetting],
+        metas: &[SettingMeta],
+    ) -> Option<u32> {
         let mut key = format!("{}.{}", object.class.module, object.class.name);
 
-        for (setting, setting_meta) in object.settings.iter().zip(&meta.settings) {
-            let Some(setting_key) = setting_meta.key else {
-                return;
-            };
+        for (setting, setting_meta) in settings.iter().zip(metas) {
+            let setting_key = setting_meta.key?;
 
-            key.push_str(&format!("|{}={setting_key}", setting.field));
+            if let Some((m, c)) = class
+                && let Some(default) = self.defaults.get(&(m, c, setting.index))
+                && default.meta.key == Some(setting_key)
+            {
+                continue;
+            }
+
+            key.push_str(&format!("|{}={setting_key}", setting.index));
         }
 
-        meta.key = Some(self.intern(key));
+        Some(self.intern(key))
     }
 
     /// The setting of field `f` of `class`, as the syntax tree has it.
@@ -2453,19 +2926,19 @@ impl<'a> Builder<'a> {
     }
 
     /// A type past the references with no more than a name that it is,
-    /// its module, and the type assignment it is, if it is one.
+    /// its module, and the type assignment it is, if it is one, or
+    /// `None` if the steps of comparing objects are spent on the way:
+    /// each reference is one.
     fn unfold<'s>(
         &'s self,
         type_: &'s Type,
         module: usize,
-    ) -> (&'s Type, usize, Option<(usize, usize)>) {
+    ) -> Option<Unfolded<'s>> {
         let (mut type_, mut module, mut assignment) = (type_, module, None);
 
-        for _ in 0..REFERENCES {
-            let Body::Referenced(name) = &type_.body else {
-                break;
-            };
-
+        // A type that is defined by itself alone is an error of the
+        // compiler, so this ends.
+        while let Body::Referenced(name) = &type_.body {
             if !is_plain(type_)
                 || name.contains('.')
                 || name.contains('&')
@@ -2485,30 +2958,43 @@ impl<'a> Builder<'a> {
                 break;
             };
 
+            if !self.spend() {
+                return None;
+            }
+
             (type_, module, assignment) = (&self.modules[m].types[t].type_, m, Some((m, t)));
         }
 
-        (type_, module, assignment)
+        Some((type_, module, assignment))
+    }
+
+    /// Spends a step of comparing objects, if one is left.
+    fn spend(&self) -> bool {
+        match self.compared.get() {
+            0 => false,
+            left => {
+                self.compared.set(left - 1);
+
+                true
+            }
+        }
     }
 
     /// Whether two types are surely different: of different kinds, or
     /// with members of different names, or of types that are. What it
-    /// can not tell is not different.
-    fn types_differ(
-        &self,
-        (a, ma): (&Type, usize),
-        (b, mb): (&Type, usize),
-        steps: &mut usize,
-        depth: usize,
-    ) -> bool {
-        if *steps == 0 || depth > DEPTH {
+    /// can not tell is not different. Each type it looks at, and each
+    /// reference it follows, is a step of comparing objects.
+    fn types_differ(&self, (a, ma): (&Type, usize), (b, mb): (&Type, usize), depth: usize) -> bool {
+        if depth > DEPTH || !self.spend() {
             return false;
         }
 
-        *steps -= 1;
-
-        let (a, ma, ra) = self.unfold(a, ma);
-        let (b, mb, rb) = self.unfold(b, mb);
+        let Some((a, ma, ra)) = self.unfold(a, ma) else {
+            return false;
+        };
+        let Some((b, mb, rb)) = self.unfold(b, mb) else {
+            return false;
+        };
 
         if ra.is_some() && ra == rb {
             return false;
@@ -2529,12 +3015,10 @@ impl<'a> Builder<'a> {
         match (&a.body, &b.body) {
             (Body::Sequence(x), Body::Sequence(y))
             | (Body::Set(x), Body::Set(y))
-            | (Body::Choice(x), Body::Choice(y)) => {
-                self.members_differ((x, ma), (y, mb), steps, depth)
-            }
+            | (Body::Choice(x), Body::Choice(y)) => self.members_differ((x, ma), (y, mb), depth),
             (Body::SequenceOf(x, _), Body::SequenceOf(y, _))
             | (Body::SetOf(x, _), Body::SetOf(y, _)) => {
-                self.types_differ((x, ma), (y, mb), steps, depth + 1)
+                self.types_differ((x, ma), (y, mb), depth + 1)
             }
             (Body::Enumerated(x), Body::Enumerated(y)) => {
                 let names = |items: &[ast::EnumItem]| -> Vec<Option<String>> {
@@ -2559,7 +3043,6 @@ impl<'a> Builder<'a> {
         &self,
         (x, mx): (&[MemberItem], usize),
         (y, my): (&[MemberItem], usize),
-        steps: &mut usize,
         depth: usize,
     ) -> bool {
         // What can be compared: members and extension markers.
@@ -2598,7 +3081,7 @@ impl<'a> Builder<'a> {
 
         pairs
             .into_iter()
-            .any(|(a, b)| self.types_differ((a, mx), (b, my), steps, depth + 1))
+            .any(|(a, b)| self.types_differ((a, mx), (b, my), depth + 1))
     }
 
     // ------------------------------------------------------------------
@@ -2622,11 +3105,11 @@ impl<'a> Builder<'a> {
         let class = &self.modules[m].object_classes[c];
         let field = &class.fields[f];
         let compiler = self.compiler;
-        let Some(resolved) = compiler
-            .modules
+        let Some(&resolved) = self
+            .compiled
             .get(m)
-            .and_then(|module| module.object_classes.iter().find(|c| c.name == class.name))
-            .and_then(|class| class.fields.iter().find(|f| f.name == field.name))
+            .and_then(|classes| classes.get(class.name.as_str()))
+            .and_then(|fields| fields.get(field.name.as_str()))
         else {
             return Simple::Other(None);
         };
@@ -3261,8 +3744,34 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// The setting of field `f` of an object of class `class`, given or
+    /// its default, and what is told of it.
+    fn setting_at(
+        &self,
+        id: ObjectId,
+        (m, c): (usize, usize),
+        f: usize,
+    ) -> Option<(&Setting, SettingMeta)> {
+        let object = &self.objects[id.0];
+
+        match object
+            .settings
+            .binary_search_by_key(&f, |setting| setting.index)
+        {
+            Ok(at) => Some((&object.settings[at].setting, self.meta[id.0].settings[at])),
+            Err(_) => self
+                .defaults
+                .get(&(m, c, f))
+                .map(|default| (&default.setting, default.meta)),
+        }
+    }
+
     /// Fails if two objects of a set that are surely different have
     /// surely the same value of a field that is UNIQUE (X.681 9.19).
+    ///
+    /// The objects are put in groups by the value of the field, and only
+    /// those of one group, whose values are surely the same, are
+    /// compared, to tell one object written twice from two.
     fn check_unique(
         &mut self,
         set: &mut ObjectSet,
@@ -3278,27 +3787,22 @@ impl<'a> Builder<'a> {
             .collect();
 
         for (f, field) in unique {
-            let mut seen: HashMap<u32, Vec<ObjectId>> = HashMap::new();
+            let mut groups: HashMap<u32, Vec<ObjectId>> = HashMap::new();
 
-            for at in 0..set.objects.len() {
-                let id = set.objects[at];
-                let Some(index) = self.objects[id.0]
-                    .settings
-                    .iter()
-                    .position(|setting| setting.field == field)
+            for &id in &set.objects {
+                if self.meta[id.0].class != Some((m, c)) {
+                    continue;
+                }
+
+                let Some((Setting::Value(_), SettingMeta { key: Some(key), .. })) =
+                    self.setting_at(id, (m, c), f)
                 else {
                     continue;
                 };
-                let Setting::Value(_) = &self.objects[id.0].settings[index].setting else {
-                    continue;
-                };
-                let Some(key) = self.meta[id.0].settings[index].key else {
-                    continue;
-                };
-                let before = seen.entry(key).or_default().clone();
+                let group = groups.entry(key).or_default();
 
-                for first in before {
-                    if self.compared == 0 {
+                for &first in group.iter() {
+                    if self.compared.get() == 0 {
                         set.unresolved.push(self.unresolved(
                             format!(
                                 "the values of its UNIQUE fields are not checked, as objects \
@@ -3324,22 +3828,21 @@ impl<'a> Builder<'a> {
                         true => "two objects written in it".to_string(),
                         false => format!("objects {a} and {b}"),
                     };
-                    let Setting::Value(value) = self.objects[id.0].settings[index].setting.clone()
-                    else {
+                    let Some((Setting::Value(value), meta)) = self.setting_at(id, (m, c), f) else {
                         unreachable!()
                     };
-                    let module = self.meta[id.0].settings[index].module;
+                    let value = value.clone();
 
                     return Err(format!(
                         "{} has {objects} with the same value {} of field '{field}', which is \
                          UNIQUE{}.",
                         capitalize(&context.owner),
-                        self.describe_value(&value, m, c, f, module),
+                        self.describe_value(&value, m, c, f, meta.module),
                         self.place_text(context.location)
                     ));
                 }
 
-                seen.entry(key).or_default().push(id);
+                group.push(id);
             }
         }
 
@@ -3347,8 +3850,10 @@ impl<'a> Builder<'a> {
     }
 
     /// Whether two objects are surely the same, surely different, or
-    /// neither as far as the compiler can tell.
-    fn compare(&mut self, a: ObjectId, b: ObjectId, depth: usize) -> Answer {
+    /// neither as far as the compiler can tell. Their settings are
+    /// compared field by field, in the order of the fields of their
+    /// class, each a step of comparing objects.
+    fn compare(&self, a: ObjectId, b: ObjectId, depth: usize) -> Answer {
         if a == b {
             return Answer::Same;
         }
@@ -3359,36 +3864,39 @@ impl<'a> Builder<'a> {
             return Answer::Same;
         }
 
-        if depth > DEPTH || self.compared == 0 {
+        if depth > DEPTH || !self.spend() {
             return Answer::Unknown;
         }
 
-        self.compared -= 1;
-
         let (x, y) = (&self.objects[a.0], &self.objects[b.0]);
+        let Some(class) = self.meta[a.0].class.filter(|_| x.class == y.class) else {
+            return Answer::Unknown;
+        };
 
-        if x.class != y.class {
+        if self.meta[b.0].class != Some(class) {
             return Answer::Unknown;
         }
 
         let resolved = x.is_resolved() && y.is_resolved();
-        let mut fields: Vec<&str> = x.settings.iter().map(|s| s.field.as_str()).collect();
-
-        fields.extend(
-            y.settings
-                .iter()
-                .map(|s| s.field.as_str())
-                .filter(|field| x.setting(field).is_none()),
-        );
-
-        let fields: Vec<String> = fields.into_iter().map(str::to_string).collect();
+        let (mut i, mut j) = (0, 0);
         let mut answer = Answer::Same;
 
-        for field in fields {
-            let position = |object: &Object| object.settings.iter().position(|s| s.field == field);
-            let (i, j) = (position(&self.objects[a.0]), position(&self.objects[b.0]));
-            let found = match (i, j) {
-                (Some(i), Some(j)) => self.compare_settings((a, i), (b, j), depth),
+        while i < x.settings.len() || j < y.settings.len() {
+            let fx = x
+                .settings
+                .get(i)
+                .map_or(usize::MAX, |setting| setting.index);
+            let fy = y
+                .settings
+                .get(j)
+                .map_or(usize::MAX, |setting| setting.index);
+            let f = fx.min(fy);
+
+            i += usize::from(fx == f);
+            j += usize::from(fy == f);
+
+            let found = match (self.setting_at(a, class, f), self.setting_at(b, class, f)) {
+                (Some(sx), Some(sy)) => self.compare_settings(sx, sy, depth),
                 // A field set in one and not in the other, as an OPTIONAL
                 // one.
                 _ if resolved => Answer::Different,
@@ -3405,25 +3913,23 @@ impl<'a> Builder<'a> {
         answer
     }
 
+    /// Whether two settings are surely the same, surely different, or
+    /// neither as far as the compiler can tell, a step of comparing
+    /// objects.
     fn compare_settings(
-        &mut self,
-        (a, i): (ObjectId, usize),
-        (b, j): (ObjectId, usize),
+        &self,
+        (x, mx): (&Setting, SettingMeta),
+        (y, my): (&Setting, SettingMeta),
         depth: usize,
     ) -> Answer {
-        let (x, mx) = (
-            &self.objects[a.0].settings[i].setting,
-            self.meta[a.0].settings[i],
-        );
-        let (y, my) = (
-            &self.objects[b.0].settings[j].setting,
-            self.meta[b.0].settings[j],
-        );
-
         if let (Some(kx), Some(ky)) = (mx.key, my.key)
             && kx == ky
         {
             return Answer::Same;
+        }
+
+        if !self.spend() {
+            return Answer::Unknown;
         }
 
         match (x, y) {
@@ -3440,22 +3946,13 @@ impl<'a> Builder<'a> {
                 ) else {
                     return Answer::Unknown;
                 };
-                let mut steps = self.compared.min(4096);
-                let before = steps;
-                let differ = self.types_differ(x, y, &mut steps, 0);
 
-                self.compared -= before - steps;
-
-                match differ {
+                match self.types_differ(x, y, 0) {
                     true => Answer::Different,
                     false => Answer::Unknown,
                 }
             }
-            (Setting::Object(x), Setting::Object(y)) => {
-                let (x, y) = (*x, *y);
-
-                self.compare(x, y, depth + 1)
-            }
+            (Setting::Object(x), Setting::Object(y)) => self.compare(*x, *y, depth + 1),
             (Setting::ObjectSet(x), Setting::ObjectSet(y)) if x == y => Answer::Same,
             _ => Answer::Unknown,
         }

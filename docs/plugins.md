@@ -74,12 +74,14 @@ none of them.
 
 A plugin in Rust can have them resolved by the crate
 `asnkit-compiler`: `information_objects()` compiles the ASN.1 text, as
-in `sources` of the `.asnst` file, and gives each object with a
-setting for each of its fields, defaults applied, types and objects
-found through imports, values converted by the types of their fields,
-and each object set with its objects, sets in it opened. Each object
-and each set is held once, and named by an `ObjectId` or an
-`ObjectSetId` where it is used: `objects[id]` is the object. What it
+in `sources` of the `.asnst` file, and gives each object with the
+settings it gives, types and objects found through imports, values
+converted by the types of their fields, and each object set with its
+objects, sets in it opened. A default is held once, by its class:
+`setting()` gives the setting of a field of an object, or the default
+it takes. Each object and each set is held once, and named by an
+`ObjectId` or an `ObjectSetId` where it is used: `objects[id]` is the
+object. What it
 could not resolve is told, with a reason, in `unresolved` of each
 object and set. It is not yet stable: it may change in a minor
 release, until the packages for RPC that use it are stable.
@@ -93,7 +95,7 @@ let objects = information_objects(&Input::String(text))?;
 let operations = objects.object_set("Greeter", "Operations").unwrap();
 
 for operation in objects.objects_of(operations) {
-    if let Some(Setting::Value(SettingValue::Integer(code))) = operation.setting("&code") {
+    if let Some(Setting::Value(SettingValue::Integer(code))) = objects.setting(operation, "&code") {
         // ...
     }
 }
