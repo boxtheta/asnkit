@@ -593,7 +593,13 @@ security fixes.
   }`, is read by its governor, the type given for it if that is a
   dummy (X.683 8.3, 9.2), as a default written so is, and is checked
   as one: it was the text of an object, of which a warning told that
-  the compiler did not read it with its class. A value of a `BIT STRING`
+  the compiler did not read it with its class. A value of a
+  `CHOICE`, as `a : 1`, which was not read, and a special value of a
+  `REAL`, as `PLUS-INFINITY`, which was read as a type, each told as
+  information from objects or a name given actual parameters, which
+  neither is, are read so too, and what the parser still does not read
+  of an actual parameter is told as written in a form the compiler does
+  not read as one. A value of a `BIT STRING`
   by its named bits, as `{ x }`, and a binary string for an `OCTET
   STRING`, given so, are what they are written as a default, where they
   were left as written, and the runtime for Rust took them for no

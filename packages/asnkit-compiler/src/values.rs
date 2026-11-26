@@ -5127,7 +5127,8 @@ impl<'a> Values<'a> {
             let Some(governor) = &parameter.governor else {
                 continue;
             };
-            // `TRUE`, `FALSE` and `NULL` given are read as types.
+            // `TRUE`, `FALSE`, `NULL` and the special values of a REAL
+            // given are read as types.
             let value = match actual {
                 Value::Type(given) => match &given.body {
                     Body::Referenced(word) | Body::Builtin(word)
@@ -5137,12 +5138,30 @@ impl<'a> Values<'a> {
                             "TRUE" => Value::Bool(true),
                             "FALSE" => Value::Bool(false),
                             "NULL" => Value::Null,
+                            "PLUS-INFINITY" => Value::PlusInfinity,
+                            "MINUS-INFINITY" => Value::MinusInfinity,
+                            "NOT-A-NUMBER" => Value::NotANumber,
                             _ => continue,
                         }
                     }
                     _ => continue,
                 },
                 Value::Object(_) | Value::ObjectSet(_) | Value::UnresolvedObject(_) => continue,
+                // What the parser did not read, which is no object.
+                Value::UnsupportedValue => {
+                    self.tell(
+                        &Problem::Unresolved(
+                            "it is written in a form the compiler does not read as an actual \
+                             parameter"
+                                .to_string(),
+                        ),
+                        &format!("Actual parameter {} of '{name}' in {}", index + 1, at.root),
+                        &at.root,
+                        place,
+                    );
+
+                    continue;
+                }
                 other => other.clone(),
             };
             // The governor, or the type given for it if it is a dummy.

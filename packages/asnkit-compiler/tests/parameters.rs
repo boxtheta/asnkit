@@ -201,6 +201,58 @@ fn a_value_in_braces_given_for_a_dummy_value_is_read_by_its_governor() {
     }
 }
 
+/// A value of a CHOICE, as `a : 1`, a special value of a REAL, as
+/// `PLUS-INFINITY`, and a SEQUENCE OF of values in braces given for a
+/// dummy value are read by its governor, as a default written so is: the
+/// first was not read, and the second taken for a type, each told as
+/// information from objects or a name given actual parameters, which
+/// neither is (X.683 9.2).
+#[test]
+fn values_of_every_form_given_for_dummy_values_are_read_by_their_governor() {
+    let q = "Q {T, T:d} ::= SEQUENCE { a T DEFAULT d }\nS ::= SEQUENCE { i INTEGER }\n";
+
+    for (given, written) in [
+        (
+            "CHOICE { x INTEGER, y BOOLEAN }, x : 1",
+            "CHOICE { x INTEGER, y BOOLEAN } DEFAULT x : 1",
+        ),
+        ("REAL, PLUS-INFINITY", "REAL DEFAULT PLUS-INFINITY"),
+        ("REAL, MINUS-INFINITY", "REAL DEFAULT MINUS-INFINITY"),
+        (
+            "SEQUENCE OF S, { { i 1 }, { i 2 } }",
+            "SEQUENCE OF S DEFAULT { { i 1 }, { i 2 } }",
+        ),
+    ] {
+        let body = format!("{q}X ::= Q {{{given}}}\nW ::= SEQUENCE {{ a {written} }}");
+        let compiled =
+            asnkit_compiler::compile_to_asni_with_warnings(&module(&body), &Default::default())
+                .unwrap();
+
+        assert!(
+            compiled.warnings.is_empty(),
+            "{given}: {:?}",
+            compiled.warnings
+        );
+        assert_eq!(
+            members(&body, "X")[0][4],
+            members(&body, "W")[0][4],
+            "{given}"
+        );
+    }
+
+    let error = compile(&module(&format!(
+        "{q}X ::= Q {{CHOICE {{ x INTEGER }}, z : 1}}"
+    )))
+    .unwrap_err();
+
+    assert!(
+        error.message.starts_with(
+            "Actual parameter 2 of 'Q' in type 'X' in module 'M' is z : 1, which names 'z'"
+        ),
+        "{error}"
+    );
+}
+
 /// A value given for a dummy value is written in each default it is in,
 /// which is what a compiled specification has, and has a limit, of the
 /// parts of the values so written in all the types given actual

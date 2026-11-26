@@ -1378,7 +1378,12 @@ fn actual_parameter(i: &mut Input) -> R<Value> {
     }
 
     let tokens = value_tokens(i)?;
-    let data = tok_data(&tokens.first);
+    // A value of a CHOICE, as `a : 1`, is read as a default is, by what is
+    // written; and so is any other value, by its first word.
+    let data = match tokens.second_is_colon {
+        true => convert_value(&tokens, None),
+        false => tok_data(&tokens.first),
+    };
 
     Ok(value_from_data(&data, Where::Value, None, false))
 }
