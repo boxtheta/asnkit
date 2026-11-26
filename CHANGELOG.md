@@ -95,7 +95,9 @@ security fixes.
   are surely the same, with the names in them looked up in the modules
   they are written in, and the objects surely different. Two objects
   that are surely the same are one object of the set; what the
-  compiler can not tell is not an error. Every specification of the
+  compiler can not tell is not an error, as the same members of a
+  `SET` or a `CHOICE` in another order, which are the same type where
+  tags are not automatic. Every specification of the
   tests and the examples that compiled still does.
 - `EXCEPT`, `ALL EXCEPT`, `^` and `INTERSECTION` in an object set are
   read, where `EXCEPT` was a syntax error and `^` and `INTERSECTION`

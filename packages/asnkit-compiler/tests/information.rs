@@ -1776,3 +1776,47 @@ fn a_setting_skipped_is_tried_to_end_at_each_word_of_the_syntax() {
         Some(Setting::Unresolved(_))
     ));
 }
+
+/// The same members of a SET or a CHOICE in another order may be the
+/// same type, as they are where tags are not automatic: two objects
+/// with them are not two that are surely different, where they were and
+/// were an error of a UNIQUE value. Other names are surely different.
+#[test]
+fn the_members_of_a_set_in_another_order_are_not_surely_different() {
+    let class = "C ::= CLASS { &id INTEGER UNIQUE, &T } WITH SYNTAX { ID &id TYPE &T }\n";
+
+    for (kind, tags) in [
+        ("SET", "EXPLICIT"),
+        ("CHOICE", "EXPLICIT"),
+        ("SET", "AUTOMATIC"),
+    ] {
+        let input = string(&format!(
+            "M DEFINITIONS {tags} TAGS ::= BEGIN\n{class}\
+             w1 C ::= {{ ID 1 TYPE {kind} {{ a INTEGER, b BOOLEAN }} }}\n\
+             w2 C ::= {{ ID 1 TYPE {kind} {{ b BOOLEAN, a INTEGER }} }}\n\
+             W C ::= {{ w1 | w2 }}\nEND\n"
+        ));
+
+        assert!(compile(&input).is_ok(), "{kind} {tags}");
+        assert_eq!(
+            names(
+                &information_objects(&input).unwrap(),
+                set(&information_objects(&input).unwrap(), "W")
+            ),
+            ["w1", "w2"]
+        );
+    }
+
+    let input = string(&format!(
+        "M DEFINITIONS EXPLICIT TAGS ::= BEGIN\n{class}\
+         w1 C ::= {{ ID 1 TYPE SET {{ a INTEGER, b BOOLEAN }} }}\n\
+         w2 C ::= {{ ID 1 TYPE SET {{ b BOOLEAN, c INTEGER }} }}\n\
+         W C ::= {{ w1 | w2 }}\nEND\n"
+    ));
+
+    assert!(
+        error_of(&input)
+            .message
+            .contains("has objects 'w1' and 'w2'")
+    );
+}

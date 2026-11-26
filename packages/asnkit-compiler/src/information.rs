@@ -3259,9 +3259,12 @@ impl<'a> Builder<'a> {
         }
 
         match (&a.body, &b.body) {
-            (Body::Sequence(x), Body::Sequence(y))
-            | (Body::Set(x), Body::Set(y))
-            | (Body::Choice(x), Body::Choice(y)) => self.members_differ((x, ma), (y, mb), depth),
+            (Body::Sequence(x), Body::Sequence(y)) => {
+                self.members_differ((x, ma), (y, mb), true, depth)
+            }
+            (Body::Set(x), Body::Set(y)) | (Body::Choice(x), Body::Choice(y)) => {
+                self.members_differ((x, ma), (y, mb), false, depth)
+            }
             (Body::SequenceOf(x, _), Body::SequenceOf(y, _))
             | (Body::SetOf(x, _), Body::SetOf(y, _)) => {
                 self.types_differ((x, ma), (y, mb), depth + 1)
@@ -3284,11 +3287,15 @@ impl<'a> Builder<'a> {
     }
 
     /// Whether the members of two SEQUENCE, SET or CHOICE types are surely
-    /// different.
+    /// different. Those of a SET or a CHOICE, not `ordered`, may be the
+    /// same in another order, as `SET { a INTEGER, b BOOLEAN }` and
+    /// `SET { b BOOLEAN, a INTEGER }` are where tags are not automatic,
+    /// and the same members in another order are not told apart.
     fn members_differ(
         &self,
         (x, mx): (&[MemberItem], usize),
         (y, my): (&[MemberItem], usize),
+        ordered: bool,
         depth: usize,
     ) -> bool {
         // What can be compared: members and extension markers.
@@ -3304,6 +3311,26 @@ impl<'a> Builder<'a> {
 
         if x.len() != y.len() {
             return true;
+        }
+
+        let names = |items: &[MemberItem]| -> Vec<Option<String>> {
+            items
+                .iter()
+                .map(|item| match item {
+                    MemberItem::Member(member) => Some(member.name.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        if !ordered && names(x) != names(y) {
+            let (mut a, mut b) = (names(x), names(y));
+
+            a.sort_unstable();
+            b.sort_unstable();
+
+            // Other names, or the same in another order.
+            return a != b;
         }
 
         let mut pairs = Vec::new();
