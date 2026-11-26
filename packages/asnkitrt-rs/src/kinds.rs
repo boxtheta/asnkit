@@ -76,7 +76,7 @@ pub const KINDS: [(u8, &str, &str); 67] = [
     (
         40,
         "ObjectClassField",
-        "name, type, location = null, pragmas = null",
+        "name, type, location = null, pragmas = null, class_name = null, optional = false, unique = false, default = null",
     ),
     (41, "SyntaxTree", "modules"),
     (

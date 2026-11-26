@@ -1520,6 +1520,12 @@ pub fn compiled_specification(mut modules: Vec<Module>) -> Json {
 
             for field in class.fields.iter_mut() {
                 field.location = None;
+                // A compiled specification has none of these yet, so
+                // that .asni files stay of version 2.0.
+                field.class_name = None;
+                field.optional = false;
+                field.unique = false;
+                field.default = None;
                 strip_locations(&mut field.type_);
             }
         }
@@ -1544,4 +1550,86 @@ pub fn compiled_specification(mut modules: Vec<Module>) -> Json {
     specification.insert("modules".into(), Json::Array(compiled));
 
     Json::Object(specification)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SPECIFICATION: &str = "
+        Foo DEFINITIONS ::= BEGIN
+        ERROR ::= CLASS { &Parameter OPTIONAL, &code INTEGER UNIQUE }
+        OPERATION ::= CLASS {
+            &Argument OPTIONAL,
+            &idempotent BOOLEAN DEFAULT FALSE,
+            &code INTEGER UNIQUE
+        }
+        END
+    ";
+
+    fn modules() -> Vec<Module> {
+        let (tree, _) = crate::parse_tree(&crate::Input::String(SPECIFICATION.into())).unwrap();
+        let mut compiler = Compiler {
+            modules: tree.modules,
+            files: None,
+        };
+
+        compiler.resolve().unwrap();
+
+        compiler.modules
+    }
+
+    /// The fields an object class field has in a syntax tree only.
+    #[test]
+    fn a_compiled_field_has_no_class_name_optional_unique_or_default() {
+        let mut modules = modules();
+        let expected = crate::compact::to_compact(&compiled_specification(modules.clone()));
+        let error = Value::Object(vec![ObjectField {
+            name: "&code".into(),
+            setting: Value::int(1),
+        }]);
+
+        for class in modules[0].object_classes.iter_mut() {
+            for field in class.fields.iter_mut() {
+                field.optional = true;
+                field.unique = true;
+                field.default = Some(Value::Bool(false));
+
+                if field.name == "&idempotent" {
+                    field.class_name = Some("ERROR".into());
+                    field.default = Some(error.clone());
+                } else if field.name == "&Argument" {
+                    field.default = Some(Value::Type(Box::new(Type::new(Body::Builtin(
+                        "NULL".into(),
+                    )))));
+                }
+            }
+        }
+
+        assert!(modules[0].object_classes.iter().all(|class| {
+            class
+                .fields
+                .iter()
+                .all(|field| field.optional && field.unique && field.default.is_some())
+        }));
+
+        let compiled = compiled_specification(modules);
+        let classes = compiled["modules"][0]["object_classes"].as_array().unwrap();
+
+        assert_eq!(classes.len(), 2);
+
+        for class in classes {
+            for field in class["fields"].as_array().unwrap() {
+                let field = field.as_object().unwrap();
+
+                // The readable form has a boolean also when it is false.
+                assert!(!field.contains_key("class_name"), "{field:?}");
+                assert!(!field.contains_key("default"), "{field:?}");
+                assert_eq!(field["optional"], Json::Bool(false));
+                assert_eq!(field["unique"], Json::Bool(false));
+            }
+        }
+
+        assert_eq!(crate::compact::to_compact(&compiled), expected);
+    }
 }

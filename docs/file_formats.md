@@ -6,7 +6,7 @@ writing them without this package, in C, Rust or anything else.
 
 > **Note:** This document, with its code blocks, is licensed under the Apache License 2.0. See `LICENSE-COMPILER` in the root of the repository.
 
-> **Note:** This describes version 2.0 of `.asni` and version 1.1 of `.asnst`. [Not yet specified](#not-yet-specified) lists what is missing.
+> **Note:** This describes version 2.0 of `.asni` and version 1.2 of `.asnst`. [Not yet specified](#not-yet-specified) lists what is missing.
 
 ## The two files
 
@@ -120,7 +120,7 @@ needs nothing but something that reads CBOR to read it. The map has:
 
 - `format` — The text string `asnst`.
 
-- `version` — A list of the major and the minor version, currently `[1, 1]`.
+- `version` — A list of the major and the minor version, currently `[1, 2]`.
 - `metadata` — The [metadata](#metadata).
 
 - `tree` — The [nodes](#nodes), in [the readable form](#the-readable-form).
@@ -335,7 +335,7 @@ all `null` by default: `tag`, `size`, `restricted_to`,
 | 37 | AnyDefinedByChoice | value, type |
 | 38 | ComponentsOf | type_name |
 | 39 | ObjectClassAssignment | name, fields, syntax = null, location = null, pragmas = null |
-| 40 | ObjectClassField | name, type, location = null, pragmas = null |
+| 40 | ObjectClassField | name, type, location = null, pragmas = null, class_name = null, optional = false, unique = false, default = null |
 | 41 | SyntaxTree | modules |
 | 42 | Module | name, tags = null, extensibility_implied = false, imports = [], types = [], values = [], objects = [], object_classes = [], object_sets = [], location = null, pragmas = null |
 | 43 | Import | module, symbols |
@@ -428,6 +428,22 @@ file with a field of another type than told here.
   `ObjectClassField` nodes. The compiler never writes `syntax` in a
   compiled specification.
 
+- `type` of an `ObjectClassField` is the type of a value field, as
+  `&id INTEGER`, and the `BuiltinType` `OpenType` of a type field, as
+  `&Type`. Of an object field, as `&error ERROR`, and of an object-set
+  field, as `&Errors ERROR`, it is the `ReferencedType` that names the
+  class.
+
+- `class_name` of an `ObjectClassField` is the name of that class, as
+  a text string, for an object field and an object-set field. Any
+  other field has none.
+
+- `optional` and `unique` of an `ObjectClassField` are booleans, true
+  when the field is `OPTIONAL` or `UNIQUE`. `default` is what
+  `DEFAULT` gives: a type for a type field, a value for a value field,
+  an `Object` or an `Identifier` for an object field, and an
+  `ObjectSet` or an `Identifier` for an object-set field.
+
 - `pragmas` is a list of [pragmas](#pragmas), each a list of two text
   strings, its key and its value.
 
@@ -513,7 +529,9 @@ A value, as the default of a member or a bound of a range, is one of:
 
 An `.asni` file only has the kinds of nodes numbered 1 to 40, and of
 those `ComponentsOf`, `location`, `pragmas`, `parameters`,
-`actual_parameters` and `constraints` are never found in one. Unlike in a syntax
+`actual_parameters` and `constraints`, and `class_name`, `optional`,
+`unique` and `default` of an `ObjectClassField`, are never found in
+one. Unlike in a syntax
 tree:
 
 - Every type is what it is with `COMPONENTS OF`, `EXTENSIBILITY IMPLIED`, the tagging of its module and any actual parameters

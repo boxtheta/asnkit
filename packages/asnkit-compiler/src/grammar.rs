@@ -3015,6 +3015,10 @@ fn class_field(i: &mut Input) -> R<ObjectClassField> {
         type_,
         location: offset_location(i, offset),
         pragmas: Vec::new(),
+        class_name: None,
+        optional: false,
+        unique: false,
+        default: None,
     })
 }
 

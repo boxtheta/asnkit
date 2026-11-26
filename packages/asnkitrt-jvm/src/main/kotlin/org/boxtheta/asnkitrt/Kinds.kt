@@ -55,7 +55,12 @@ internal val KINDS: List<KindOfNode> =
         KindOfNode(37, "AnyDefinedByChoice", "value, type"),
         KindOfNode(38, "ComponentsOf", "type_name"),
         KindOfNode(39, "ObjectClassAssignment", "name, fields, syntax = null, location = null, pragmas = null"),
-        KindOfNode(40, "ObjectClassField", "name, type, location = null, pragmas = null"),
+        KindOfNode(
+            40,
+            "ObjectClassField",
+            "name, type, location = null, pragmas = null, class_name = null, optional = false, " +
+                "unique = false, default = null",
+        ),
         KindOfNode(41, "SyntaxTree", "modules"),
         KindOfNode(
             42,

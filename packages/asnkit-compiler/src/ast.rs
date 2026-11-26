@@ -794,9 +794,21 @@ pub struct ObjectAssignment {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObjectClassField {
     pub name: String,
+    /// The type of a value field, `OpenType` for a type field, and the
+    /// `ReferencedType` that names the class for an object field or an
+    /// object-set field.
     pub type_: Type,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
+    /// The name of the governing class of an object field or an
+    /// object-set field, and `None` for any other field.
+    pub class_name: Option<String>,
+    pub optional: bool,
+    pub unique: bool,
+    /// What `DEFAULT` gives: a `Value::Type` for a type field, a value
+    /// for a value field, and an object or an object set for the
+    /// others.
+    pub default: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -967,6 +979,10 @@ impl Module {
                                                 ("type", Some(f.type_.to_tree())),
                                                 ("location", location(&f.location)),
                                                 ("pragmas", pragmas(&f.pragmas)),
+                                                ("class_name", opt_text(&f.class_name)),
+                                                ("optional", Some(Json::Bool(f.optional))),
+                                                ("unique", Some(Json::Bool(f.unique))),
+                                                ("default", f.default.as_ref().map(Value::to_tree)),
                                             ],
                                         )
                                     }),

@@ -393,7 +393,16 @@ COMPACT_FIELD_NAMES = {
     "AnyDefinedByChoice": ["value", "type"],
     "ComponentsOf": ["type_name"],
     "ObjectClassAssignment": ["name", "fields", "syntax", "location", "pragmas"],
-    "ObjectClassField": ["name", "type", "location", "pragmas"],
+    "ObjectClassField": [
+        "name",
+        "type",
+        "location",
+        "pragmas",
+        "class_name",
+        "optional",
+        "unique",
+        "default",
+    ],
     "SyntaxTree": ["modules"],
     "Module": [
         "name",

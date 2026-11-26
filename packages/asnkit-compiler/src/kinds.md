@@ -45,7 +45,7 @@ compact.rs keeps the two the same. -->
 | 37 | AnyDefinedByChoice | value, type |
 | 38 | ComponentsOf | type_name |
 | 39 | ObjectClassAssignment | name, fields, syntax = null, location = null, pragmas = null |
-| 40 | ObjectClassField | name, type, location = null, pragmas = null |
+| 40 | ObjectClassField | name, type, location = null, pragmas = null, class_name = null, optional = false, unique = false, default = null |
 | 41 | SyntaxTree | modules |
 | 42 | Module | name, tags = null, extensibility_implied = false, imports = [], types = [], values = [], objects = [], object_classes = [], object_sets = [], location = null, pragmas = null |
 | 43 | Import | module, symbols |

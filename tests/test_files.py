@@ -399,7 +399,7 @@ class FilesTest(unittest.TestCase):
         contents = cbor.loads(asnst)
         self.assertEqual(list(contents), ["format", "version", "metadata", "tree"])
         self.assertEqual(contents["format"], "asnst")
-        self.assertEqual(contents["version"], [1, 1])
+        self.assertEqual(contents["version"], [1, 2])
         self.assertEqual(contents["tree"]["kind"], "SyntaxTree")
 
         for changes, message in [

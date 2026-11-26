@@ -7,7 +7,7 @@ first-party runtimes are `asnkitrt` for Python, `asnkitrt` for Rust,
 `asnkitrt-c`, the one for Rust as a C library with a header for C++
 too, and `org.boxtheta:asnkitrt` for the JVM.
 
-> **Note:** This builds on the [file formats](file_formats.md), `.asni` 2.0 and `.asnst` 1.1. What they do not specify yet is listed under [Not yet specified](file_formats.md#not-yet-specified).
+> **Note:** This builds on the [file formats](file_formats.md), `.asni` 2.0 and `.asnst` 1.2. What they do not specify yet is listed under [Not yet specified](file_formats.md#not-yet-specified).
 
 ## What a runtime is
 

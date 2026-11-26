@@ -21,9 +21,9 @@ from typing import Any, Tuple, Union
 # its fields in the compact form, as that is all a reader of an
 # earlier minor can ignore. Increment major on any other change, such
 # as a new kind of node. Either way, increment that of an .asni file
-# too, unless an .asni file never has the field, as ``location`` and
-# ``pragmas``.
-SCHEMA_VERSION = (1, 1)
+# too, unless an .asni file never has the field, as ``location``,
+# ``pragmas`` and those of an ObjectClassField after them.
+SCHEMA_VERSION = (1, 2)
 
 # Where something is found in the ASN.1 files a syntax tree was made
 # from: the index of the file among the files parsed, and the line
@@ -634,10 +634,30 @@ class ObjectAssignment(Node):
 
 @dataclass(frozen=True, kw_only=True)
 class ObjectClassField(Node):
+    """A field of an object class (X.681 9).
+
+    `type` is the type of a value field, the BuiltinType ``OpenType``
+    of a type field, and the ReferencedType that names the class of an
+    object field or an object-set field. `class_name` is the name of
+    that class, and None for any other field.
+
+    `default` is what ``DEFAULT`` gives: a type for a type field, a
+    value for a value field, and an Object, an ObjectSet or an
+    Identifier for the other two. None if it has no default.
+
+    A compiled specification has none of `class_name`, `optional`,
+    `unique` and `default`.
+
+    """
+
     name: str
     type: Type
     location: Location | None = field(default=None, compare=False)
     pragmas: Pragmas | None = None
+    class_name: str | None = None
+    optional: bool = False
+    unique: bool = False
+    default: Union[Type, Object, UnresolvedObject, ObjectSet, Identifier, Value] = None
 
 
 @dataclass(frozen=True, kw_only=True)
