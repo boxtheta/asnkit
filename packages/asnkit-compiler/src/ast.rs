@@ -1065,20 +1065,7 @@ impl Module {
                         )
                     }),
                 ),
-                (
-                    "types",
-                    list(&self.types, |t| {
-                        node(
-                            "TypeAssignment",
-                            vec![
-                                ("name", text(&t.name)),
-                                ("type", Some(t.type_.to_tree())),
-                                ("location", location(&t.location)),
-                                ("pragmas", pragmas(&t.pragmas)),
-                            ],
-                        )
-                    }),
-                ),
+                ("types", list(&self.types, TypeAssignment::to_tree)),
                 (
                     "values",
                     list(&self.values, |v| {
@@ -1116,36 +1103,7 @@ impl Module {
                 ),
                 (
                     "object_classes",
-                    list(&self.object_classes, |c| {
-                        node(
-                            "ObjectClassAssignment",
-                            vec![
-                                ("name", text(&c.name)),
-                                (
-                                    "fields",
-                                    list(&c.fields, |f| {
-                                        node(
-                                            "ObjectClassField",
-                                            vec![
-                                                ("name", text(&f.name)),
-                                                ("type", Some(f.type_.to_tree())),
-                                                ("location", location(&f.location)),
-                                                ("pragmas", pragmas(&f.pragmas)),
-                                                ("class_name", opt_text(&f.class_name)),
-                                                ("optional", Some(Json::Bool(f.optional))),
-                                                ("unique", Some(Json::Bool(f.unique))),
-                                                ("default", f.default.as_ref().map(Value::to_tree)),
-                                            ],
-                                        )
-                                    }),
-                                ),
-                                ("syntax", c.syntax.as_ref().map(|s| syntax_tree(s))),
-                                ("location", location(&c.location)),
-                                ("pragmas", pragmas(&c.pragmas)),
-                                ("parameters", opt_list(&c.parameters, Parameter::to_tree)),
-                            ],
-                        )
-                    }),
+                    list(&self.object_classes, ObjectClassAssignment::to_tree),
                 ),
                 (
                     "object_sets",
@@ -1169,6 +1127,57 @@ impl Module {
                 ),
                 ("location", location(&self.location)),
                 ("pragmas", pragmas(&self.pragmas)),
+            ],
+        )
+    }
+}
+
+impl TypeAssignment {
+    /// The assignment as a node in the readable form.
+    pub fn to_tree(&self) -> Json {
+        node(
+            "TypeAssignment",
+            vec![
+                ("name", text(&self.name)),
+                ("type", Some(self.type_.to_tree())),
+                ("location", location(&self.location)),
+                ("pragmas", pragmas(&self.pragmas)),
+            ],
+        )
+    }
+}
+
+impl ObjectClassAssignment {
+    /// The assignment as a node in the readable form.
+    pub fn to_tree(&self) -> Json {
+        let c = self;
+
+        node(
+            "ObjectClassAssignment",
+            vec![
+                ("name", text(&c.name)),
+                (
+                    "fields",
+                    list(&c.fields, |f| {
+                        node(
+                            "ObjectClassField",
+                            vec![
+                                ("name", text(&f.name)),
+                                ("type", Some(f.type_.to_tree())),
+                                ("location", location(&f.location)),
+                                ("pragmas", pragmas(&f.pragmas)),
+                                ("class_name", opt_text(&f.class_name)),
+                                ("optional", Some(Json::Bool(f.optional))),
+                                ("unique", Some(Json::Bool(f.unique))),
+                                ("default", f.default.as_ref().map(Value::to_tree)),
+                            ],
+                        )
+                    }),
+                ),
+                ("syntax", c.syntax.as_ref().map(|s| syntax_tree(s))),
+                ("location", location(&c.location)),
+                ("pragmas", pragmas(&c.pragmas)),
+                ("parameters", opt_list(&c.parameters, Parameter::to_tree)),
             ],
         )
     }

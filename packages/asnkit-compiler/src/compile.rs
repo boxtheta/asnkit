@@ -2595,31 +2595,10 @@ fn strip_locations(type_: &mut Type) {
 }
 
 /// The compiled specification, as a node in the readable form.
-pub fn compiled_specification(mut modules: Vec<Module>) -> Json {
+#[cfg(test)]
+pub(crate) fn compiled_specification(mut modules: Vec<Module>) -> Json {
     for module in modules.iter_mut() {
-        module.values.clear();
-        module.imports.clear();
-        for assignment in module.types.iter_mut() {
-            assignment.location = None;
-            strip_locations(&mut assignment.type_);
-        }
-
-        for class in module.object_classes.iter_mut() {
-            class.location = None;
-            // Nor this, which is of the syntax tree only.
-            class.parameters = None;
-
-            for field in class.fields.iter_mut() {
-                field.location = None;
-                // A compiled specification has none of these yet, so
-                // that .asni files stay of version 2.0.
-                field.class_name = None;
-                field.optional = false;
-                field.unique = false;
-                field.default = None;
-                strip_locations(&mut field.type_);
-            }
-        }
+        strip_for_compiled(module);
     }
 
     // What the compiler made of the constraints, and not how they are
@@ -2641,6 +2620,105 @@ pub fn compiled_specification(mut modules: Vec<Module>) -> Json {
     specification.insert("modules".into(), Json::Array(compiled));
 
     Json::Object(specification)
+}
+
+/// `to_compact(&compiled_specification(modules))`, made one assignment at
+/// a time, each in the readable form and then in the compact one, and let
+/// go of once it is: the whole of the specification is never held in
+/// three forms at once, which was the most the compiler held (A3 of the
+/// review of the branch).
+pub fn compiled_compact(modules: Vec<Module>) -> Json {
+    use crate::compact::to_compact;
+
+    with_form(Form::Compiled, || {
+        let mut compiled = vec![Json::from(0)];
+
+        for mut module in modules {
+            strip_for_compiled(&mut module);
+
+            let mut types = vec![Json::from(0)];
+            let mut classes = vec![Json::from(0)];
+            let (has_types, has_classes) =
+                (!module.types.is_empty(), !module.object_classes.is_empty());
+
+            for assignment in std::mem::take(&mut module.types) {
+                types.push(to_compact(&assignment.to_tree()));
+            }
+
+            for class in std::mem::take(&mut module.object_classes) {
+                classes.push(to_compact(&class.to_tree()));
+            }
+
+            // The node with lists that are not empty where these are not,
+            // in the compact form, of which the lists are then these.
+            let placeholder = |has: bool| match has {
+                true => Json::Array(vec![Json::Null]),
+                false => Json::Array(Vec::new()),
+            };
+            let mut node = serde_json::Map::new();
+
+            node.insert("kind".into(), Json::String("CompiledModule".into()));
+            node.insert("name".into(), Json::String(module.name.clone()));
+            node.insert("types".into(), placeholder(has_types));
+            node.insert("object_classes".into(), placeholder(has_classes));
+
+            let mut node = to_compact(&Json::Object(node));
+
+            if let Json::Array(fields) = &mut node {
+                if has_types {
+                    fields[2] = Json::Array(std::mem::take(&mut types));
+                }
+
+                if has_classes {
+                    fields[3] = Json::Array(std::mem::take(&mut classes));
+                }
+            }
+
+            compiled.push(node);
+        }
+
+        let mut specification = serde_json::Map::new();
+
+        specification.insert("kind".into(), Json::String("CompiledSpecification".into()));
+        specification.insert("modules".into(), Json::Array(Vec::new()));
+
+        let mut specification = to_compact(&Json::Object(specification));
+
+        if let Json::Array(fields) = &mut specification {
+            fields[1] = Json::Array(compiled);
+        }
+
+        specification
+    })
+}
+
+/// What a compiled specification does not have of a module: its values,
+/// imports and locations, and what a field of a class has in a syntax
+/// tree only.
+fn strip_for_compiled(module: &mut Module) {
+    module.values.clear();
+    module.imports.clear();
+    for assignment in module.types.iter_mut() {
+        assignment.location = None;
+        strip_locations(&mut assignment.type_);
+    }
+
+    for class in module.object_classes.iter_mut() {
+        class.location = None;
+        // Nor this, which is of the syntax tree only.
+        class.parameters = None;
+
+        for field in class.fields.iter_mut() {
+            field.location = None;
+            // A compiled specification has none of these yet, so
+            // that .asni files stay of version 2.0.
+            field.class_name = None;
+            field.optional = false;
+            field.unique = false;
+            field.default = None;
+            strip_locations(&mut field.type_);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2672,6 +2750,51 @@ mod tests {
         compiler.resolve().unwrap();
 
         compiler.modules
+    }
+
+    /// The compact form made one assignment at a time is that of the whole
+    /// specification, of every specification of the tests.
+    #[test]
+    fn the_compact_form_made_by_parts_is_that_of_the_whole() {
+        let files = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/files");
+        let mut tried = 0;
+
+        for entry in std::fs::read_dir(files).unwrap() {
+            let path = entry.unwrap().path();
+
+            if path.extension().is_none_or(|e| e != "asn") {
+                continue;
+            }
+
+            let input = crate::Input::Files {
+                paths: vec![path.clone()],
+                encoding: "utf-8".to_string(),
+            };
+            let Ok((tree, files)) = crate::parse_tree(&input) else {
+                continue;
+            };
+            let mut compiler = Compiler {
+                ends: Default::default(),
+                written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
+                modules: tree.modules,
+                files,
+                dropped_fields: Vec::new(),
+                instantiated: None,
+            };
+
+            if compiler.resolve().is_err() {
+                continue;
+            }
+
+            assert_eq!(
+                compiled_compact(compiler.modules.clone()),
+                crate::compact::to_compact(&compiled_specification(compiler.modules)),
+                "{path:?}"
+            );
+            tried += 1;
+        }
+
+        assert!(tried >= 30, "{tried}");
     }
 
     /// The fields an object class field has in a syntax tree only.

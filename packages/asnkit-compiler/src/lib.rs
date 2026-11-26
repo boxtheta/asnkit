@@ -693,8 +693,18 @@ fn compile_all_here(
 
     warnings.extend(object_warnings);
 
+    // What the checks read and kept is not held while the compiled
+    // specification is written, which is the most the compiler holds: the
+    // copy of the syntax tree, what the checks of values found, and the
+    // modules with the types given actual parameters, a third more than
+    // the modules themselves.
+    drop(written);
+    drop(parsed);
+    compiler.instantiated = None;
+    compiler.ends.take();
+
     Ok((
-        compact::to_compact(&compile::compiled_specification(compiler.modules)),
+        compile::compiled_compact(compiler.modules),
         warnings,
         objects,
     ))

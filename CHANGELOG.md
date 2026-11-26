@@ -499,6 +499,17 @@ security fixes.
 
 ### Fixed
 
+- The compiler held more than at 2.0.0-rc9 at its most, a fourth more of a
+  wide specification, so that one of 3400 types of a hundred members no
+  longer compiled in 2 GiB: the copy of the syntax tree that the checks
+  of values and of objects read, and what those checks kept, were still
+  held while the compiled specification was written, and that was held in
+  three forms at once, the tree of its nodes, a copy of its types, and its
+  compact form. The copy and the checks are let go of before, and each
+  type assignment is written in the compact form and let go of in turn:
+  2000 such types take 916 MB at most, where they took 1295 MB at
+  2.0.0-rc9 and 1613 MB before, and 3400 compile in 1590 MB.
+
 - A real number of very many digits took the compiler a time that grew
   as the square of its length, 15 seconds for four million digits: its
   digits were multiplied out to tell whether it is exactly its double. One
