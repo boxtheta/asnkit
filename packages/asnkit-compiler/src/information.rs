@@ -2818,9 +2818,13 @@ impl<'a> Builder<'a> {
                         "{subject} is {value}, which {why}{}.",
                         self.place_text(context.location)
                     )),
-                    Err(Problem::Unresolved(why) | Problem::Unfollowed(why)) => {
-                        skipped(self, problems, &why, None, why.clone())
-                    }
+                    // A value is never told as a constraint that is not
+                    // enforced, which only a constraint is.
+                    Err(
+                        Problem::Unresolved(why)
+                        | Problem::Unfollowed(why)
+                        | Problem::NotEnforced(why),
+                    ) => skipped(self, problems, &why, None, why.clone()),
                     Err(Problem::Imported(why, from)) => {
                         skipped(self, problems, &why, Some(&from), why.clone())
                     }

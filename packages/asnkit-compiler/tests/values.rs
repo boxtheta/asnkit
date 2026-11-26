@@ -2121,12 +2121,40 @@ fn a_value_of_character_string_is_one_of_its_associated_type() {
          e {fixed} DEFAULT {{ identification fixed : NULL, string-value '3132'H }} }}\n\
          v CHARACTER STRING ::= {{ identification syntax : {{ 1 2 3 }}, string-value '00'H }}"
     ));
+
+    // Its SIZE, in characters (X.680 51.5.4), is not checked, and is
+    // enforced by no runtime, which is told too.
+    let body = "S ::= SEQUENCE { a CHARACTER STRING (SIZE (1..2)) DEFAULT { identification \
+                fixed : NULL, string-value '00'H } }";
+    let warnings: Vec<(String, String)> =
+        compile_to_asni_with_warnings(&module(body), &CompileOptions::default())
+            .unwrap()
+            .warnings
+            .into_iter()
+            .map(|warning| {
+                let message = warning.message.split(", at line").next().unwrap();
+
+                (warning.kind, message.to_string())
+            })
+            .collect();
+
     assert_eq!(
-        warning_of(
-            "S ::= SEQUENCE { a CHARACTER STRING (SIZE (1..2)) DEFAULT { identification fixed : \
-             NULL, string-value '00'H } }"
-        ),
-        "The default of 'S.a' in module 'M' is not read: it is not checked against the SIZE of \
-         the constraints of its type, which the compiler does not read; it is not checked"
+        warnings,
+        [
+            (
+                "NotRead".to_string(),
+                "The default of 'S.a' in module 'M' is not read: it is not checked against the \
+                 SIZE of the constraints of its type, which the compiler does not read; it is not \
+                 checked"
+                    .to_string()
+            ),
+            (
+                "LimitReached".to_string(),
+                "The constraint of 'S.a' in module 'M' is not enforced: the SIZE of a CHARACTER \
+                 STRING counts the characters of its character abstract syntax (X.680 51.5.4), \
+                 which asnkit does not know; no runtime checks it"
+                    .to_string()
+            ),
+        ]
     );
 }

@@ -477,7 +477,11 @@ to be slow meets, and is therefore not checked:
   256 levels deep. The README of
   [`asnkit-compiler`](packages/asnkit-compiler/README.md) lists the
   limits. Of each limit, the first five are told, and then how many
-  more there are.
+  more there are. It is also a constraint that no runtime enforces, a
+  limit of asnkit: the `SIZE` of a `CHARACTER STRING`, which counts the
+  characters of its character abstract syntax (X.680 51.5.4), which
+  asnkit does not know. It is told once for each assignment, and
+  `--quiet` does not hide it.
 
 What is valid ASN.1 that the compiler only does not read is a
 `NotRead`, as above, and is not resolved: `information_objects()` tells

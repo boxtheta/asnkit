@@ -115,7 +115,9 @@ impl std::error::Error for Error {}
 ///   its type is.
 /// - `LimitReached`: an object or an object set that meets a limit of
 ///   the compiler (see [`information`]), which says what is therefore
-///   not checked.
+///   not checked; or a constraint that no runtime enforces, a limit of
+///   asnkit, as the `SIZE` of a `CHARACTER STRING`, which counts the
+///   characters of its character abstract syntax (X.680 51.5.4).
 /// - [`NOT_READ`]: what is valid ASN.1 in an information object, an
 ///   object set or a class that the compiler does not read, as a
 ///   parameterized object or `EXCEPT` in a set, which is not wrong; it

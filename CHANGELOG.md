@@ -488,6 +488,14 @@ security fixes.
 
 ### Fixed
 
+- The compiler took the `SIZE` of a `CHARACTER STRING`, as
+  `CHARACTER STRING (SIZE (1..10))`, in silence, which no runtime
+  enforces: it counts the characters of the character abstract syntax
+  of the string (X.680 51.5.4), which asnkit does not know. It is told
+  as a `LimitReached`, which `--quiet` does not hide, once for each
+  assignment; that of its `string-value`, in octets, is enforced as
+  before.
+
 - XER named an element of no name of a `SEQUENCE OF` or a `SET OF` of
   `EXTERNAL` `<EXTERNAL>`, in the runtimes for Rust, Python and the JVM
   and in the schemas of `asnkitcc schema`, where X.680 Table 4 has

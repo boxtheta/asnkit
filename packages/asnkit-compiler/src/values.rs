@@ -54,6 +54,9 @@ pub(crate) enum Problem {
     Imported(String, String),
     /// It meets a limit of the compiler, which is told.
     Limit(String),
+    /// It is a constraint that no runtime enforces, a limit of asnkit,
+    /// for the reason told.
+    NotEnforced(String),
 }
 
 /// A value of a type, with values by reference followed.
@@ -4730,6 +4733,11 @@ impl<'a> Values<'a> {
                     "{subject} meets a limit of the compiler: {why}; it is not checked further{place}."
                 ),
             ),
+            Problem::NotEnforced(why) => (
+                crate::information::LIMIT_REACHED,
+                format!("enforced {root}"),
+                format!("{subject} is not enforced: {why}; no runtime checks it{place}."),
+            ),
             Problem::NotOfType(..) | Problem::Unfollowed(_) => return,
         };
 
@@ -4741,7 +4749,7 @@ impl<'a> Values<'a> {
 
         // Of the warnings of a limit, the first are told, and then how
         // many more there are.
-        if kind == crate::information::LIMIT_REACHED {
+        if let Problem::Limit(_) = problem {
             let (count, why) = &mut *self.limits.borrow_mut();
 
             *count += 1;
@@ -5414,6 +5422,14 @@ impl<'a> Values<'a> {
                 Element::ContainedSubtype { .. } => refused(Form::ContainedSubtype)?,
                 Element::Size(constraint) => {
                     refused(Form::SizeConstraint)?;
+
+                    if !in_alphabet && matches!(parent.kind, Kind::Structured("CHARACTER STRING")) {
+                        told(&Problem::NotEnforced(
+                            "the SIZE of a CHARACTER STRING counts the characters of its \
+                             character abstract syntax (X.680 51.5.4), which asnkit does not know"
+                                .to_string(),
+                        ));
+                    }
 
                     // Of sizes, which are those of INTEGER (0..MAX) (51.5.3).
                     if let Constraint::ElementSetSpecs {
