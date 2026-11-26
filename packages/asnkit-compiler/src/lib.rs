@@ -61,7 +61,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use winnow::error::ErrMode;
 
-/// What to parse or compile.
+/// What to parse or compile. A way of giving it may be added in a minor
+/// release.
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub enum Input {
     /// The text of one specification.
@@ -130,6 +132,66 @@ pub struct Warning {
 /// does not read (see [`Warning`]), which `asnkitcc --quiet` does not
 /// print.
 pub const NOT_READ: &str = information::NOT_READ;
+
+/// The kind of the warnings of what meets a limit of the compiler (see
+/// [`Warning`]).
+pub const LIMIT_REACHED: &str = information::LIMIT_REACHED;
+
+/// The kind of a warning, to match without comparing its text: that of
+/// [`Warning::kind`], as [`Warning::kind_of()`] tells it. A kind may be
+/// added in a minor release.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WarningKind {
+    RecursiveType,
+    UnknownObjectClass,
+    ObjectNotOfSyntax,
+    UnknownType,
+    SettingOfWrongKind,
+    MissingSetting,
+    UnknownObject,
+    LimitReached,
+    NotRead,
+}
+
+impl WarningKind {
+    /// The text of the kind, as [`Warning::kind`] has it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WarningKind::RecursiveType => "RecursiveType",
+            WarningKind::UnknownObjectClass => "UnknownObjectClass",
+            WarningKind::ObjectNotOfSyntax => "ObjectNotOfSyntax",
+            WarningKind::UnknownType => "UnknownType",
+            WarningKind::SettingOfWrongKind => "SettingOfWrongKind",
+            WarningKind::MissingSetting => "MissingSetting",
+            WarningKind::UnknownObject => "UnknownObject",
+            WarningKind::LimitReached => LIMIT_REACHED,
+            WarningKind::NotRead => NOT_READ,
+        }
+    }
+
+    const ALL: [WarningKind; 9] = [
+        WarningKind::RecursiveType,
+        WarningKind::UnknownObjectClass,
+        WarningKind::ObjectNotOfSyntax,
+        WarningKind::UnknownType,
+        WarningKind::SettingOfWrongKind,
+        WarningKind::MissingSetting,
+        WarningKind::UnknownObject,
+        WarningKind::LimitReached,
+        WarningKind::NotRead,
+    ];
+}
+
+impl Warning {
+    /// The kind of the warning, or `None` if its text is of no kind of
+    /// [`WarningKind`], as of a warning made outside the crate.
+    pub fn kind_of(&self) -> Option<WarningKind> {
+        WarningKind::ALL
+            .into_iter()
+            .find(|kind| kind.as_str() == self.kind)
+    }
+}
 
 impl fmt::Display for Warning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

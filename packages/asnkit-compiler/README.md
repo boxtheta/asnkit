@@ -131,7 +131,14 @@ that each refer to the next, is followed however long it is, each
 value and each type once, and not one in another. So that a caller
 need give it no more stack than a thread of 2 MiB has, the compiler
 works on a thread of its own, with 64 MiB of stack, but in
-WebAssembly, which has no threads.
+WebAssembly, which has no threads: there it works on the stack it is
+given, of which it needs about 1 MiB. A review measured types and
+constraints nested 60 levels deep, near the limit of 64, compiled in
+1 MiB and overflowing 512 KiB.
+
+The kind of a warning is a text, `Warning::kind`, and
+`Warning::kind_of()` gives it as a `WarningKind` to match: of those of
+what is not read, `NOT_READ`, and of a limit met, `LIMIT_REACHED`.
 
 ```rust
 use asnkit_compiler::information::{Setting, TypeSetting};

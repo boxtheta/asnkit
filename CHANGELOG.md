@@ -342,6 +342,14 @@ security fixes.
   place of the first and of the second (X.680 25.14, 27.4, 29.10), as `SEQUENCE { a INTEGER, a BOOLEAN
   }`, which compiled. No specification of the tests and the examples
   has them.
+- `asnkit-compiler`: `Input`, `ast::Value` and `ast::Type` are
+  `#[non_exhaustive]`: a match of `Input` or of an `ast::Value` outside
+  the crate needs a `_`, and a `Type` is made with `Type::new()`.
+  `LIMIT_REACHED` is exported beside `NOT_READ`, and
+  `Warning::kind_of()` gives the kind of a warning as a `WarningKind`,
+  to match without comparing its text, which `Warning::kind` still is.
+  `Warning`, `Error` and `Compiled` are as they were, as the tests, an
+  example and the crate for WebAssembly make or take them whole.
 - `asnkit-compiler`: the types of `information` are `#[non_exhaustive]`,
   so that a field or a variant may be added in a minor release, and
   code of another crate can not make them with a struct expression or

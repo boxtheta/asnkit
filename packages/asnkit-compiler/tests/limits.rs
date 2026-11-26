@@ -202,6 +202,44 @@ fn what_is_nested_too_deep_to_read_is_told() {
     }
 }
 
+/// The kind of each warning can be matched, as a `WarningKind`, and the
+/// texts of what is not read and of a limit met are exported.
+#[test]
+fn the_kind_of_a_warning_is_matched_without_its_text() {
+    use asnkit_compiler::{LIMIT_REACHED, NOT_READ, WarningKind};
+
+    let warnings = on_small_stack(
+        "IMPORTS v FROM Elsewhere;\nS ::= SEQUENCE { a INTEGER DEFAULT v, s S OPTIONAL }\n\
+         C ::= CLASS { &id INTEGER UNIQUE }\nSet C ::= { { &id 1 } | { &id 2 } | nothing }"
+            .to_string(),
+    )
+    .unwrap();
+    let kinds: Vec<WarningKind> = warnings
+        .iter()
+        .map(|warning| warning.kind_of().unwrap())
+        .collect();
+
+    assert_eq!(
+        kinds,
+        [
+            WarningKind::RecursiveType,
+            WarningKind::NotRead,
+            WarningKind::UnknownObject
+        ],
+        "{warnings:?}"
+    );
+    assert_eq!(warnings[1].kind, NOT_READ);
+    assert_eq!(WarningKind::LimitReached.as_str(), LIMIT_REACHED);
+    assert_eq!(
+        Warning {
+            kind: "Other".to_string(),
+            message: String::new()
+        }
+        .kind_of(),
+        None
+    );
+}
+
 /// A limit met many times is told for the first five, and how many more
 /// there are.
 #[test]

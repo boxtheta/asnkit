@@ -99,6 +99,7 @@ fn pragmas(pragmas: &Pragmas) -> Option<Json> {
 /// A value, or anything else found where one is: the bound of a range,
 /// an element of a constraint, an actual parameter, the setting of a
 /// field of an object.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Number(Number),
@@ -682,6 +683,7 @@ pub enum MemberItem {
     Group(Vec<MemberItem>),
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Type {
     pub body: Body,
