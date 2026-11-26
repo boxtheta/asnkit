@@ -356,3 +356,38 @@ fn a_name_is_looked_up_where_it_is_written() {
         );
     }
 }
+
+/// At the top of a type, `D ::= P {L}` across modules has the `L` where it
+/// is written, and a value given as an actual parameter from another
+/// module is the value of that module, which a default given it has.
+#[test]
+fn an_actual_parameter_from_another_module_is_of_that_module() {
+    use asnkitrt::container::Checks;
+    use asnkitrt::runtime::{Options, Specification};
+    use asnkitrt::types::Codec;
+    use asnkitrt::value::Value;
+
+    let m1 = "M1 DEFINITIONS IMPLICIT TAGS ::= BEGIN\nIMPORTS P, PV FROM M2;\nL ::= BOOLEAN\n\
+              v INTEGER ::= 5\nD ::= P {L}\nE ::= PV {v}\nEND";
+    let m2 = "M2 DEFINITIONS IMPLICIT TAGS ::= BEGIN\nEXPORTS P, PV;\n\
+              P {T} ::= SEQUENCE { t T }\nL ::= INTEGER\nv INTEGER ::= 111\n\
+              PV {INTEGER:x} ::= SEQUENCE { t INTEGER DEFAULT x }\nEND";
+
+    for files in [[m1, m2], [m2, m1]] {
+        let asni = asnkit_compiler::compile_to_asni(&Input::String(files.join("\n"))).unwrap();
+        let spec =
+            Specification::from_asni(&asni, &Checks::default(), Options::new(Codec::Der)).unwrap();
+        let t = |value: Value<'static>| Value::Map(vec![("t".into(), value)]);
+
+        // t, the L of M1, a BOOLEAN.
+        assert_eq!(
+            spec.encode_in("M1", "D", &t(Value::Boolean(true))).unwrap(),
+            [0x30, 0x03, 0x01, 0x01, 0xff]
+        );
+        // t of the default 5, the v of M1, is left out (X.690 11.5).
+        assert_eq!(
+            spec.encode_in("M1", "E", &t(Value::Integer(5))).unwrap(),
+            [0x30, 0x00]
+        );
+    }
+}
