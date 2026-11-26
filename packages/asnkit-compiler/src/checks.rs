@@ -243,7 +243,7 @@ fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
 /// The groups of `strongly_connected()` that go round, by their first
 /// assignment: those of more than one, and those of one that refers to
 /// itself.
-fn cycles(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub(crate) fn cycles(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let mut cycles: Vec<Vec<usize>> = strongly_connected(edges)
         .into_iter()
         .filter(|component| component.len() > 1 || edges[component[0]].contains(&component[0]))

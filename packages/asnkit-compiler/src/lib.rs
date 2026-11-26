@@ -45,6 +45,7 @@ pub use compile::any_defined_by::{AnyDefinedBy, CompileOptions};
 pub mod container;
 mod data;
 mod grammar;
+pub mod information;
 mod objects;
 mod pragma;
 // A plugin is a program that is run, which WebAssembly has no way to.
@@ -89,11 +90,24 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Something that is valid ASN.1 but likely to cause trouble, as its
-/// kind and its message, which tells where in the specification as that
-/// of an error does. The one kind for now is `RecursiveType`: types that
-/// refer to themselves, whose values nest as deep as the data has them,
-/// which decoders limit.
+/// Something that is likely to cause trouble, as its kind and its
+/// message, which tells where in the specification as that of an error
+/// does. The kinds are:
+///
+/// - `RecursiveType`: types that refer to themselves, which is valid
+///   ASN.1, but whose values nest as deep as the data has them, which
+///   decoders limit.
+/// - Of information objects, which no type uses as the runtimes do not
+///   check table constraints: `UnknownObjectClass`, an object or a set
+///   of a class that is not defined or imported; `ObjectNotOfSyntax`,
+///   an object that does not follow the syntax of its class;
+///   `UnknownType`, a type setting that names a type that does not
+///   exist; `SettingOfWrongKind`, a setting that is not of the kind of
+///   its field, or an object of another class; `ValueNotOfType`, a
+///   value setting that is not a value of the type of its field;
+///   `MissingSetting`, an object with no setting of a field that needs
+///   one; and `UnknownObject`, a name in an object set or an object
+///   setting that names nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warning {
     pub kind: String,
@@ -215,7 +229,9 @@ pub struct Compiled {
     pub asni: Vec<u8>,
     /// What each module has.
     pub modules: Vec<ModuleSummary>,
-    /// What is likely to cause trouble, in the order of the types.
+    /// What is likely to cause trouble: of the types, in their order,
+    /// and then of the information objects, in the order of their
+    /// assignments.
     pub warnings: Vec<Warning>,
 }
 
@@ -363,34 +379,89 @@ pub fn compile_with_options(input: &Input, options: &CompileOptions) -> Result<V
     compile_and_check(input, options).map(|(nodes, _)| nodes)
 }
 
+/// The classes, the objects and the object sets of a specification,
+/// with the work of reading them done: names followed through imports,
+/// sets in sets opened, defaults applied, and values converted by the
+/// types of their fields (see [`information`]). The specification is
+/// compiled, and an error of it is that of `compile()`.
+///
+/// What could not be resolved is told in the `unresolved` of each object
+/// and each set. The warnings of the specification are those of
+/// `compile_to_asni_with_warnings()`.
+///
+/// **Not yet stable**: this function and the types of [`information`]
+/// may change in a minor release, until the packages for RPC that use
+/// them are stable.
+///
+/// ```
+/// use asnkit_compiler::information::{Setting, SettingValue};
+/// use asnkit_compiler::{Input, information_objects};
+///
+/// let input = Input::String(
+///     "M DEFINITIONS ::= BEGIN
+///      OP ::= CLASS { &Argument OPTIONAL, &code INTEGER UNIQUE }
+///          WITH SYNTAX { [ARGUMENT &Argument] CODE &code }
+///      Request ::= SEQUENCE { name UTF8String }
+///      get OP ::= { ARGUMENT Request CODE 1 }
+///      Ops OP ::= { get, ... }
+///      END"
+///         .to_string(),
+/// );
+/// let objects = information_objects(&input)?;
+/// let ops = objects.object_set("M", "Ops").unwrap();
+///
+/// assert!(ops.is_resolved() && ops.extensible);
+/// assert_eq!(
+///     ops.objects[0].setting("&code"),
+///     Some(&Setting::Value(SettingValue::Integer(1)))
+/// );
+/// # Ok::<(), asnkit_compiler::Error>(())
+/// ```
+pub fn information_objects(input: &Input) -> Result<information::InformationObjects, Error> {
+    compile_all(input, &CompileOptions::default()).map(|(_, _, objects)| objects)
+}
+
 /// The nodes of a compiled specification, and the warnings of it.
 fn compile_and_check(
     input: &Input,
     options: &CompileOptions,
 ) -> Result<(Value, Vec<Warning>), Error> {
+    compile_all(input, options).map(|(nodes, warnings, _)| (nodes, warnings))
+}
+
+/// The nodes of a compiled specification, its warnings, and its
+/// information objects.
+fn compile_all(
+    input: &Input,
+    options: &CompileOptions,
+) -> Result<(Value, Vec<Warning>, information::InformationObjects), Error> {
+    let compile_error = |message| Error {
+        kind: "CompileError".to_string(),
+        message,
+    };
     let (tree, files) = parse_tree(input)?;
+    // What the objects are read from, as resolving leaves them out.
+    let parsed = tree.modules.clone();
     let mut compiler = compile::Compiler {
         modules: tree.modules,
         files,
         dropped_fields: Vec::new(),
     };
 
-    compiler.resolve().map_err(|message| Error {
-        kind: "CompileError".to_string(),
-        message,
-    })?;
-
+    compiler.resolve().map_err(compile_error)?;
     compiler
         .apply_any_defined_by(options)
-        .map_err(|message| Error {
-            kind: "CompileError".to_string(),
-            message,
-        })?;
+        .map_err(compile_error)?;
 
-    let warnings = compiler.warnings();
+    let mut warnings = compiler.warnings();
+    let (objects, object_warnings) =
+        information::build(&parsed, &compiler).map_err(compile_error)?;
+
+    warnings.extend(object_warnings);
 
     Ok((
         compact::to_compact(&compile::compiled_specification(compiler.modules)),
         warnings,
+        objects,
     ))
 }

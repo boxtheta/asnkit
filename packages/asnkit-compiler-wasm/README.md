@@ -34,8 +34,9 @@ the name of the source file, which a text does not have.
 - `compileWithSummary(specification, options)` returns `{ asni,
   modules, warnings }`, with the `name`, `types` and `objectClasses`
   of each module, and the `kind` and `message` of each warning, of
-  what is valid ASN.1 but likely to cause trouble, as a type that
-  refers to itself (`RecursiveType`).
+  what is likely to cause trouble, as a type that refers to itself
+  (`RecursiveType`) or an object that does not follow the syntax of
+  its class (`ObjectNotOfSyntax`).
 - `schema(asni, options)` makes what the values of the types of an
   `.asni` file are in a text codec, as `asnkitcc schema` does, and
   returns `{ text, types, skipped }`. The options are `format`:

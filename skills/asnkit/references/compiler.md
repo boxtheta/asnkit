@@ -90,6 +90,29 @@ module summaries. There is no binding argument, and `Protection` and
 `derive_key_id` no longer exist. See `packages/asnkit-compiler/src/lib.rs`
 and `docs/file_formats.md` for the current API and format.
 
+## Information objects
+
+`asnkit_compiler::information_objects(&input)` compiles the input and
+returns its classes, objects and object sets (X.681) resolved: each
+object's settings with class defaults applied (`from_default`), type
+settings as `TypeSetting::Reference(Name { module, name })` for a plain
+reference past imports, `ReferenceWith` for `P{T}`, a constrained or a
+tagged reference, `Other` for anything else; value settings converted
+by the field's type (`SettingValue::Integer`, `Boolean`, `Enumerated`,
+`String`, `Null`, else `Other`), value references followed; object
+sets flattened, nested sets opened, each object once, with
+`extensible`. Check `is_resolved()` on each object and set: what the
+compiler does not support (parameterized classes, `TYPE-IDENTIFIER`,
+`EXCEPT`) is listed in `unresolved` with a reason. Not yet stable; it
+may change in a minor release.
+
+The compiler refuses objects or sets that are in themselves and two
+objects of a set with the same `UNIQUE` value, and warns
+(`compile_to_asni_with_warnings`, or on stderr from `asnkitcc`) with
+the kinds `UnknownObjectClass`, `ObjectNotOfSyntax`, `UnknownType`,
+`SettingOfWrongKind`, `ValueNotOfType`, `MissingSetting` and
+`UnknownObject`, besides `RecursiveType`.
+
 ## Pragmas
 
 A comment `--@ key = value` (or `--@ key`, value `""`) on its own line

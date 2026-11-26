@@ -6,7 +6,11 @@
 //! of the fields of their class: type fields, value fields, object
 //! fields and object-set fields.
 
-use asnkit_compiler::{Error, Input, compile, parse};
+use asnkit_compiler::information::{Name, Object, Setting, SettingValue, TypeSetting};
+use asnkit_compiler::{
+    CompileOptions, Error, Input, compile, compile_to_asni_with_warnings, information_objects,
+    parse,
+};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -464,6 +468,131 @@ fn a_service_of_operations_and_errors_parses_and_compiles() {
         .replace("UNIQUE,\n    &Operations OPERATION\n", "UNIQUE\n");
 
     assert_eq!(compile(&Input::String(without)).unwrap(), compiled);
+}
+
+#[test]
+fn a_service_is_resolved_with_its_operations_and_their_errors() {
+    let input = Input::String(RPC.to_string());
+
+    assert!(
+        compile_to_asni_with_warnings(&input, &CompileOptions::default())
+            .unwrap()
+            .warnings
+            .is_empty()
+    );
+
+    let view = information_objects(&input).unwrap();
+    let rpc = |name: &str| Name {
+        module: "AsnkitRpc".to_string(),
+        name: name.to_string(),
+    };
+    let greeter_type = |name: &str| {
+        Setting::Type(TypeSetting::Reference(Name {
+            module: "Greeter".to_string(),
+            name: name.to_string(),
+        }))
+    };
+    let value = |object: &Object, field: &str| match object.setting(field) {
+        Some(Setting::Value(value)) => value.clone(),
+        other => panic!("{field}: {other:?}"),
+    };
+    let from_default = |object: &Object, field: &str| {
+        object
+            .settings
+            .iter()
+            .find(|setting| setting.field == field)
+            .unwrap()
+            .from_default
+    };
+
+    let greeter = view.object("Greeter", "greeter").unwrap();
+
+    assert!(greeter.is_resolved());
+    assert_eq!(greeter.class, rpc("SERVICE"));
+    assert_eq!(
+        value(greeter, "&name"),
+        SettingValue::String("greeter.v1.Greeter".to_string())
+    );
+
+    let Some(Setting::ObjectSet(operations)) = greeter.setting("&Operations") else {
+        panic!()
+    };
+
+    assert!(operations.is_resolved() && !operations.extensible);
+    assert_eq!(operations.class, rpc("OPERATION"));
+    assert_eq!(operations.objects.len(), 2);
+
+    let (say_hello, chat) = (&operations.objects[0], &operations.objects[1]);
+
+    assert_eq!(say_hello.name.as_ref().unwrap().name, "sayHello");
+    assert_eq!(chat.name.as_ref().unwrap().name, "chat");
+    assert_eq!(value(say_hello, "&code"), SettingValue::Integer(1));
+    assert_eq!(value(chat, "&code"), SettingValue::Integer(2));
+
+    for operation in [say_hello, chat] {
+        assert_eq!(
+            operation.setting("&Argument"),
+            Some(&greeter_type("HelloRequest"))
+        );
+        assert_eq!(
+            operation.setting("&Result"),
+            Some(&greeter_type("HelloReply"))
+        );
+        assert_eq!(
+            value(operation, "&idempotent"),
+            SettingValue::Boolean(false)
+        );
+        assert!(from_default(operation, "&idempotent"));
+    }
+
+    assert_eq!(
+        value(say_hello, "&streaming"),
+        SettingValue::Enumerated("unary".to_string())
+    );
+    assert!(from_default(say_hello, "&streaming"));
+    assert_eq!(
+        value(chat, "&streaming"),
+        SettingValue::Enumerated("bidirectional".to_string())
+    );
+    assert!(!from_default(chat, "&streaming"));
+    assert_eq!(chat.setting("&Errors"), None);
+
+    let Some(Setting::ObjectSet(errors)) = say_hello.setting("&Errors") else {
+        panic!()
+    };
+
+    assert_eq!(errors.class, rpc("ERROR"));
+
+    let (unknown_name, rate_limited) = (&errors.objects[0], &errors.objects[1]);
+
+    assert_eq!(errors.objects.len(), 2);
+    assert_eq!(unknown_name.name.as_ref().unwrap().name, "unknownName");
+    assert_eq!(value(unknown_name, "&code"), SettingValue::Integer(1));
+
+    let Some(Setting::Type(TypeSetting::Other(parameter))) = unknown_name.setting("&Parameter")
+    else {
+        panic!()
+    };
+
+    assert_eq!(parameter.type_name(), "UTF8String");
+    assert_eq!(rate_limited.name.as_ref().unwrap().name, "rateLimited");
+    assert_eq!(value(rate_limited, "&code"), SettingValue::Integer(2));
+    assert_eq!(rate_limited.setting("&Parameter"), None);
+
+    // The class, with the defaults of its fields.
+    let operation = view.class("AsnkitRpc", "OPERATION").unwrap();
+
+    assert_eq!(
+        operation.field("&streaming").unwrap().default,
+        Some(Setting::Value(SettingValue::Enumerated(
+            "unary".to_string()
+        )))
+    );
+    assert_eq!(
+        operation.field("&Errors").unwrap().class,
+        Some(rpc("ERROR"))
+    );
+    assert!(operation.field("&code").unwrap().unique);
 }
 
 #[test]

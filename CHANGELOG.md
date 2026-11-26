@@ -10,6 +10,60 @@ security fixes.
 
 ## [Unreleased]
 
+### Added
+
+- The compiler reads the object fields and object-set fields of
+  classes (X.681 9), as `&error ERROR` and `&Errors ERROR OPTIONAL`,
+  and keeps `OPTIONAL`, `UNIQUE` and `DEFAULT` of every field in the
+  syntax tree. Objects are read by the kinds of the fields of their
+  class, in its syntax or with its fields: an object setting is a name
+  or an object, an object-set setting an `ObjectSet`, and a type
+  setting may be `Module.Type`. `.asnst` is at version 1.2.
+- `asnkit-compiler`: `information_objects()`, and the types of the
+  module `information`, give the classes, the objects and the object
+  sets of a specification resolved: the settings of each object with
+  the defaults of its class, types and objects found through imports,
+  values by reference followed and converted by the types of their
+  fields, and each set flattened, the sets in it opened and each
+  object once. What could not be resolved is told for each object and
+  set, with a reason and a place. They are not yet stable, and may
+  change in a minor release until the packages for RPC that use them
+  are stable.
+- Warnings of information objects that are wrong, which compiled in
+  silence: `UnknownObjectClass`, an object or a set of a class that is
+  not defined or imported; `ObjectNotOfSyntax`, an object that does not
+  follow the syntax of its class; `UnknownType`, a type setting that
+  names a type that does not exist; `SettingOfWrongKind`, a setting
+  that is not of the kind of its field, or an object of another class;
+  `ValueNotOfType`, a value setting that is not a value of the type of
+  its field, as a text for an `INTEGER` or a number outside its
+  constraint; `MissingSetting`, an object with no setting of a field
+  that is not `OPTIONAL` and has no `DEFAULT`; and `UnknownObject`, a
+  name in an object set or an object setting that names nothing. What
+  the compiler cannot read, as a parameterized class, is not warned
+  of.
+
+### Changed
+
+- A compiled specification leaves out object fields and object-set
+  fields, which no type can use. `.asni` files are as they were. A
+  field whose type is another field, as `&value &Type`, and a value-set
+  field, as `&Values INTEGER`, are refused with an error that says so,
+  where they were syntax errors.
+- An object or an object set that is in itself, directly or through
+  others, is a `CompileError`, and so are two objects of one object set
+  with the same value of a `UNIQUE` field (X.681 9.19), when both
+  values are known. Every specification of the tests and the examples
+  that compiled still does.
+- `EXCEPT`, `ALL EXCEPT`, `^` and `INTERSECTION` in an object set are
+  read, where `EXCEPT` was a syntax error and `^` and `INTERSECTION`
+  were read as a union. The syntax tree has such a member as an
+  `UnsupportedValue`, and `information_objects()` tells that the set is
+  not resolved.
+- `asnkit-compiler`: `ast::ObjectField` has a field private to the
+  crate, the text of a value setting, and is made with
+  `ObjectField::new()`.
+
 ## [2.0.0-rc9] - 2026-11-25
 
 ### Added

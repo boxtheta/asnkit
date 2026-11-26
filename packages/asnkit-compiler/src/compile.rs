@@ -26,6 +26,7 @@ pub mod any_defined_by;
 
 #[path = "checks.rs"]
 mod checks;
+pub(crate) use checks::cycles;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
@@ -54,7 +55,7 @@ fn capitalize(text: &str) -> String {
 }
 
 /// The names of the types that are built in, which are not looked up.
-fn is_builtin_type_name(name: &str) -> bool {
+pub(crate) fn is_builtin_type_name(name: &str) -> bool {
     const NAMES: [&str; 39] = [
         "ANY",
         "BMPString",
@@ -210,7 +211,7 @@ impl Compiler {
         ))
     }
 
-    fn lookup_type(&self, name: &str, module: usize) -> CompileResult<Found> {
+    pub(crate) fn lookup_type(&self, name: &str, module: usize) -> CompileResult<Found> {
         self.lookup(Section::Types, name, module)
     }
 
@@ -1644,10 +1645,7 @@ mod tests {
     fn a_compiled_field_has_no_class_name_optional_unique_or_default() {
         let mut modules = modules();
         let expected = crate::compact::to_compact(&compiled_specification(modules.clone()));
-        let error = Value::Object(vec![ObjectField {
-            name: "&code".into(),
-            setting: Value::int(1),
-        }]);
+        let error = Value::Object(vec![ObjectField::new("&code".into(), Value::int(1))]);
 
         for class in modules[0].object_classes.iter_mut() {
             for field in class.fields.iter_mut() {

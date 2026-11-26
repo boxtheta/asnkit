@@ -161,6 +161,14 @@ tells what each codec reads.
 - The Python runtime does not check a `WITH COMPONENTS` on a type that
   refers to itself. The Rust runtime does.
 
+- Of the fields of information object classes (X.681 9), a value-set
+  field, as `&Values INTEGER`, and a field whose type is another field,
+  as `&value &Type`, are refused with an error. Parameterized classes
+  and objects, the classes of X.681 Annex A, as `TYPE-IDENTIFIER`, and
+  `EXCEPT`, `ALL EXCEPT`, `^` and `INTERSECTION` in object sets are
+  read but not resolved: `information_objects()` of `asnkit-compiler`
+  tells that they are not, and the compiler says nothing of them.
+
 ## Installation
 
 The Python packages need Python 3.13 or later, the crates Rust 1.88 or
@@ -389,14 +397,35 @@ nothing on success but warnings. Its output is checked against the
 cases in `packages/asnkit-compiler/tests/golden`, recorded from the
 Python compiler it replaced.
 
-The compiler warns, on standard error, of what is valid ASN.1 but
-likely to cause trouble, and still writes the file. For now that is
-`RecursiveType`: types that refer to themselves, as
-`List ::= SEQUENCE { tail List OPTIONAL }`. Their values nest as deep
-as the data has them; the decoders stop at 128 levels, and other tools
-may not support them.
+The compiler warns, on standard error, of what is likely to cause
+trouble, and still writes the file:
 
-It refuses, as errors, what no runtime could use:
+- `RecursiveType`: types that refer to themselves, as
+  `List ::= SEQUENCE { tail List OPTIONAL }`, which is valid ASN.1.
+  Their values nest as deep as the data has them; the decoders stop at
+  128 levels, and other tools may not support them.
+
+And of information objects that are wrong, which no type uses as the
+runtimes do not check table constraints:
+
+- `UnknownObjectClass`: an object or an object set of a class that is
+  not defined or imported.
+- `ObjectNotOfSyntax`: an object that does not follow the syntax of its
+  class, or gives a field its class does not have.
+- `UnknownType`: a type setting that names a type that does not exist.
+- `SettingOfWrongKind`: a setting that is not of the kind of its field,
+  as a value for a type field, or an object of another class than that
+  of the field or the set.
+- `ValueNotOfType`: a value setting that is not a value of the type of
+  its field, as a text for an `INTEGER`, or a number outside its
+  constraint.
+- `MissingSetting`: an object with no setting of a field that is not
+  `OPTIONAL` and has no `DEFAULT`.
+- `UnknownObject`: a member of an object set, or an object setting,
+  that names nothing.
+
+What the compiler cannot read, as a parameterized class, is not warned
+of. It refuses, as errors, what no runtime could use:
 
 - A type defined by itself alone, through references, as `A ::= B` and
   `B ::= [0] A`, or through `COMPONENTS OF`, which no runtime loads.
@@ -406,6 +435,14 @@ It refuses, as errors, what no runtime could use:
 - Constraints that permit no value, as `INTEGER (5..1)`, or `(10..20)`
   on a type that is `(0..5)`, which the runtimes would take for no
   constraint.
+
+And information objects that are surely wrong:
+
+- An object or an object set that is in itself, directly or through
+  others, as `Ops OP ::= { op1 | Ops }`.
+- Two objects of one object set with the same value of a `UNIQUE`
+  field (X.681 9.19), when both values are known.
+- An object field or an object-set field whose class does not exist.
 
 `.asni` uses format 2.0, with a 10-byte header that ends with the
 CRC-32 of the rest of the file. Every runtime checks it before it

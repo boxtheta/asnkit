@@ -400,11 +400,93 @@ fn fields_of_objects_that_are_not_supported_are_errors() {
     }
 
     // A class that has fields of itself.
+    let class = "C ::= CLASS { &o C OPTIONAL, &O C OPTIONAL, &id INTEGER }\n";
+
     assert!(
-        compile(&module(
-            "C ::= CLASS { &o C OPTIONAL, &O C OPTIONAL, &id INTEGER }\n\
-             o C ::= { &o { &id 1 }, &O { { &O { o }, &id 2 } }, &id 3 }"
-        ))
+        compile(&module(&format!(
+            "{class}o C ::= {{ &o {{ &id 1 }}, &O {{ {{ &O {{ p }}, &id 2 }} }}, &id 3 }}\n\
+             p C ::= {{ &id 4 }}"
+        )))
         .is_ok()
     );
+
+    // And an object that is in itself, through an object in a set in
+    // it.
+    assert_eq!(
+        compile(&module(&format!(
+            "{class}o C ::= {{ &o {{ &id 1 }}, &O {{ {{ &O {{ o }}, &id 2 }} }}, &id 3 }}"
+        )))
+        .unwrap_err()
+        .message,
+        "Object 'o' in module 'Foo' refers to itself, at line 3, column 1."
+    );
+}
+
+#[test]
+fn objects_and_sets_that_are_in_themselves_are_errors() {
+    // The objects and sets that name one another are followed once each,
+    // and those that are in themselves, however far, are an error rather
+    // than followed without end.
+    for (types, message) in [
+        (
+            "C ::= CLASS { &id INTEGER }\nS C ::= { S }",
+            "Object set 'S' in module 'Foo' contains itself, at line 3, column 1.",
+        ),
+        (
+            "C ::= CLASS { &id INTEGER }\nA C ::= { B | { &id 1 } }\nB C ::= { A, ... }",
+            "Object set 'A' in module 'Foo' contains itself, through 'B', at line 3, column 1.",
+        ),
+        (
+            "C ::= CLASS { &o C OPTIONAL, &id INTEGER }\no C ::= { &o o, &id 1 }",
+            "Object 'o' in module 'Foo' refers to itself, at line 3, column 1.",
+        ),
+        (
+            "C ::= CLASS { &O C OPTIONAL, &id INTEGER }\no C ::= { &O { S }, &id 1 }\n\
+             S C ::= { o }",
+            "Object 'o' in module 'Foo' refers to itself, through 'S', at line 3, column 1.",
+        ),
+        (
+            "C ::= CLASS { &o C DEFAULT p, &id INTEGER }\np C ::= { &id 1 }",
+            "Object 'p' in module 'Foo' refers to itself, at line 3, column 1.",
+        ),
+        (
+            "C ::= CLASS { &o C DEFAULT { &id 1 }, &id INTEGER }\np C ::= { &id 2 }",
+            "The default of field 'C.&o' in module 'Foo' refers to itself, at line 2, \
+             column 15.",
+        ),
+    ] {
+        let error = error_of(types);
+
+        assert_eq!(error.kind, "CompileError", "{types}");
+        assert_eq!(error.message, message, "{types}");
+    }
+}
+
+#[test]
+fn sets_in_sets_are_opened_once() {
+    // Sets that each have those before them, and objects in them, are
+    // each followed once, and an object that is in many is one.
+    let sets: String = (1..300)
+        .map(|n| {
+            format!(
+                "S{n} C ::= {{ S{} | S{} | {{ &id {} }}, ... }}\n",
+                n - 1,
+                n / 2,
+                n % 7
+            )
+        })
+        .collect();
+    let input = module(&format!(
+        "C ::= CLASS {{ &id INTEGER }}\na C ::= {{ &id 1 }}\nS0 C ::= {{ a }}\n{sets}"
+    ));
+    let started = std::time::Instant::now();
+    let objects = on_main_stack(move || asnkit_compiler::information_objects(&input).unwrap());
+
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+
+    let last = objects.object_set("Foo", "S299").unwrap();
+
+    assert!(last.is_resolved() && last.extensible);
+    // a and the objects of &id 0 to 6, of which that of 1 is a.
+    assert_eq!(last.objects.len(), 7);
 }

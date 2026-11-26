@@ -155,3 +155,7 @@
 "WITH SYNTAX {"
 "CLASS { &id INTEGER UNIQUE, &Type }"
 "CLASS { &o C OPTIONAL, &O C OPTIONAL }"
+"ALL EXCEPT"
+"{ S | o, ... }"
+"&O { o }"
+"DEFAULT {"

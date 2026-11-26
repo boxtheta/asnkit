@@ -463,6 +463,17 @@ file with a field of another type than told here.
   and a value-set field, as `&Values INTEGER`, are not supported: the
   parser refuses them.
 
+- A member of the `members` of an `ObjectSetAssignment` or an
+  `ObjectSet` that has `EXCEPT`, `ALL EXCEPT`, `^` or `INTERSECTION`
+  in it is an `UnsupportedValue`, as the compiler does not support
+  them.
+
+- Names are not followed, defaults of classes are not applied, and a
+  value setting is what it looks like, not a value of the type of its
+  field: `DEFAULT FALSE` is the text `"FALSE"`. The Rust crate
+  `asnkit-compiler` resolves them with `information_objects()` (see
+  [Information objects](plugins.md#information-objects)).
+
 - `pragmas` is a list of [pragmas](#pragmas), each a list of two text
   strings, its key and its value.
 

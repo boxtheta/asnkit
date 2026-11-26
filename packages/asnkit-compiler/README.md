@@ -34,7 +34,41 @@ std::fs::write("foo.asni", compiled.asni)?;
 A type defined by itself alone, as `A ::= B` and `B ::= A`, is a
 `CompileError`, as the runtimes refuse it, and so are a type of which
 every value would hold another and a constraint that permits no value,
-as `INTEGER (5..1)`.
+as `INTEGER (5..1)`. So are an object or an object set that is in
+itself, and two objects of a set with the same value of a `UNIQUE`
+field. The warnings also tell of information objects that are wrong,
+as an object that does not follow the syntax of its class; the
+[README](https://github.com/boxtheta/asnkit#command-line) of the
+repository lists them.
+
+## Information objects
+
+`information_objects()` compiles an input and gives its information
+object classes, objects and object sets (X.681) with the work of
+reading them done: the settings of each object, with the defaults of
+its class, types and objects found through imports, values by
+reference followed and converted by the types of their fields, and
+each set flattened, the sets in it opened and each object once.
+What could not be resolved, as an object of a parameterized class, is
+told in `unresolved` of each object and set, with a reason and a
+place.
+
+```rust
+use asnkit_compiler::information::{Setting, TypeSetting};
+use asnkit_compiler::{Input, information_objects};
+
+let objects = information_objects(&input)?;
+
+for operation in &objects.object_set("Greeter", "Operations").unwrap().objects {
+    if let Some(Setting::Type(TypeSetting::Reference(argument))) = operation.setting("&Argument") {
+        println!("{}.{}", argument.module, argument.name);
+    }
+}
+```
+
+It and the types of `asnkit_compiler::information` are not yet stable:
+they may change in a minor release, until the packages for RPC that
+use them are stable.
 
 The command [`asnkitcc`](https://crates.io/crates/asnkitcc) is made
 with it.

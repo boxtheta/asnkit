@@ -57,6 +57,25 @@ def test_types():
             yield match.group(1).encode().decode("unicode_escape")
 
 
+# Objects and sets that name one another, which the compiler follows to
+# resolve them: sets in sets, objects in the settings of objects, and
+# those that are in themselves, which are errors.
+OBJECTS = (
+    "C ::= CLASS { &id INTEGER }\na C ::= { &id 1 }\nA C ::= { a, ... }\n"
+    "B C ::= { A | { &id 2 } }\nD C ::= { B | A | a, ..., B }",
+    "C ::= CLASS { &id INTEGER }\nS C ::= { S }",
+    "C ::= CLASS { &id INTEGER }\nA C ::= { B | { &id 1 } }\nB C ::= { A, ... }",
+    "C ::= CLASS { &o C OPTIONAL, &id INTEGER }\no C ::= { &o o, &id 1 }",
+    "C ::= CLASS { &O C OPTIONAL, &id INTEGER }\no C ::= { &O { S }, &id 1 }\n"
+    "S C ::= { o }",
+    "C ::= CLASS { &o C DEFAULT p, &id INTEGER }\np C ::= { &id 1 }",
+    "C ::= CLASS { &o C DEFAULT { &id 1 }, &id INTEGER }\np C ::= { &id 2 }",
+    "C ::= CLASS { &id INTEGER UNIQUE } WITH SYNTAX { ID &id }\n"
+    "a C ::= { ID 1 }\nS C ::= { a | { ID 1 } | { ID 2 } }\nT C ::= { S EXCEPT a }\n"
+    "U C ::= { ALL EXCEPT a }\nV C ::= { S ^ T }",
+)
+
+
 def test_specifications():
     """The whole specifications that the tests of the compiler have as
     constants, as one with modules that import from one another."""
@@ -85,6 +104,10 @@ def main():
         count[compile_] += 1
 
     for body in test_types():
+        write(types, body.encode())
+        count[types] += 1
+
+    for body in OBJECTS:
         write(types, body.encode())
         count[types] += 1
 

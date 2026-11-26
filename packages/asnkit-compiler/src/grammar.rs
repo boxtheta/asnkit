@@ -3102,7 +3102,10 @@ fn class_field(i: &mut Input, class: &str) -> R<ObjectClassField> {
         } else {
             // A value, or an object of a class not known yet, which is
             // read again with it.
-            setting_value(&commit(value_tokens(i))?)
+            let tokens = commit(value_tokens(i))?;
+            field.source.default_text = Some(tokens.text.trim().to_string());
+
+            setting_value(&tokens)
         });
     }
 
@@ -3366,6 +3369,7 @@ fn default_syntax(i: &mut Input) -> R<Vec<ObjectField>> {
 
     loop {
         let (name, _) = field_reference(i)?;
+        let mut text = None;
         let setting = if peek_char_ws(i).is_some_and(|c| c.is_ascii_uppercase()) {
             let checkpoint = i.checkpoint();
 
@@ -3385,15 +3389,16 @@ fn default_syntax(i: &mut Input) -> R<Vec<ObjectField>> {
                 return backtrack();
             }
 
-            value_from_data(
-                &convert_number(tok_data(&tokens.first)),
-                Where::Value,
-                None,
-                false,
-            )
+            text = Some(tokens.text.trim().to_string());
+
+            setting_value(&tokens)
         };
 
-        fields.push(ObjectField { name, setting });
+        fields.push(ObjectField {
+            name,
+            setting,
+            text,
+        });
 
         if lit(i, ",").is_err() {
             break;
@@ -3435,22 +3440,18 @@ fn object_set_element(i: &mut Input) -> R<Value> {
     fail(i, offset, "object")
 }
 
-/// Elements separated by `|`, `^`, `UNION` or `INTERSECTION`.
+/// Elements separated by `|` or `UNION`.
 fn object_set_elements(
     i: &mut Input,
     element: &mut impl FnMut(&mut Input) -> R<Value>,
 ) -> R<Vec<Value>> {
-    let mut members = vec![element(i)?];
+    let mut members = vec![object_set_intersection(i, element)?];
 
     loop {
         let checkpoint = i.checkpoint();
 
-        if lit(i, "|").is_ok()
-            || lit(i, "^").is_ok()
-            || kw(i, "UNION").is_ok()
-            || kw(i, "INTERSECTION").is_ok()
-        {
-            match element(i) {
+        if lit(i, "|").is_ok() || kw(i, "UNION").is_ok() {
+            match object_set_intersection(i, element) {
                 Ok(member) => members.push(member),
                 Err(ErrMode::Backtrack(_)) => {
                     i.reset(&checkpoint);
@@ -3465,6 +3466,49 @@ fn object_set_elements(
     }
 
     Ok(members)
+}
+
+/// An element of an object set, or elements with `^`, `INTERSECTION`
+/// or `EXCEPT` between them, or `ALL EXCEPT` an element (X.680 50.1),
+/// which are not supported: they are read, and are an
+/// `UnsupportedValue`.
+fn object_set_intersection(
+    i: &mut Input,
+    element: &mut impl FnMut(&mut Input) -> R<Value>,
+) -> R<Value> {
+    let checkpoint = i.checkpoint();
+
+    if kw(i, "ALL").is_ok() {
+        if kw(i, "EXCEPT").is_ok() {
+            element(i)?;
+
+            return Ok(Value::UnsupportedValue);
+        }
+
+        i.reset(&checkpoint);
+    }
+
+    let mut member = element(i)?;
+
+    loop {
+        let checkpoint = i.checkpoint();
+
+        if lit(i, "^").is_ok() || kw(i, "INTERSECTION").is_ok() || kw(i, "EXCEPT").is_ok() {
+            match element(i) {
+                Ok(_) => member = Value::UnsupportedValue,
+                Err(ErrMode::Backtrack(_)) => {
+                    i.reset(&checkpoint);
+                    break;
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            i.reset(&checkpoint);
+            break;
+        }
+    }
+
+    Ok(member)
 }
 
 /// `{ member | member, ... }` of an object set.
@@ -4060,8 +4104,12 @@ pub(crate) fn read_object<'a>(
                 return backtrack();
             };
 
-            let setting = read_setting(i, r, module, field)?;
-            fields.push(ObjectField { name, setting });
+            let (setting, text) = read_field_setting(i, r, module, field)?;
+            fields.push(ObjectField {
+                name,
+                setting,
+                text,
+            });
 
             if lit(i, ",").is_err() {
                 break;
@@ -4121,24 +4169,44 @@ pub(crate) fn read_setting(
     module: usize,
     field: &ObjectClassField,
 ) -> R<Value> {
+    read_field_setting(i, r, module, field).map(|(setting, _)| setting)
+}
+
+/// `read_setting()`, and the text of a value setting as it is written.
+fn read_field_setting(
+    i: &mut Input,
+    r: &mut Reader,
+    module: usize,
+    field: &ObjectClassField,
+) -> R<(Value, Option<String>)> {
     let class_name = field.class_name.as_deref().unwrap_or_default();
 
     match field.kind() {
-        FieldKind::Type => Ok(Value::Type(Box::new(type_setting(i)?))),
-        FieldKind::Value => Ok(setting_value(&value_tokens(i)?)),
+        FieldKind::Type => Ok((Value::Type(Box::new(type_setting(i)?)), None)),
+        FieldKind::Value => {
+            let tokens = value_tokens(i)?;
+
+            Ok((setting_value(&tokens), Some(tokens.text.trim().to_string())))
+        }
         FieldKind::Object => {
             if peek_char_ws(i) == Some('{') {
-                object_in_place(i, r, module, class_name)
+                Ok((object_in_place(i, r, module, class_name)?, None))
             } else {
-                Ok(Value::Identifier(identifier(i)?.0))
+                Ok((Value::Identifier(identifier(i)?.0), None))
             }
         }
         FieldKind::ObjectSet => {
             let members = nested(i, |i| read_object_set(i, r, module, class_name))?;
 
-            Ok(Value::ObjectSet(members))
+            Ok((Value::ObjectSet(members), None))
         }
     }
+}
+
+/// The data of a value as its text is written, read with the name of
+/// its type if it is a built-in type, or `None` if it is not a value.
+pub(crate) fn value_data(text: &str, type_name: Option<&str>) -> Option<Data> {
+    read_text(text, value_tokens).map(|tokens| convert_value(&tokens, type_name))
 }
 
 /// An object of the class `class_name`, as seen from `module`, written
@@ -4216,19 +4284,24 @@ fn syntax_match<'a>(
             SyntaxToken::Word(word) if word == "," => lit(i, ",")?,
             SyntaxToken::Word(word) if !word.starts_with('&') => syntax_keyword(i, word)?,
             SyntaxToken::Word(word) => {
-                let setting = match class.fields.iter().find(|f| &f.name == word) {
-                    Some(field) => read_setting(i, r, module, field)?,
+                let (setting, text) = match class.fields.iter().find(|f| &f.name == word) {
+                    Some(field) => read_field_setting(i, r, module, field)?,
                     // A field the class does not have is read by the case
                     // of its name, as when the class was not known.
                     None if word[1..].starts_with(|c: char| c.is_ascii_uppercase()) => {
-                        Value::Type(Box::new(parse_type(i)?))
+                        (Value::Type(Box::new(parse_type(i)?)), None)
                     }
-                    None => setting_value(&value_tokens(i)?),
+                    None => {
+                        let tokens = value_tokens(i)?;
+
+                        (setting_value(&tokens), Some(tokens.text.trim().to_string()))
+                    }
                 };
 
                 fields.push(ObjectField {
                     name: word.clone(),
                     setting,
+                    text,
                 });
             }
         }

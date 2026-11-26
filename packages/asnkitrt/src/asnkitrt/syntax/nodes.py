@@ -241,8 +241,12 @@ class UnresolvedObject(Node):
 
 
 # A member of an object set: the name of an object or object set, an
-# extension marker, or an object defined in place.
-ObjectSetMember = Union[str, ExtensionMarker, Object, UnresolvedObject]
+# extension marker, an object defined in place, or an UnsupportedValue
+# for members with EXCEPT, ALL EXCEPT, ^ or INTERSECTION, which are not
+# supported.
+ObjectSetMember = Union[
+    str, ExtensionMarker, Object, UnresolvedObject, UnsupportedValue
+]
 
 
 @dataclass(frozen=True, kw_only=True)

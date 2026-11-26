@@ -197,9 +197,21 @@ impl Value {
 pub struct ObjectField {
     pub name: String,
     pub setting: Value,
+    /// The text of a value setting as it is written, which is not part
+    /// of the tree, to read it again with the type of its field.
+    pub(crate) text: Option<String>,
 }
 
 impl ObjectField {
+    /// A field of an object and its setting.
+    pub fn new(name: String, setting: Value) -> ObjectField {
+        ObjectField {
+            name,
+            setting,
+            text: None,
+        }
+    }
+
     pub fn to_tree(&self) -> Json {
         node(
             "ObjectField",
@@ -825,6 +837,8 @@ pub(crate) struct FieldSource {
     /// The name after the field, if it is a name alone, which may be
     /// that of a class or that of a type.
     pub reference: Option<String>,
+    /// The text of the default of a value field, as it is written.
+    pub default_text: Option<String>,
 }
 
 /// What a field of a class is (X.681 9).

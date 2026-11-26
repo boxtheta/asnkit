@@ -64,6 +64,37 @@ for module in tree.modules:
 
 See [Pragmas](file_formats.md#pragmas) for what one can be and be of.
 
+## Information objects
+
+The syntax tree has the information objects, their classes and the
+object sets as they are written: a name of an object, of a type or of
+a value stays a name, a default of a class is not applied, and a value
+is not read with the type of its field. The compiled specification has
+none of them.
+
+A plugin in Rust can have them resolved by the crate
+`asnkit-compiler`: `information_objects()` compiles the ASN.1 text, as
+in `sources` of the `.asnst` file, and gives each object with a
+setting for each of its fields, defaults applied, types and objects
+found through imports, values converted by the types of their fields,
+and each object set with its objects, sets in it opened. What it could
+not resolve is told, with a reason, in `unresolved` of each object and
+set. It is not yet stable: it may change in a minor release, until the
+packages for RPC that use it are stable.
+
+```rust
+use asnkit_compiler::information::{Setting, SettingValue};
+use asnkit_compiler::{Input, information_objects};
+
+let objects = information_objects(&Input::String(text))?;
+
+for operation in &objects.object_set("Greeter", "Operations").unwrap().objects {
+    if let Some(Setting::Value(SettingValue::Integer(code))) = operation.setting("&code") {
+        // ...
+    }
+}
+```
+
 `asnkitcc --version` runs each plugin it finds on `PATH` with
 `--version`, and shows the last word of what it prints as its version.
 
