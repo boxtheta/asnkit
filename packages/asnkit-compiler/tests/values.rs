@@ -1047,7 +1047,8 @@ fn an_object_identifier_names_its_arcs_as_x660_names_them() {
         ),
         (
             "a OBJECT IDENTIFIER ::= { b 1 }\nb OBJECT IDENTIFIER ::= { a 1 }",
-            "Value 'a' in module 'M' is defined by itself, through 'b', and is not a value",
+            "Value 'a' in module 'M' is 'b', which is defined by itself, through 'a', and is not a \
+             value",
         ),
         (
             "a OBJECT IDENTIFIER ::= { 3 1 }",
@@ -1105,10 +1106,9 @@ fn an_object_identifier_names_its_arcs_as_x660_names_them() {
     };
 
     compiles(&way("{ iso standard 8571 }"));
-    assert!(
-        error_of(&way("{ o0 1 }"))
-            .starts_with("Value 'o0' in module 'M' is defined by itself, through 'o1', 'o2'")
-    );
+    assert!(error_of(&way("{ o0 1 }")).starts_with(
+        "Value 'o0' in module 'M' is 'o3000', which is defined by itself, through 'o0'"
+    ));
     assert_eq!(
         error_of(&way("{ 1 40 }")),
         "Value 'o0' in module 'M' is { o1 5 }, which has 40 for its second arc, where X.660 has \

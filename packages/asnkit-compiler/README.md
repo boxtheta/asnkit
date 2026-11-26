@@ -71,8 +71,12 @@ crash:
   than 64 levels deep`, with its place. An object with what is deeper
   in it is not read, and is told as a `LimitReached`, as below.
 - Values in values, in braces and by reference, as `a S ::= { b }` and
-  `b S ::= { c }`, are checked 256 levels deep. A value deeper than
-  that is not checked, which is told as a `LimitReached`.
+  `b S ::= { c }`, are followed in one another 256 levels deep at most.
+  Each value assignment is resolved after those it names, each once, so
+  that a way of them, however long, is followed one at a time and each
+  is checked on its own: the limit is a guard of the stack, which no
+  value of the tests or of hostile inputs meets. A value deeper than it
+  would not be checked, which is told as a `LimitReached`.
 - A real number written is held as the double of IEEE 754 (binary64)
   nearest it, as `.asni` files and the runtimes hold a REAL: the double
   must be the number as written, of no more digits than a double tells

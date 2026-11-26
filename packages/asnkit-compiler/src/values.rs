@@ -743,6 +743,26 @@ fn as_written(problem: Problem, first: Option<&str>) -> Problem {
     Problem::NotOfType(format!("'{first}' ({value})"), why.clone())
 }
 
+/// How many characters of why a value is not of its type are told, of
+/// a value in values in values: the first and the last half of them.
+const WHY: usize = 2000;
+
+/// Why a value is not of its type, with its middle left out if it is
+/// longer than `WHY`, as of a value in many others, each of which tells
+/// the next: each is told in no more, however many there are.
+fn elided(why: String) -> String {
+    let count = why.chars().count();
+
+    if count <= WHY {
+        return why;
+    }
+
+    let first: String = why.chars().take(WHY / 2).collect();
+    let last: String = why.chars().skip(count - WHY / 2).collect();
+
+    format!("{first} ... {last}")
+}
+
 /// The type of a type as a message tells it: its name, and the built-in
 /// type it is if it is a reference.
 pub(crate) fn type_description(written: &Type, kind: &Kind) -> String {
@@ -1466,6 +1486,74 @@ impl<'a> Values<'a> {
                 .converted(typed, &chain, &what, to, to_what)
                 .map(|typed| (typed, Some(to.clone()), to_what.to_string()))
                 .map_err(|problem| as_written(problem, Some(name))),
+        }
+    }
+
+    /// Resolves each value assignment, after those it names, each once:
+    /// a value that names another, in braces or by reference, is resolved
+    /// in the one that names it, and a long way of them would meet the
+    /// limit of how deep values are followed (`VALUE_DEPTH`), and the
+    /// stack, where the values on it are each shallow. In this order, each
+    /// is resolved with those it names resolved already, and is checked on
+    /// its own, whatever names it. A name that is not of a value, as an
+    /// item of an enumeration, is followed if a value has that name, which
+    /// only resolves that value before its time.
+    fn resolve_in_order(&self) {
+        fn names<'v>(value: &'v Value, found: &mut Vec<&'v str>) {
+            match value {
+                Value::Identifier(name) => found.push(name),
+                Value::List(items) => items.iter().for_each(|item| names(item, found)),
+                Value::NamedValue(_, inner) => names(inner, found),
+                Value::SequenceValue(members) => {
+                    members.iter().for_each(|(_, inner)| names(inner, found))
+                }
+                _ => {}
+            }
+        }
+
+        let named = |(m, v): (usize, usize)| -> Vec<(usize, usize)> {
+            let assignment = &self.modules[m].values[v];
+            let value = written_value(&assignment.value, assignment.source.written.as_deref());
+            let mut found = Vec::new();
+
+            names(&value, &mut found);
+            found
+                .into_iter()
+                .filter_map(|name| self.lookup.at(m, Section::Value, name))
+                .collect()
+        };
+        let mut seen: HashSet<(usize, usize)> = HashSet::new();
+
+        for (m, module) in self.modules.iter().enumerate() {
+            for v in 0..module.values.len() {
+                if !seen.insert((m, v)) {
+                    continue;
+                }
+
+                // Depth first, each after those it names, without the
+                // stack of the machine.
+                let mut stack = vec![((m, v), named((m, v)), 0)];
+
+                while let Some((at, next, index)) = stack.last_mut() {
+                    if let Some(&child) = next.get(*index) {
+                        *index += 1;
+
+                        if seen.insert(child) {
+                            stack.push((child, named(child), 0));
+                        }
+
+                        continue;
+                    }
+
+                    let at = *at;
+
+                    stack.pop();
+
+                    if self.type_of_value(at.0, at.1).is_some() {
+                        let _ = self.assigned(at.0, at.1);
+                    }
+                }
+            }
         }
     }
 
@@ -2573,7 +2661,7 @@ impl<'a> Values<'a> {
         match self.deeper(|| self.typed(inner, module, type_, type_module, dummies)) {
             Err(Problem::NotOfType(inner, why)) => Err(Problem::NotOfType(
                 notation(value),
-                format!("has {inner} for '{name}', which {why}"),
+                elided(format!("has {inner} for '{name}', which {why}")),
             )),
             Err(problem) => Err(problem),
             Ok(_) => Ok(()),
@@ -2592,7 +2680,7 @@ impl<'a> Values<'a> {
         match self.deeper(|| self.typed(item, module, type_, type_module, dummies)) {
             Err(Problem::NotOfType(inner, why)) => Err(Problem::NotOfType(
                 notation(value),
-                format!("has {inner}, which {why}"),
+                elided(format!("has {inner}, which {why}")),
             )),
             Err(problem) => Err(problem),
             Ok(_) => Ok(()),
@@ -3196,6 +3284,8 @@ impl<'a> Values<'a> {
     /// number; and at a constraint of a form its type can not have. What
     /// it tells is kept, to be told with what `check_instances()` tells.
     pub(crate) fn check_written(&self, files: Option<&[String]>) -> Result<(), String> {
+        self.resolve_in_order();
+
         for (m, module) in self.modules.iter().enumerate() {
             for assignment in &module.types {
                 let names: Vec<String> = assignment
@@ -3304,6 +3394,7 @@ impl<'a> Values<'a> {
         self.told.replace(written.told.take());
         self.told_once.replace(written.told_once.take());
         self.limits.replace(written.limits.take());
+        self.resolve_in_order();
 
         for (m, module) in self.modules.iter().enumerate() {
             for assignment in &module.types {

@@ -99,10 +99,13 @@ security fixes.
   20 000 overflowed the stack. A value after the name of an alternative
   is a level deeper than the name, as `a : b : 1` is three, until it
   ends: values of a CHOICE one after another, as the settings of an
-  object of a defined syntax, are not in one another. Values in
-  values, in braces and by reference, are checked 256 levels deep, and what is deeper is told as
-  a `LimitReached`. The README of `asnkit-compiler` tells every limit
-  of the compiler.
+  object of a defined syntax, are not in one another. Each value
+  assignment is resolved after the values it names, in braces or by
+  reference, and so is checked on its own however many values name one
+  another; values are followed in one another 256 levels deep at most,
+  and what is deeper is told as a `LimitReached`, which no way of value
+  assignments meets so. The README of `asnkit-compiler` tells every
+  limit of the compiler.
 - A real number written in a specification is held as the double of
   IEEE 754 nearest it, as an `.asni` file and the runtimes hold a REAL,
   and is a `ParseError` that names this limit where that double is not

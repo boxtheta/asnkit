@@ -360,8 +360,8 @@ fn a_value_in_itself_is_an_error_and_no_crash() {
         ),
         (
             "S ::= SEQUENCE { x S OPTIONAL, y S DEFAULT a }\na S ::= { x b }\nb S ::= { x a }",
-            "The default of 'S.y' in module 'M' is 'a' ({ x b }), which has 'b' ({ x a }) for 'x', \
-             which has 'a' for 'x', which is defined by itself, and is not a value",
+            "The default of 'S.y' in module 'M' is 'a' ({ x b }), which has 'b' for 'x', which is \
+             defined by itself, and is not a value",
         ),
     ] {
         let error = on_small_stack(body.to_string()).unwrap_err();
@@ -583,43 +583,58 @@ fn what_is_wide_is_not_nested_however_wide() {
     }
 }
 
-/// A value in values by reference, each in braces in the one before,
-/// deeper than the check follows, is not checked, and that is told.
+/// Values in values by reference, each in braces in the one before, are
+/// each resolved after those they name, and checked on their own however
+/// many they are: 300 met the limit of how deep values are followed, and
+/// were told as not checked; and of 258, the last, wrong, which nests
+/// nothing, was counted among those that met it, and compiled, where it
+/// was refused with 255 or 3000.
 #[test]
-fn values_in_values_deeper_than_checked_are_told() {
-    let count = 300;
-    let mut body = String::from("L ::= SEQUENCE OF L\n");
+fn values_in_values_by_reference_are_each_checked_however_many() {
+    let way = |count: usize, last: &str| {
+        let mut body = String::from(
+            "L ::= SEQUENCE OF L\nS ::= SEQUENCE { a S OPTIONAL, i INTEGER (0..5) OPTIONAL }\n",
+        );
 
-    for at in 0..count {
-        body.push_str(&format!("v{at} L ::= {{ v{} }}\n", at + 1));
+        for at in 0..count {
+            body.push_str(&format!(
+                "v{at} L ::= {{ v{} }}\nw{at} S ::= {{ a w{} }}\n",
+                at + 1,
+                at + 1
+            ));
+        }
+
+        body.push_str(&format!(
+            "v{count} L ::= {{ }}\nw{count} S ::= {{ i {last} }}"
+        ));
+        body
+    };
+
+    for count in [255, 257, 300, 3000] {
+        // But that the types refer to themselves.
+        let warnings = on_small_stack(way(count, "4")).unwrap();
+
+        assert!(
+            warnings
+                .iter()
+                .all(|warning| warning.kind == "RecursiveType"),
+            "{count}: {warnings:?}"
+        );
+
+        let error = on_small_stack(way(count, "9")).unwrap_err();
+
+        assert!(
+            error.starts_with("Value 'w0' in module 'M' is { a w1 }, which has 'w1'")
+                && error.contains(&format!(
+                    "'w{count}' ({{ i 9 }}) for 'a', which has 9 for 'i', which the constraints \
+                     of its type, INTEGER, do not permit"
+                )),
+            "{count}: {error}"
+        );
+
+        // Told in part, of a way of any length.
+        assert!(error.len() < 2500, "{count}: {}", error.len());
     }
-
-    body.push_str(&format!("v{count} L ::= {{ }}"));
-
-    let warnings: Vec<Warning> = on_small_stack(body)
-        .unwrap()
-        .into_iter()
-        .filter(|warning| warning.kind == "LimitReached")
-        .collect();
-
-    // Five are told, and then how many more there are.
-    assert_eq!(warnings.len(), 6, "{warnings:?}");
-    assert!(
-        warnings[5].message.ends_with(
-            "more values meet a limit of the compiler, which are not told: values in values, in \
-             braces and by reference, are followed 256 levels deep at most."
-        ),
-        "{}",
-        warnings[5].message
-    );
-    assert!(
-        warnings[0].message.starts_with(
-            "Value 'v0' in module 'M' meets a limit of the compiler: values in values, in braces \
-             and by reference, are followed 256 levels deep at most; it is not checked further"
-        ),
-        "{}",
-        warnings[0].message
-    );
 }
 
 /// A message quotes as much of a value as a line holds, and tells how
