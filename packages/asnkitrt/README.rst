@@ -32,6 +32,10 @@ Known limits:
   given twice, the first of two alternatives of a ``CHOICE`` given, and
   the text in the element of a ``NULL``, as ``<fixed>x</fixed>``. A
   ``data-value-descriptor`` of a ``CHARACTER STRING`` is refused.
+- Constraints are checked as they are written in a compiled
+  specification, those visible to PER (X.691 10.3); a value outside the
+  root of one with an extension marker is taken, of every type (X.680
+  52.1), and nothing of an inner type constraint with one is checked.
 
 The runtime reads version 2 ``.asni`` files. Recompile version 1 files
 from their ASN.1 sources. A file whose CRC-32 does not match is

@@ -147,6 +147,11 @@ codec that is not compiled in.
 
 ## Limitations
 
+Constraints are checked as they are written in a compiled specification,
+those visible to PER (X.691 10.3); a value outside the root of one with an
+extension marker is taken, of every type (X.680 52.1), and nothing of an
+inner type constraint with one is checked.
+
 The decoders of JER and XER are lenient: they leave out members of a
 `SEQUENCE` or a `SET` they do not know, take one of a member given
 twice, one of two alternatives of a `CHOICE` given, and the text in the

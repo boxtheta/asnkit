@@ -91,6 +91,27 @@ The message of an `EncodeError`, a `DecodeError` and a
 `ANY` in JER, is a `NotImplementedError`, and a file that can not be
 read is an `OSError`.
 
+## What the constraints check
+
+With `check_constraints`, a value is checked against the constraints a
+compiled specification has, which are those visible to PER (X.691
+10.3): the range of an `INTEGER`, the `SIZE` of a string or a list, the
+permitted alphabet of a character string, and the presence and the
+constraints of the components in `WITH COMPONENT` and `WITH
+COMPONENTS`. The compiler warns of those it does not write, as a single
+value of a string or a `PATTERN`, which are therefore not checked.
+
+A constraint with an extension marker, as `INTEGER (0..7, ...)` or
+`(WITH COMPONENTS { a ABSENT }, ...)`, permits values outside its root
+in every runtime and of every type: X.680 52.1 says that the extension
+marker "makes no statement as to how such additions should be handled
+other than that they shall not be treated as an error during the
+decoding process". Its root is what PER and OER encode a value in; a
+value outside it is encoded as an extension where the codec has one.
+An inner type constraint with an extension marker is not visible to
+PER and OER (X.691 10.3.15, X.696 8.2.2 g), and nothing of it is
+checked.
+
 ## Advanced usage
 
 ::: asnkitrt.load
