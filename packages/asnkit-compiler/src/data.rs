@@ -399,7 +399,10 @@ impl TextParser {
                 if let Some(number) = parse_int(text) {
                     Ok(Data::Int(number))
                 } else {
-                    text.parse::<f64>().map(Data::Float).map_err(|_| TextError)
+                    match crate::source::nearest_double(text) {
+                        Some(double) => Ok(Data::Float(double)),
+                        None => text.parse::<f64>().map(Data::Float).map_err(|_| TextError),
+                    }
                 }
             }
             TextToken::Word(word) => {

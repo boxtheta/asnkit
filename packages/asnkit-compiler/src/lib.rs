@@ -488,8 +488,10 @@ fn parse_tree_here(input: &Input) -> Result<Parsed, Error> {
             source::RealLimit::Zero => "is not zero, and the double of IEEE 754 nearest it is",
         };
 
+        let number = source::shown_number(number);
+
         return Err(parse_error(format!(
-            "The real number '{number}' {why}, as which asnkit holds a REAL, a limit of asnkit: \
+            "The real number {number} {why}, as which asnkit holds a REAL, a limit of asnkit: \
              a double is at most 1.7976931348623157e308, and at least 5e-324 but for zero, {}at \
              line {line}, column {column}.",
             where_(source)
@@ -503,8 +505,10 @@ fn parse_tree_here(input: &Input) -> Result<Parsed, Error> {
     for (offset, number, double) in source::imprecise_reals(&stripped) {
         let (source, line, column, _) = locator.locate_error(offset);
 
+        let number = source::shown_number(number);
+
         reals.push(format!(
-            "The real number '{number}' is held as {double:e}, the double of IEEE 754 nearest \
+            "The real number {number} is held as {double:e}, the double of IEEE 754 nearest \
              it, which has fewer digits than it is written with: asnkit holds a REAL as such a \
              double, a limit of asnkit, {}at line {line}, column {column}.",
             where_(source)

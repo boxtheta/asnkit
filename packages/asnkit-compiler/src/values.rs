@@ -4830,8 +4830,10 @@ impl<'a> Values<'a> {
                 .borrow()
                 .iter()
                 .map(|(module, written, double)| {
+                    let written = crate::source::shown_number(written);
+
                     format!(
-                        "The number '{written}', a value of a REAL in module '{module}', is held \
+                        "The number {written}, a value of a REAL in module '{module}', is held \
                          as {double:e}, the double of IEEE 754 nearest it, which is not it: asnkit \
                          holds a REAL as such a double, a limit of asnkit."
                     )

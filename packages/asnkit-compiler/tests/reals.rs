@@ -248,3 +248,71 @@ fn the_warnings_are_counted_and_the_first_are_told() {
 
     assert_eq!(compiled.warnings.len(), 1, "{:?}", compiled.warnings);
 }
+
+/// The double a default of a REAL is held as in the compiled
+/// specification of `S ::= SEQUENCE { a REAL DEFAULT literal }`.
+fn held_default(literal: &str) -> serde_json::Value {
+    let compiled = asnkit_compiler::compile(&module(&format!(
+        "S ::= SEQUENCE {{ a REAL DEFAULT {literal} }}"
+    )))
+    .unwrap_or_else(|error| panic!("{}", error.message));
+
+    fn member(node: &serde_json::Value) -> Option<serde_json::Value> {
+        let items = node.as_array()?;
+
+        if items.first() == Some(&serde_json::json!(4))
+            && items.get(1) == Some(&serde_json::json!("a"))
+        {
+            return Some(items.get(4).cloned().unwrap_or_default());
+        }
+
+        items.iter().find_map(member)
+    }
+
+    member(&compiled).unwrap()
+}
+
+/// The exponent is taken exactly, whatever its size and however many
+/// zeros come before the digits: `0.` and a million zeros and `1e1000001`
+/// is 1, which the parser of Rust's floats, of which the exponent stops
+/// growing at 65536, took for one so small that its double is zero.
+#[test]
+fn an_exponent_of_any_size_is_taken_exactly() {
+    let zeros = "0".repeat(1_000_000);
+
+    assert_eq!(
+        held_default(&format!("0.{zeros}1e1000001")),
+        serde_json::json!(1.0)
+    );
+    assert_eq!(
+        held_default(&format!("1{zeros}e-1000000")),
+        serde_json::json!(1.0)
+    );
+    assert_eq!(
+        held_default(&format!("0.{zeros}25e1000001")),
+        serde_json::json!(2.5)
+    );
+}
+
+/// A number of more significant digits than any double has, 767, is not
+/// exactly one (`source.rs` tests that its digits are not multiplied
+/// out), and the warning tells the beginning and the end of it, not a million
+/// digits.
+#[test]
+fn a_long_number_is_told_in_a_bounded_message_without_arithmetic() {
+    let digits = "3".repeat(1_000_000);
+    let compiled = compile_to_asni_with_warnings(
+        &module(&format!("r REAL ::= 1.{digits}")),
+        &CompileOptions::default(),
+    )
+    .unwrap();
+    let message = &compiled.warnings[0].message;
+
+    assert!(message.len() < 400, "{} bytes", message.len());
+    assert!(
+        message.starts_with("The real number '1.33333333333333333333")
+            && message
+                .contains("...33333333' (of 1000002 characters) is held as 1.3333333333333333e0"),
+        "{message}"
+    );
+}

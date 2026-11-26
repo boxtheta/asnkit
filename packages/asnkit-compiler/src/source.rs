@@ -206,10 +206,140 @@ pub fn imprecise_reals(text: &str) -> Vec<(usize, &str, f64)> {
     found
 }
 
+/// The most significant digits a double of IEEE 754 (binary64) has in
+/// decimal: 2^-1074 has 751 after its zeros, and 767 is the most of any.
+const DOUBLE_DIGITS: usize = 767;
+
+/// The double of IEEE 754 nearest a number written as X.680 12.8 and 12.9
+/// tell, with a sign or not, ties to even: infinite beyond the greatest,
+/// zero below half the least. The exponent is taken exactly, whatever its
+/// size, and the work is linear in the length of the text: the parser of
+/// floats of Rust stops the exponent at 65536, so that `0.` and a million
+/// zeros and `1e1000001` was zero, where it is 1. `None` if the text is not
+/// such a number.
+pub fn nearest_double(text: &str) -> Option<f64> {
+    let (negative, written) = match text.as_bytes().first()? {
+        b'-' => (true, &text[1..]),
+        b'+' => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let (mantissa, exponent) = match written.find(['e', 'E']) {
+        Some(at) => (&written[..at], Some(&written[at + 1..])),
+        None => (written, None),
+    };
+    let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let all_digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+
+    if integer.is_empty() || !all_digits(integer) || !all_digits(fraction) {
+        return None;
+    }
+
+    let signed = |value: f64| if negative { -value } else { value };
+    // The exponent, as written, exactly, or past what any double needs.
+    let exponent: i128 = match exponent {
+        None => 0,
+        Some(text) => {
+            let (minus, digits) = match text.as_bytes().first()? {
+                b'-' => (true, &text[1..]),
+                b'+' => (false, &text[1..]),
+                _ => (false, text),
+            };
+
+            if digits.is_empty() || !all_digits(digits) {
+                return None;
+            }
+
+            let digits = digits.trim_start_matches('0');
+            let magnitude = match digits.len() > 30 {
+                true => i128::MAX / 4,
+                false => digits.parse::<i128>().unwrap_or(0),
+            };
+
+            if minus { -magnitude } else { magnitude }
+        }
+    };
+    let (digits, first) = significant(integer, fraction, exponent);
+
+    if digits.is_empty() {
+        return Some(signed(0.0));
+    }
+
+    // Of a power of ten beyond those of doubles, the double is infinite
+    // or zero: the greatest is below 1e309, half the least above 1e-325.
+    if first > 310 {
+        return Some(signed(f64::INFINITY));
+    }
+
+    if first < -330 {
+        return Some(signed(0.0));
+    }
+
+    // The digits past what decides the rounding are one digit not zero,
+    // as the last of them is not zero (they are significant).
+    let kept = digits.len().min(DOUBLE_DIGITS + 32);
+    let mut normal = String::with_capacity(kept + 16);
+
+    normal.push_str("0.");
+    normal.push_str(&digits[..kept]);
+
+    if kept < digits.len() {
+        normal.push('1');
+    }
+
+    normal.push_str(&format!("e{}", first + 1));
+
+    normal.parse::<f64>().ok().map(signed)
+}
+
+/// The significant digits of a number written as its integer part, its
+/// fraction and its exponent, without zeros before or after them, and the
+/// power of ten of the first of them. Zero has no digits.
+fn significant<'t>(integer: &'t str, fraction: &'t str, exponent: i128) -> (String, i128) {
+    let leading_integer = integer.len() - integer.trim_start_matches('0').len();
+    let integer = &integer[leading_integer..];
+    // Of the first digit not zero: its place in the fraction, if the
+    // integer part is zero.
+    let (start, first) = match integer.is_empty() {
+        false => (0, integer.len() as i128 - 1),
+        true => {
+            let zeros = fraction.len() - fraction.trim_start_matches('0').len();
+
+            (zeros, -(zeros as i128) - 1)
+        }
+    };
+    let mut digits = String::with_capacity(integer.len() + fraction.len());
+
+    digits.push_str(integer);
+    digits.push_str(&fraction[start.min(fraction.len())..]);
+
+    let significant = digits.trim_end_matches('0');
+
+    if significant.is_empty() {
+        return (String::new(), 0);
+    }
+
+    (significant.to_string(), first.saturating_add(exponent))
+}
+
+/// A number as a message tells it, in quotes: as it is written, or of
+/// more than 60 characters its first and its last, and how many it has.
+pub fn shown_number(written: &str) -> String {
+    let count = written.chars().count();
+
+    if count <= 60 {
+        return format!("'{written}'");
+    }
+
+    let first: String = written.chars().take(40).collect();
+    let last: String = written.chars().skip(count - 8).collect();
+
+    format!("'{first}...{last}' (of {count} characters)")
+}
+
 /// The double of IEEE 754 nearest a number written without a sign, ties
 /// to even, or why there is none.
 pub fn double_of(written: &str) -> Result<f64, RealLimit> {
-    let double = written.parse::<f64>().map_err(|_| RealLimit::Infinite)?;
+    let double = nearest_double(written).ok_or(RealLimit::Infinite)?;
 
     if !double.is_finite() {
         return Err(RealLimit::Infinite);
@@ -240,6 +370,14 @@ pub fn is_imprecise(written: &str, double: f64) -> bool {
 /// the power of ten `first`, is exactly `double`, which is finite.
 fn is_exactly(digits: &str, first: i128, double: f64) -> bool {
     use num_bigint::BigInt;
+
+    // No double has more significant digits.
+    if digits.len() > DOUBLE_DIGITS {
+        return false;
+    }
+
+    #[cfg(test)]
+    EXACT_DIGITS.with(|most| most.set(most.get().max(digits.len())));
 
     let Ok(written) = digits.parse::<BigInt>() else {
         return digits.is_empty() && double == 0.0;
@@ -286,17 +424,14 @@ fn decimal(written: &str) -> Option<(String, i128)> {
         None => (written, 0),
     };
     let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let digits = format!("{integer}{fraction}");
-    let leading = digits.len() - digits.trim_start_matches('0').len();
-    let significant = digits.trim_matches('0').to_string();
 
-    if significant.is_empty() {
-        return Some((significant, 0));
-    }
+    Some(significant(integer, fraction, exponent))
+}
 
-    let first = i128::try_from(integer.len()).ok()? - i128::try_from(leading).ok()? - 1;
-
-    Some((significant, exponent.checked_add(first)?))
+#[cfg(test)]
+thread_local! {
+    /// The most digits `is_exactly()` has worked out exactly.
+    static EXACT_DIGITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A number written, as X.680 12.9 tells it is (see `number_with_zeros()`):
@@ -460,5 +595,51 @@ impl Locator {
         );
 
         (source, line, column, marked.trim().to_string())
+    }
+}
+
+#[cfg(test)]
+mod exact_tests {
+    use super::*;
+
+    /// A number of more significant digits than any double has is told
+    /// not exactly one without its digits being worked out (A4).
+    #[test]
+    fn digits_past_those_of_a_double_are_not_multiplied_out() {
+        let written = format!("1.{}", "3".repeat(1_000_000));
+        let double = double_of(&written).unwrap();
+
+        assert!(is_imprecise(&written, double));
+        assert_eq!(EXACT_DIGITS.with(|most| most.get()), 0);
+
+        // One of a double's own digits is worked out, and is exactly it.
+        assert!(!is_imprecise(
+            "0.1000000000000000055511151231257827021181583404541015625",
+            0.1
+        ));
+        assert!(EXACT_DIGITS.with(|most| most.get()) <= DOUBLE_DIGITS);
+    }
+
+    #[test]
+    fn the_nearest_double_is_that_of_the_exact_number() {
+        for (written, double) in [
+            ("1.5", 1.5),
+            ("-2.5e-1", -0.25),
+            ("0.0", 0.0),
+            ("1e309", f64::INFINITY),
+            ("2.4703282292062328e-324", 5e-324),
+            ("2.4703282292062327e-324", 0.0),
+            ("1.7976931348623157e308", f64::MAX),
+        ] {
+            assert_eq!(nearest_double(written), Some(double), "{written}");
+        }
+
+        // Past the digits kept, a digit not zero rounds up from half.
+        let half = format!("1.{}51", "0".repeat(15));
+        let above = format!("9007199254740993.{}1", "0".repeat(900));
+
+        assert_eq!(nearest_double(&half), half.parse::<f64>().ok());
+        assert_eq!(nearest_double(&above), Some(9007199254740994.0));
+        assert_eq!(nearest_double("1.2.3"), None);
     }
 }

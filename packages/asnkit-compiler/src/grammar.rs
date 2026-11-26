@@ -603,8 +603,8 @@ fn real_number(i: &mut Input) -> R<Tok> {
 
     // A real number has a decimal point, an exponent or both (X.680 12.9).
     if text.contains(['.', 'e', 'E']) {
-        // float() of Python.
-        let value: f64 = text.parse().unwrap_or(0.0);
+        // The double nearest it, of an exponent of any size.
+        let value = crate::source::nearest_double(&text).unwrap_or(0.0);
 
         // More than a double holds, as 1.0e999, is infinite, which is
         // no number of JSON. PLUS-INFINITY is how ASN.1 tells it.
@@ -2950,7 +2950,10 @@ fn value_range(i: &mut Input) -> R<Option<RangeItem>> {
             i.next_token();
 
             if lit(i, "..").is_ok() {
-                lower = Some((Data::Float(text.parse::<f64>().unwrap_or(0.0)), false));
+                lower = Some((
+                    Data::Float(crate::source::nearest_double(text).unwrap_or(0.0)),
+                    false,
+                ));
             }
         }
 
@@ -3049,7 +3052,7 @@ fn endpoint(tokens: &ValueTokens) -> Data {
                     .bytes()
                     .all(|b| b.is_ascii_digit()) =>
         {
-            Data::Float(text.trim_end_matches('.').parse::<f64>().unwrap_or(0.0))
+            Data::Float(crate::source::nearest_double(text.trim_end_matches('.')).unwrap_or(0.0))
         }
         first => tok_data(first),
     }

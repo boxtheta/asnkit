@@ -499,6 +499,18 @@ security fixes.
 
 ### Fixed
 
+- A real number of very many digits took the compiler a time that grew
+  as the square of its length, 15 seconds for four million digits: its
+  digits were multiplied out to tell whether it is exactly its double. One
+  of more significant digits than any double has, 767, is not, which is
+  told without arithmetic, and the warning or the error tells its first
+  and last characters and how many it has, not the whole of it. And the
+  exponent is taken exactly, whatever its size: `0.` with a million zeros
+  and `1e1000001`, which is 1, was refused as a number whose double is
+  zero, as the reader of floats of Rust stops an exponent at 65536. Every
+  real number written is now read in a time linear in its length, as the
+  double nearest it.
+
 - A value assignment of a named number of its own type, as `v T ::=
   six` with `T ::= INTEGER { six(6) }`, was taken for a reference to the
   value `six` where a module has one, as `six INTEGER ::= 99`, in a
