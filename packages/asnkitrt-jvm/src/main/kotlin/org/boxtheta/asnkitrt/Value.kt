@@ -24,7 +24,7 @@ import java.time.ZoneOffset
  * | OCTET STRING | [Bytes] |
  * | OBJECT IDENTIFIER | [ObjectIdentifier] |
  * | ENUMERATED | [Text] with the name, or [Integer] with `numericEnums` |
- * | SEQUENCE, SET and EXTERNAL | [Map] of the members that are there |
+ * | SEQUENCE, SET, EXTERNAL and CHARACTER STRING | [Map] of the members that are there |
  * | SEQUENCE OF and SET OF | [List] |
  * | CHOICE | [Choice] |
  * | character strings | [Text] |

@@ -43,6 +43,8 @@ from .compiler import (
     clean_bit_string_value,
     enum_values_as_dict,
     enum_values_split,
+    fixes_identification,
+    predefined_string,
     rstrip_bit_string_zeros,
 )
 from .permitted_alphabet import (
@@ -1674,6 +1676,42 @@ class Sequence(MembersType):
         super(Sequence, self).__init__(name, root_members, additions, "SEQUENCE")
 
 
+class CharacterString(Type):
+    """A CHARACTER STRING: its associated type, which has no
+    data-value-descriptor and so no bit-map of what is there (X.691 31.3),
+    or, if its constraints fix its identification, only its string-value,
+    as an OCTET STRING with no size (X.691 31.1, 31.2).
+
+    """
+
+    def __init__(self, name, general, octets):
+        super(CharacterString, self).__init__(name, "CHARACTER STRING")
+        self.general = general
+        self.octets = octets
+        self.fixed = False
+
+    def set_with_components(self, with_components):
+        self.fixed = fixes_identification(with_components)
+
+    def encode(self, data, encoder):
+        if not self.fixed:
+            return self.general.encode(data, encoder)
+
+        self.octets.encode(predefined_string(data), encoder)
+
+    def decode(self, decoder):
+        if not self.fixed:
+            return self.general.decode(decoder)
+
+        return {
+            "identification": ("fixed", None),
+            "string-value": self.octets.decode(decoder),
+        }
+
+    def __repr__(self):
+        return "CharacterString({})".format(self.name)
+
+
 class SequenceOf(ArrayType):
     def __init__(self, name, element_type, minimum, maximum, has_extension_marker):
         super(SequenceOf, self).__init__(
@@ -2477,6 +2515,20 @@ class Compiler(compiler.Compiler):
                     self.external_type_descriptor()["members"], module_name
                 ),
             )
+        elif type_name == "CHARACTER STRING":
+            # Its associated type, or only its string-value (X.691 31).
+            compiled = CharacterString(
+                name,
+                Sequence(
+                    name,
+                    *self.compile_members(
+                        self.character_string_type_descriptor()["members"],
+                        module_name,
+                    ),
+                ),
+                OctetString(name, None, None, False),
+            )
+            compiled.set_with_components(type_descriptor.get("with-components"))
         elif type_name == "ObjectDescriptor":
             compiled = ObjectDescriptor(name)
         else:

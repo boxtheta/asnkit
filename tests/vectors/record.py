@@ -73,6 +73,7 @@ TEST_MODULES = [
     "tests.test_type_checker",
     "tests.test_constraints_checker",
     "tests.test_robust",
+    "tests.test_character_string",
 ]
 
 CODECS = ("ber", "der", "oer", "per", "uper", "jer", "xer", "gser")

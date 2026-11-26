@@ -116,7 +116,7 @@ class VectorsTest {
     }
 
     /** The value of `json` for the type `name`, in which the text of an OBJECT IDENTIFIER is one, as the JSON has it as text. */
-    private fun valueOf(
+    internal fun valueOf(
         spec: Specification,
         name: String,
         json: JsonNode,
@@ -173,7 +173,7 @@ class VectorsTest {
     }
 
     /** If two values are the same, whatever order the members of a map are in and if a number is not a number. */
-    private fun same(
+    internal fun same(
         a: Value,
         b: Value,
     ): Boolean =

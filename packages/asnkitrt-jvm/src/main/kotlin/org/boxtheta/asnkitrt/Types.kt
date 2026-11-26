@@ -251,6 +251,15 @@ internal sealed class Kind {
         val members: Members,
     ) : Kind()
 
+    /**
+     * CHARACTER STRING, its associated type with the tag 29 (X.680 44.5): a
+     * SEQUENCE of `identification` and `string-value`, as its
+     * `data-value-descriptor` is always absent.
+     */
+    class CharacterString(
+        val members: Members,
+    ) : Kind()
+
     /** `elementName` is what an item is called in XER. */
     class SequenceOf(
         val element: Int,
@@ -287,24 +296,26 @@ internal sealed class Kind {
 
     data object OpenType : Kind()
 
-    /** The members of a SEQUENCE, a SET, an EXTERNAL or a CHOICE. */
+    /** The members of a SEQUENCE, a SET, an EXTERNAL, a CHARACTER STRING or a CHOICE. */
     val membersOrNull: Members?
         get() =
             when (this) {
                 is Sequence -> members
                 is Set -> members
                 is External -> members
+                is CharacterString -> members
                 is Choice -> members
                 else -> null
             }
 
-    /** The members of a SEQUENCE, a SET or an EXTERNAL, of which a value is a map. */
+    /** The members of a SEQUENCE, a SET, an EXTERNAL or a CHARACTER STRING, of which a value is a map. */
     val mapMembers: Members?
         get() =
             when (this) {
                 is Sequence -> members
                 is Set -> members
                 is External -> members
+                is CharacterString -> members
                 else -> null
             }
 }
@@ -527,6 +538,9 @@ private fun elementNameOf(
     given: String?,
 ): String {
     if (!given.isNullOrEmpty()) return given
+
+    // The name of the kind of its associated type (X.680 12.36, Table 4).
+    if ((element.body as? Body.Builtin)?.builtin == Builtin.CHARACTER_STRING) return "SEQUENCE"
 
     return when (val body = element.body) {
         is Body.Builtin -> body.builtin.asn1Name
@@ -921,6 +935,60 @@ private class Lowering(
         )
     }
 
+    /**
+     * The members of CHARACTER STRING, of its associated type in an
+     * environment of AUTOMATIC TAGS (X.680 44.5), but for its
+     * `data-value-descriptor`, which is always absent, of which
+     * `string-value` keeps the tag [2].
+     */
+    private fun characterString(): Members {
+        val implicit = TagMode.IMPLICIT
+        val member = { name: String, type: Int -> MemberInfo(name, type, false, null) }
+        val members = { root: List<MemberInfo> -> Members(root, null, 0) }
+        val abstract = add(Kind.ObjectIdentifier, 0uL to implicit)
+        val transfer = add(Kind.ObjectIdentifier, 1uL to implicit)
+        val syntaxes =
+            add(Kind.Sequence(members(listOf(member("abstract", abstract), member("transfer", transfer)))), 0uL to implicit)
+        val syntax = add(Kind.ObjectIdentifier, 1uL to implicit)
+        val context = add(Kind.Integer(emptyList()), 2uL to implicit)
+        val negotiatedContext = add(Kind.Integer(emptyList()), 0uL to implicit)
+        val negotiatedTransfer = add(Kind.ObjectIdentifier, 1uL to implicit)
+        val negotiation =
+            add(
+                Kind.Sequence(
+                    members(
+                        listOf(
+                            member("presentation-context-id", negotiatedContext),
+                            member("transfer-syntax", negotiatedTransfer),
+                        ),
+                    ),
+                ),
+                3uL to implicit,
+            )
+        val transferSyntax = add(Kind.ObjectIdentifier, 4uL to implicit)
+        val fixed = add(Kind.Null, 5uL to implicit)
+        // A CHOICE is tagged explicitly (X.680 31.2.7).
+        val identification =
+            add(
+                Kind.Choice(
+                    members(
+                        listOf(
+                            member("syntaxes", syntaxes),
+                            member("syntax", syntax),
+                            member("presentation-context-id", context),
+                            member("context-negotiation", negotiation),
+                            member("transfer-syntax", transferSyntax),
+                            member("fixed", fixed),
+                        ),
+                    ),
+                ),
+                0uL to TagMode.EXPLICIT,
+            )
+        val stringValue = add(Kind.OctetString, 2uL to implicit)
+
+        return members(listOf(member("identification", identification), member("string-value", stringValue)))
+    }
+
     private fun lowerBuiltin(builtin: Builtin): Kind =
         when (builtin) {
             Builtin.ANY -> Kind.Any
@@ -951,7 +1019,8 @@ private class Lowering(
             Builtin.UNIVERSAL -> Kind.Str(StrKind.UNIVERSAL)
             Builtin.VISIBLE -> Kind.Str(StrKind.VISIBLE)
             Builtin.EXTERNAL -> Kind.External(external())
-            Builtin.CHARACTER_STRING, Builtin.EMBEDDED_PDV, Builtin.UNSUPPORTED -> badNodes("A type is not supported.")
+            Builtin.CHARACTER_STRING -> Kind.CharacterString(characterString())
+            Builtin.EMBEDDED_PDV, Builtin.UNSUPPORTED -> badNodes("A type is not supported.")
         }
 }
 
@@ -1026,6 +1095,7 @@ private fun universalTag(kind: Kind): Pair<ULong, Boolean>? =
         is Kind.Enumerated -> 10uL to false
         is Kind.Sequence, is Kind.SequenceOf -> 16uL to true
         is Kind.External -> 8uL to true
+        is Kind.CharacterString -> 29uL to true
         is Kind.Set, is Kind.SetOf -> 17uL to true
         is Kind.Str ->
             when (kind.kind) {
@@ -1360,8 +1430,15 @@ private fun bitsOf(bits: String): Value? {
     return Value.Bits(bytes, bits.length)
 }
 
-/** What a `DEFAULT` is as a value of a type. */
+/** What a `DEFAULT` is as a value of a type: none if it is `Null`. */
 private fun defaultValue(
+    types: Types,
+    type: Int,
+    constant: Const,
+): Value? = if (constant is Const.Null) null else valueOfDefault(types, type, constant)
+
+/** What a value in a `DEFAULT` is as a value of a type, as the default is or as an alternative, a member or an item in it. */
+private fun valueOfDefault(
     types: Types,
     type: Int,
     constant: Const,
@@ -1369,6 +1446,7 @@ private fun defaultValue(
     val kind = types.kind(type)
 
     return when {
+        kind is Kind.Null && constant is Const.Null -> Value.Null
         constant is Const.Null -> null
         kind is Kind.Boolean && constant is Const.Bool -> Value.Boolean(constant.value)
         kind is Kind.Real && constant is Const.Real -> Value.Real(constant.value)
@@ -1396,12 +1474,23 @@ private fun defaultValue(
             } catch (_: EncodeException) {
                 null
             }
+        // Of its arcs in braces, each a number (X.680 32.3).
+        kind is Kind.ObjectIdentifier && constant is Const.Items ->
+            try {
+                if (constant.items.all { it is Const.Integer }) {
+                    Value.ObjectIdentifier.parse(constant.items.joinToString(".") { (it as Const.Integer).value.toString() })
+                } else {
+                    null
+                }
+            } catch (_: EncodeException) {
+                null
+            }
         constant is Const.Text -> Value.Text(constant.value)
         constant is Const.Identifier -> Value.Text(constant.name)
         // The value of an alternative, a member or an item is one of its own type.
         kind is Kind.Choice && constant is Const.Named ->
             kind.members.named(constant.name)?.let { member ->
-                defaultValue(types, member.type, constant.value)?.let { Value.Choice(constant.name, it) }
+                valueOfDefault(types, member.type, constant.value)?.let { Value.Choice(constant.name, it) }
             }
         kind.mapMembers != null && constant is Const.Sequence -> {
             val members = kind.mapMembers!!
@@ -1410,7 +1499,7 @@ private fun defaultValue(
             for ((name, value) in constant.members) {
                 val member = members.named(name) ?: return null
 
-                converted[name] = defaultValue(types, member.type, value) ?: return null
+                converted[name] = valueOfDefault(types, member.type, value) ?: return null
             }
 
             Value.Map(converted)
@@ -1418,7 +1507,7 @@ private fun defaultValue(
         (kind is Kind.SequenceOf || kind is Kind.SetOf) && constant is Const.Items -> {
             val element = (kind as? Kind.SequenceOf)?.element ?: (kind as Kind.SetOf).element
 
-            Value.List(constant.items.map { defaultValue(types, element, it) ?: return null })
+            Value.List(constant.items.map { valueOfDefault(types, element, it) ?: return null })
         }
         else -> null
     }

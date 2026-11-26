@@ -417,7 +417,7 @@ internal class Jer(
             // DEFINED BY with choices tells, as a member.
             is Kind.Any, is Kind.AnyDefinedBy, is Kind.OpenType -> unsupported("JER needs the type of the value of an ANY or an open type.")
             is Kind.Ref -> encodeError("The type has no contents of its own.")
-            is Kind.Sequence, is Kind.Set, is Kind.External -> encodeMembers(kind.mapMembers!!, value, out, depth)
+            is Kind.Sequence, is Kind.Set, is Kind.External, is Kind.CharacterString -> encodeMembers(kind.mapMembers!!, value, out, depth)
         }
     }
 
@@ -597,7 +597,7 @@ internal class Jer(
             }
             is Kind.Any, is Kind.AnyDefinedBy, is Kind.OpenType -> unsupported("JER needs the type of the value of an ANY or an open type.")
             is Kind.Ref -> error("The type has no contents of its own.")
-            is Kind.Sequence, is Kind.Set, is Kind.External -> decodeMembers(kind.mapMembers!!, json, depth)
+            is Kind.Sequence, is Kind.Set, is Kind.External, is Kind.CharacterString -> decodeMembers(kind.mapMembers!!, json, depth)
         }
     }
 

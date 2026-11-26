@@ -794,6 +794,12 @@ class Compiler(compiler.Compiler):
                 self.external_type_descriptor()["members"], module_name
             )
             compiled = Sequence(name, members)
+        elif type_name == "CHARACTER STRING":
+            # Its associated type (X.680 44.5).
+            members, _ = self.compile_members(
+                self.character_string_type_descriptor()["members"], module_name
+            )
+            compiled = Sequence(name, members)
         elif type_name == "ObjectDescriptor":
             compiled = ObjectDescriptor(name)
         else:

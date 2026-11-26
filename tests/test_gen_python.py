@@ -274,6 +274,61 @@ class GeneratedShapesTest(unittest.TestCase):
         self.assertIs(value, self.shapes.Color.BLUE)
 
 
+class GeneratedCharacterStringTest(unittest.TestCase):
+    """A CHARACTER STRING is a data class of its associated type (X.680
+    44.5), with a class for each alternative of its identification.
+
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.m = load_module(
+            generate(
+                read("tests/files/character_string.asni"), ["character_string.asn"]
+            )
+        )
+
+    def test_roundtrip_with_each_codec(self) -> None:
+        m = self.m
+        members = m.Members(
+            mandatory=m.MembersMandatory(
+                identification=m.MembersMandatoryIdentificationFixed(None),
+                string_value=b"a",
+            ),
+            maybe=m.MembersMaybe(
+                identification=m.MembersMaybeIdentificationSyntaxes(
+                    m.MembersMaybeIdentificationSyntaxesValue(
+                        abstract="1.2", transfer="1.3"
+                    )
+                ),
+                string_value=b"",
+            ),
+            usual=m.MembersUsual(
+                identification=m.MembersUsualIdentificationPresentationContextId(5),
+                string_value=b"b",
+            ),
+            fixed=m.Fixed(
+                identification=m.FixedIdentificationFixed(None), string_value=b"c"
+            ),
+        )
+
+        self.assertEqual(
+            members.to_value()["maybe"],
+            {
+                "identification": ("syntaxes", {"abstract": "1.2", "transfer": "1.3"}),
+                "string-value": b"",
+            },
+        )
+
+        for codec in ["ber", "der", "oer", "per", "uper", "jer", "xer"]:
+            self.assertEqual(
+                m.Members.decode(members.encode(codec), codec), members, codec
+            )
+
+        # Of the type Fixed, PER writes only the string-value (X.691 31.2).
+        self.assertEqual(members.fixed.encode("per"), b"\x01c")
+
+
 class GeneratedFromGoldenCasesTest(unittest.TestCase):
     def test_every_specification_generates_and_loads(self) -> None:
         count = 0

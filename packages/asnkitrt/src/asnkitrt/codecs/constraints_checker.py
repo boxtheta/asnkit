@@ -588,6 +588,11 @@ class Compiler(compiler.Compiler):
                 self.external_type_descriptor()["members"], module_name
             )
             compiled = Dict(name, members)
+        elif type_name == "CHARACTER STRING":
+            members, _ = self.compile_members(
+                self.character_string_type_descriptor()["members"], module_name
+            )
+            compiled = Dict(name, members)
         else:
             if type_name in self.types_backtrace:
                 compiled = Recursive(name, type_name, module_name)
@@ -687,6 +692,8 @@ class Compiler(compiler.Compiler):
 
         if resolved["type"] == "DURATION":
             add(DURATION_EQUIVALENT_MEMBERS)
+        elif resolved["type"] == "CHARACTER STRING":
+            add(self.character_string_type_descriptor()["members"])
         else:
             add(resolved.get("members", []))
         compiled_alternatives = []

@@ -2128,6 +2128,15 @@ class Compiler(compiler.Compiler):
                 ),
             )
             compiled.set_tag(Tag.EXTERNAL, 0)
+        elif type_name == "CHARACTER STRING":
+            # Its associated type (X.680 44.5, X.690 8.24.1).
+            compiled = Sequence(
+                name,
+                *self.compile_members(
+                    self.character_string_type_descriptor()["members"], module_name
+                ),
+            )
+            compiled.set_tag(Tag.CHARACTER_STRING, 0)
         elif type_name == "ObjectDescriptor":
             compiled = ObjectDescriptor(name)
         else:

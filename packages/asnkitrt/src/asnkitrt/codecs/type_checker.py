@@ -313,6 +313,11 @@ class Compiler(compiler.Compiler):
                 self.external_type_descriptor()["members"], module_name
             )
             compiled = Dict(name, members)
+        elif type_name == "CHARACTER STRING":
+            members, _ = self.compile_members(
+                self.character_string_type_descriptor()["members"], module_name
+            )
+            compiled = Dict(name, members)
         else:
             if type_name in self.types_backtrace:
                 compiled = Recursive(name, type_name, module_name)

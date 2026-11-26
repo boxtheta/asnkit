@@ -110,8 +110,9 @@ run from a checkout of it.
 ## Limitations
 
 Not supported: `ANY` and open types in JER and XER, which need their type, and
-the types `EMBEDDED PDV` and `CHARACTER STRING`. These return an error;
-none produces a wrong value.
+the type `EMBEDDED PDV`. These return an error; none produces a wrong value.
+The `SIZE` of a `CHARACTER STRING` counts the characters of its character
+abstract syntax, which the runtime does not know, and is not checked.
 
 It is held to the vectors in
 [`tests/vectors`](https://github.com/boxtheta/asnkit/blob/trunk/tests/vectors)

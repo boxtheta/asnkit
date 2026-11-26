@@ -3,9 +3,10 @@ asnkit-gen-python
 
 A plugin for `asnkitcc`_ that generates Python code from ASN.1. The
 generated module imports `asnkitrt`_ and, by default, embeds the compiled
-specification as bytes. It has a data class for each ``SEQUENCE`` and
-``SET``, an enumeration for each ``ENUMERATED`` and a class for each
-alternative of a ``CHOICE``, all with methods to encode and decode.
+specification as bytes. It has a data class for each ``SEQUENCE``, ``SET``
+and ``CHARACTER STRING``, the last of its associated type, an enumeration
+for each ``ENUMERATED`` and a class for each alternative of a ``CHOICE``,
+all with methods to encode and decode.
 
 .. code-block:: text
 

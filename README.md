@@ -147,10 +147,16 @@ tells what each codec reads.
   let the codecs encode and decode the selected values. Fallback types
   and runtime load-time overrides are not implemented.
 
-- The runtimes for Python and the JVM do not support `CHARACTER
-  STRING` yet, and refuse a specification that has one. Bounds of
-  constraints of more than 128 bits need its feature `bigint`, which is
-  on by default and needs `std`. Anything unsupported returns an error;
+- The `SIZE` of a `CHARACTER STRING` counts the characters of its
+  character abstract syntax (X.680 51.5.4), which no runtime knows: it
+  is not checked, and a value of a type with one, as a `DEFAULT`, is
+  told as a `NotRead`. Constraints that make the `syntaxes` of its
+  `identification` one value are an error of the compiler, as PER and
+  OER then leave it out, which an `.asni` file can not tell yet.
+
+- The Rust runtime needs its feature `bigint` for bounds of
+  constraints of more than 128 bits, which is on by default and needs
+  `std`. Anything unsupported returns an error;
   it never produces a wrong value.
 
 - A union inside one constraint that mixes kinds, such as

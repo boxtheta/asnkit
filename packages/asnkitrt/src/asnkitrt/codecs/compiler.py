@@ -72,6 +72,7 @@ UNIVERSAL_TAGS = {
     "VisibleString": 26,
     "GeneralString": 27,
     "UniversalString": 28,
+    "CHARACTER STRING": 29,
     "BMPString": 30,
     "DATE": 31,
     "TIME-OF-DAY": 32,
@@ -642,6 +643,60 @@ class Compiler(object):
                     member["default"] = self.numeric_enums_of_default(
                         member["default"], resolved_member, module_name
                     )
+
+                member["default"] = self.object_identifiers_of_default(
+                    member["default"], resolved_member, module_name
+                )
+
+    def object_identifiers_of_default(self, default, resolved, module_name):
+        """The OBJECT IDENTIFIERs in `default`, a value of the type
+        `resolved`, as the text of their arcs: one given in braces, as `{ 1
+        2 3 }`, is a list of its arcs in a compiled specification.
+
+        """
+
+        type_name = resolved["type"]
+
+        def of(value, member):
+            return self.object_identifiers_of_default(
+                value, self.resolve_type_descriptor(member, module_name), module_name
+            )
+
+        def members_of(descriptor):
+            return {
+                member["name"]: member
+                for member in descriptor.get("members", [])
+                if member != EXTENSION_MARKER and isinstance(member, dict)
+            }
+
+        if type_name == "OBJECT IDENTIFIER":
+            if (
+                isinstance(default, list)
+                and len(default) > 0
+                and all(type(arc) is int and arc >= 0 for arc in default)
+            ):
+                return ".".join(str(arc) for arc in default)
+        elif type_name in ["SEQUENCE", "SET", "CHARACTER STRING"] and isinstance(
+            default, dict
+        ):
+            if type_name == "CHARACTER STRING":
+                resolved = character_string_type_descriptor()
+
+            members = members_of(resolved)
+
+            return {
+                name: of(value, members[name]) if name in members else value
+                for name, value in default.items()
+            }
+        elif type_name == "CHOICE" and isinstance(default, tuple) and len(default) == 2:
+            members = members_of(resolved)
+
+            if default[0] in members:
+                return (default[0], of(default[1], members[default[0]]))
+        elif type_name in ["SEQUENCE OF", "SET OF"] and isinstance(default, list):
+            return [of(item, resolved["element"]) for item in default]
+
+        return default
 
     def numeric_enums_of_default(self, default, resolved, module_name):
         """The items of ENUMERATED types in `default`, a value of the type
@@ -1454,6 +1509,12 @@ class Compiler(object):
 
         """
 
+        if "with-components" in type_descriptor and hasattr(
+            compiled, "set_with_components"
+        ):
+            compiled = self.copy(compiled)
+            compiled.set_with_components(type_descriptor["with-components"])
+
         if "size" in type_descriptor:
             compiled = self.copy(compiled)
             compiled.set_size_range(*self.get_size_range(type_descriptor, module_name))
@@ -1622,6 +1683,9 @@ class Compiler(object):
 
         return compiled
 
+    def character_string_type_descriptor(self):
+        return character_string_type_descriptor()
+
     def external_type_descriptor(self):
         return {
             "type": "SEQUENCE",
@@ -1663,6 +1727,131 @@ class Compiler(object):
                 },
             ],
         }
+
+
+def character_string_type_descriptor():
+    """The associated type of CHARACTER STRING (X.680 44.5), with the tags
+    of an environment of AUTOMATIC TAGS, but for its
+    data-value-descriptor, which is always absent: string-value keeps the
+    tag [2]. The codecs give it the tag [UNIVERSAL 29] (X.680 44.2).
+
+    """
+
+    def implicit(number):
+        return {"number": number, "kind": "IMPLICIT"}
+
+    def oid(name, number):
+        return {"name": name, "type": "OBJECT IDENTIFIER", "tag": implicit(number)}
+
+    def integer(name, number):
+        return {"name": name, "type": "INTEGER", "tag": implicit(number)}
+
+    return {
+        "type": "SEQUENCE",
+        "tag": {"class": "UNIVERSAL", "number": 29, "kind": "IMPLICIT"},
+        "members": [
+            {
+                "name": "identification",
+                "type": "CHOICE",
+                # A CHOICE is tagged explicitly (X.680 31.2.7).
+                "tag": {"number": 0, "kind": "EXPLICIT"},
+                "members": [
+                    {
+                        "name": "syntaxes",
+                        "type": "SEQUENCE",
+                        "tag": implicit(0),
+                        "members": [oid("abstract", 0), oid("transfer", 1)],
+                    },
+                    oid("syntax", 1),
+                    integer("presentation-context-id", 2),
+                    {
+                        "name": "context-negotiation",
+                        "type": "SEQUENCE",
+                        "tag": implicit(3),
+                        "members": [
+                            integer("presentation-context-id", 0),
+                            oid("transfer-syntax", 1),
+                        ],
+                    },
+                    oid("transfer-syntax", 4),
+                    {"name": "fixed", "type": "NULL", "tag": implicit(5)},
+                ],
+            },
+            {"name": "string-value", "type": "OCTET STRING", "tag": implicit(2)},
+        ],
+    }
+
+
+def fixes_identification(with_components):
+    """Whether the inner type constraint of a CHARACTER STRING, as a
+    compiled specification has it, fixes its identification as fixed, so
+    that PER and OER write only its string-value (X.691 31.1, 10.3.15,
+    X.696 28.1, 8.2.1 f): not extensible, and of each of its alternatives,
+    with fixed the alternative of identification, PRESENT or each other
+    ABSENT, in each of those of the identification.
+
+    """
+
+    others = [
+        "syntaxes",
+        "syntax",
+        "presentation-context-id",
+        "context-negotiation",
+        "transfer-syntax",
+    ]
+
+    def is_fixed(alternative):
+        presence = {
+            component["name"]: component.get("presence") for component in alternative
+        }
+
+        return presence.get("fixed") == "PRESENT" or all(
+            presence.get(name) == "ABSENT" for name in others
+        )
+
+    def identification_is_fixed(alternative):
+        for component in alternative:
+            if component["name"] != "identification":
+                continue
+
+            inner = component.get("with-components")
+
+            if inner and None not in inner and all(map(is_fixed, inner)):
+                return True
+
+        return False
+
+    return (
+        bool(with_components)
+        and None not in with_components
+        and all(map(identification_is_fixed, with_components))
+    )
+
+
+def predefined_string(data):
+    """The string-value of a value of a CHARACTER STRING of which the
+    constraints fix the identification as fixed, which is all PER and OER
+    write of it (X.691 31.2, X.696 28.2).
+
+    """
+
+    from . import EncodeError
+
+    if not isinstance(data, dict):
+        raise EncodeError("Expected data of type dict, but got {}.".format(data))
+
+    if data.get("identification") != ("fixed", None):
+        raise EncodeError(
+            "The identification of a CHARACTER STRING is not the one its "
+            "constraints fix, which PER and OER do not write."
+        )
+
+    if "string-value" not in data:
+        raise EncodeError(
+            "Sequence member 'string-value' not found in {}.".format(data)
+        )
+
+    return data["string-value"]
 
 
 def enum_values_as_dict(values):

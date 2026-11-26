@@ -20,6 +20,7 @@ from asnkitrt import syntax
 
 # The resolved dictionaries are not part of the API of asnkitrt, which is
 # released with this plugin.
+from asnkitrt.codecs.compiler import character_string_type_descriptor
 from asnkitrt.syntax.convert import _compiled_to_dict
 
 DEFAULT_CODEC = "ber"
@@ -408,7 +409,7 @@ class Generator:
     def kind_of(self, descriptor: dict[str, Any]) -> str:
         type_name = descriptor["type"]
 
-        if type_name in ("SEQUENCE", "SET"):
+        if type_name in ("SEQUENCE", "SET", "CHARACTER STRING"):
             return "sequence"
 
         if type_name == "CHOICE":
@@ -460,7 +461,7 @@ class Generator:
             # A field of an object class.
             return "Any", "None"
 
-        if type_name in ("SEQUENCE", "SET"):
+        if type_name in ("SEQUENCE", "SET", "CHARACTER STRING"):
             name = self.take(camel(context), "the type in " + context)
             self.sequence(name, descriptor, module_name, None)
 
@@ -540,6 +541,10 @@ class Generator:
         module_name: str,
         type_name: str | None,
     ) -> None:
+        if descriptor["type"] == "CHARACTER STRING":
+            # Its associated type (X.680 44.5), as the runtime has it.
+            descriptor = character_string_type_descriptor()
+
         lines = [
             "@dataclasses.dataclass(kw_only=True)",
             "class {}(_Methods):".format(name),

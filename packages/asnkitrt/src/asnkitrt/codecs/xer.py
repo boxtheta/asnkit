@@ -38,6 +38,24 @@ from . import (
 from .compiler import enum_values_as_dict
 
 
+def element_name_of(type_descriptor):
+    """The name of the elements of a SEQUENCE OF or a SET OF: the one they
+    are given, or else the name of their type, which is SEQUENCE for a
+    CHARACTER STRING, as it is for its associated type (X.680 12.36,
+    Table 4).
+
+    """
+
+    element_type = type_descriptor["element"]["type"]
+
+    if type_descriptor.get("element_name"):
+        return type_descriptor["element_name"]
+    elif element_type == "CHARACTER STRING":
+        return "SEQUENCE"
+
+    return element_type
+
+
 # The names of the control characters in an "xmlcstring", by their code
 # (X.680 12.15.5, Table 3). Tab, line feed and carriage return are
 # written as they are.
@@ -935,9 +953,7 @@ class Compiler(compiler.Compiler):
             compiled = SequenceOf(
                 name,
                 self.compile_type(
-                    type_descriptor.get("element_name") or element["type"],
-                    element,
-                    module_name,
+                    element_name_of(type_descriptor), element, module_name
                 ),
             )
         elif type_name == "SET":
@@ -948,9 +964,7 @@ class Compiler(compiler.Compiler):
             compiled = SetOf(
                 name,
                 self.compile_type(
-                    type_descriptor.get("element_name") or element["type"],
-                    element,
-                    module_name,
+                    element_name_of(type_descriptor), element, module_name
                 ),
             )
         elif type_name == "CHOICE":
@@ -1028,6 +1042,12 @@ class Compiler(compiler.Compiler):
         elif type_name == "EXTERNAL":
             members, _ = self.compile_members(
                 self.external_type_descriptor()["members"], module_name
+            )
+            compiled = Sequence(name, members)
+        elif type_name == "CHARACTER STRING":
+            # Its associated type (X.680 44.5).
+            members, _ = self.compile_members(
+                self.character_string_type_descriptor()["members"], module_name
             )
             compiled = Sequence(name, members)
         elif type_name == "ObjectDescriptor":

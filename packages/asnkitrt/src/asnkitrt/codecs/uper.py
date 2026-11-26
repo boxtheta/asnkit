@@ -23,6 +23,7 @@ from .per import (
     Any,
     AnyDefinedBy,
     Boolean,
+    CharacterString,
     Enumerated,
     GeneralString,
     GraphicString,
@@ -397,6 +398,20 @@ class Compiler(per.Compiler):
                     self.external_type_descriptor()["members"], module_name
                 ),
             )
+        elif type_name == "CHARACTER STRING":
+            # Its associated type, or only its string-value (X.691 31).
+            compiled = CharacterString(
+                name,
+                Sequence(
+                    name,
+                    *self.compile_members(
+                        self.character_string_type_descriptor()["members"],
+                        module_name,
+                    ),
+                ),
+                OctetString(name, None, None, False),
+            )
+            compiled.set_with_components(type_descriptor.get("with-components"))
         elif type_name == "ObjectDescriptor":
             compiled = ObjectDescriptor(name)
         else:

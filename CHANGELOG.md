@@ -117,6 +117,13 @@ security fixes.
   `asnkit-gen-rust-codec` does not support it yet, and refuses a type
   that holds one, or leaves it out with `unsupported=skip`. `asnkitcc
   schema` writes it as its associated type.
+- The runtime for Python encodes and decodes a `CHARACTER STRING` with
+  every codec, as that for Rust does, as a `dict` of `identification`, a
+  `tuple`, and `string-value`, `bytes`. `asnkit-gen-python` makes a data
+  class of it. `tests/vectors` has its vectors.
+- The runtime for the JVM encodes and decodes a `CHARACTER STRING` with
+  BER, DER, JER and XER, as that for Rust does, as a `Value.Map` of
+  `identification`, a `Value.Choice`, and `string-value`, `Value.Bytes`.
 
 ### Changed
 
@@ -464,6 +471,12 @@ security fixes.
   braces, as `DEFAULT { 1 2 3 }`, and a default with a `NULL` in it, as
   `DEFAULT fixed : NULL` of a `CHOICE`, as no default, and the member
   had to be there. Each is the value it is.
+- The runtime for Python took a default of an `OBJECT IDENTIFIER` in
+  braces, as `DEFAULT { 1 2 3 }`, as the list `[1, 2, 3]`, which it
+  decoded too, and not as `"1.2.3"`.
+- The runtime for the JVM took a default of an `OBJECT IDENTIFIER` in
+  braces, and one with a `NULL` in it, as no default, as that for Rust
+  did.
 
 - A REAL of a mantissa, a base and an exponent, as `{ mantissa 1, base
   10, exponent 400 }`, was compared with the bounds of a constraint as a

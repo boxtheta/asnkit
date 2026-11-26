@@ -481,7 +481,7 @@ internal class Xer(
                 return XmlElement.of(name, (value as? Value.ObjectIdentifier ?: encodeError("Expected an OBJECT IDENTIFIER.")).toString())
             is Kind.Str -> return XmlElement.of(name, (value as? Value.Text ?: encodeError("Expected data of type str.")).value)
             is Kind.Enumerated -> element.children.add(XmlElement.of(enumerationName(kind, value)))
-            is Kind.Sequence, is Kind.Set, is Kind.External -> {
+            is Kind.Sequence, is Kind.Set, is Kind.External, is Kind.CharacterString -> {
                 if (value !is Value.Map) encodeError("Expected data of type dict.")
 
                 for (member in kind.mapMembers!!.all) {
@@ -692,7 +692,7 @@ internal class Xer(
                     else -> error("Expected an enumeration value.")
                 }
             }
-            is Kind.Sequence, is Kind.Set, is Kind.External -> {
+            is Kind.Sequence, is Kind.Set, is Kind.External, is Kind.CharacterString -> {
                 val map = LinkedHashMap<String, Value>()
 
                 for (member in kind.mapMembers!!.all) {

@@ -745,7 +745,12 @@ private fun Kind.hasBaseTag(): Boolean = !(this is Kind.Choice || this is Kind.A
 private fun Kind.isPrimitiveOrConstructed(): Boolean = this is Kind.BitString || this is Kind.OctetString || this is Kind.Str
 
 private fun Kind.allowsIndefinite(): Boolean =
-    this is Kind.Sequence || this is Kind.Set || this is Kind.External || this is Kind.SequenceOf || this is Kind.SetOf
+    this is Kind.Sequence ||
+        this is Kind.Set ||
+        this is Kind.External ||
+        this is Kind.CharacterString ||
+        this is Kind.SequenceOf ||
+        this is Kind.SetOf
 
 private class Coder(
     val types: Types,
