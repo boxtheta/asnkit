@@ -705,7 +705,13 @@ impl Compiler {
                 }
             }
 
-            self.parameterization_step_1_type(&mut given, &type_.type_name(), module, 0)?;
+            // As deep as types are given actual parameters in one another.
+            self.parameterization_step_1_type(
+                &mut given,
+                &type_.type_name(),
+                module,
+                taking.depth + 1,
+            )?;
 
             let m = match &given.common.module_name {
                 Some(name) => self.module_index(name).unwrap_or(module),
@@ -1996,7 +2002,14 @@ impl Compiler {
                 qualify_components_of(&mut copy, &name);
             }
 
-            self.take_in_type(&mut copy, parameterized_module, &mut Taking::default())?;
+            // As deep as the type is given actual parameters in one
+            // another, which a type that takes in itself so meets.
+            let mut taking = Taking {
+                depth,
+                ..Taking::default()
+            };
+
+            self.take_in_type(&mut copy, parameterized_module, &mut taking)?;
 
             let tags = self.modules[parameterized_module]
                 .tags

@@ -552,6 +552,23 @@ fn components_of_a_dummy_parameter_takes_in_the_type_given() {
         "{}",
         error_of(types)
     );
+    // A type that takes in itself given other actual parameters, at each
+    // level, which overflowed the stack once what is taken in at the
+    // top was taken in again as the type was given them, meets the limit
+    // of levels.
+    let error = compile(&Input::String(
+        "Foo DEFINITIONS ::= BEGIN\nP {T} ::= SEQUENCE { a T, m SEQUENCE { COMPONENTS OF P \
+         {SEQUENCE OF T} } OPTIONAL }\nX ::= P {INTEGER}\nEND\n"
+            .to_string(),
+    ))
+    .unwrap_err();
+
+    assert!(
+        error.message.contains(
+            "is taken in by COMPONENTS OF with actual parameters more than 64 levels deep"
+        ),
+        "{error}"
+    );
 }
 
 /// Every name in a member taken in by `COMPONENTS OF` from another module
