@@ -113,11 +113,22 @@ impl std::error::Error for Error {}
 /// - `LimitReached`: an object or an object set that meets a limit of
 ///   the compiler (see [`information`]), which says what is therefore
 ///   not checked.
+/// - [`NOT_READ`]: what is valid ASN.1 in an information object, an
+///   object set or a class that the compiler does not read, as a
+///   parameterized object or `EXCEPT` in a set, which is not wrong; it
+///   says what is therefore not checked. It is told once for each
+///   assignment, and once for each module not given that names are
+///   imported from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warning {
     pub kind: String,
     pub message: String,
 }
+
+/// The kind of the warnings of what is valid ASN.1 that the compiler
+/// does not read (see [`Warning`]), which `asnkitcc --quiet` does not
+/// print.
+pub const NOT_READ: &str = information::NOT_READ;
 
 impl fmt::Display for Warning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

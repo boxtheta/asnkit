@@ -169,7 +169,8 @@ tells what each codec reads.
   Annex A, as `TYPE-IDENTIFIER`, and `EXCEPT`, `ALL EXCEPT`, `^` and
   `INTERSECTION` in object sets are read but not resolved:
   `information_objects()` of `asnkit-compiler` tells that they are not,
-  and the compiler says nothing of them.
+  and the compiler warns of each as a `NotRead`, which `--quiet` leaves
+  out.
 
 ## Installation
 
@@ -428,6 +429,19 @@ runtimes do not check table constraints:
 - `UnknownObject`: a member of an object set, or an object setting,
   that names nothing.
 
+And of what is valid ASN.1 that the compiler does not read, which is not
+a fault of the specification, and which `--quiet` leaves out:
+
+- `NotRead`: what in an information object, an object set or a class
+  the compiler does not read, as `EXCEPT` and `^` in object sets,
+  `TYPE-IDENTIFIER` and `ABSTRACT-SYNTAX`, what is imported from a
+  module that is not given, anything parameterized or given actual
+  parameters, information from objects (`e1.&code`), `INSTANCE OF`,
+  `EMBEDDED PDV`, a selection type and an integer too large for 128
+  bits. It says what is therefore not checked, as the `UNIQUE` fields
+  of a set. It is told once for each assignment, and once for each
+  module not given.
+
 And of what meets a limit of the compiler, which a specification made
 to be slow meets, and is therefore not checked:
 
@@ -438,15 +452,10 @@ to be slow meets, and is therefore not checked:
   limits. Of each limit, the first five are told, and then how many
   more there are.
 
-What is valid ASN.1 that the compiler only does not read is not warned
-of: `EXCEPT` and `^` in object sets, the classes `TYPE-IDENTIFIER` and
-`ABSTRACT-SYNTAX`, a class, a type, a value or an object imported from a
-module that is not given, anything parameterized or given actual
-parameters, information from objects (`e1.&code`, X.681 15),
-`INSTANCE OF`, `EMBEDDED PDV`, a selection type, and an integer too
-large for 128 bits. What has one of them is not resolved, and
-`information_objects()` tells why. Anything else that is not a setting
-of its field, as `{ &id 1 junk }`, is warned of. A tagged type, a real
+What is valid ASN.1 that the compiler only does not read is a
+`NotRead`, as above, and is not resolved: `information_objects()` tells
+why. Anything else that is not a setting of its field, as
+`{ &id 1 junk }`, is an `ObjectNotOfSyntax`. A tagged type, a real
 number for a `REAL` field and a string over two lines are read. It
 refuses, as errors, what no runtime could use:
 

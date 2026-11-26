@@ -24,8 +24,10 @@
 //! What could not be resolved is told, for each object and each set, in
 //! its `unresolved`, with a reason and a place: what the compiler does not
 //! support (parameterized classes and objects, `EXCEPT` in object sets,
-//! forms it does not read), what meets one of the limits below, and what
-//! is wrong in the specification, which the compiler also warns of. An
+//! forms it does not read), which the compiler warns of as a `NotRead`,
+//! once for each assignment and once for each module not given, what
+//! meets one of the limits below, and what is wrong in the
+//! specification, which the compiler also warns of. An
 //! object or a set that has an object or a set in it that is not resolved
 //! tells so in a line of its own, which names it, so an object or a set
 //! is resolved if its `unresolved` is empty.
@@ -88,6 +90,9 @@ const VALUE_NOT_OF_TYPE: &str = "ValueNotOfType";
 const MISSING_SETTING: &str = "MissingSetting";
 const UNKNOWN_OBJECT: &str = "UnknownObject";
 const LIMIT_REACHED: &str = "LimitReached";
+/// The kind of the warnings of what is valid ASN.1 that the compiler does
+/// not read, which is not wrong.
+pub(crate) const NOT_READ: &str = "NotRead";
 
 /// How many warnings of each limit are told; of the others, how many.
 const SHOWN: usize = 5;
@@ -665,6 +670,15 @@ impl Limit {
     }
 }
 
+/// What a warning of `NOT_READ` is told once for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Once {
+    /// The assignment it is in, as `object 'o' in module 'M'`.
+    Assignment(String),
+    /// A module that is not given, which names are imported from.
+    Module(String),
+}
+
 /// What a comparison of two objects tells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Answer {
@@ -732,8 +746,10 @@ enum Problem {
     /// The value, as told, is surely not one of the type, for the reason
     /// told after it.
     NotOfType(String, String),
-    /// The compiler can not tell.
+    /// The compiler does not read it, for the reason told.
     Unresolved(String),
+    /// It is imported from the module told, which is not given.
+    Imported(String, String),
 }
 
 /// A value by reference that is defined by itself, through the values
@@ -795,6 +811,8 @@ enum Item {
     /// class, which an object that takes one of them comes after:
     /// module, class.
     Defaults(usize, usize),
+    /// A class, of which only what is told of it is kept: module, class.
+    Class(usize, usize),
 }
 
 struct Builder<'a> {
@@ -830,6 +848,9 @@ struct Builder<'a> {
     /// The limit each warning of `LIMIT_REACHED` tells of, by its
     /// message.
     limits: HashMap<String, Limit>,
+    /// What each warning of `NOT_READ` is told once for, by its message:
+    /// an assignment, or a module that is not given.
+    not_read: HashMap<String, Once>,
     /// What readers tell of the classes, to read objects again.
     reads: ClassReads,
     /// How many type assignments the modules have, in all.
@@ -891,6 +912,7 @@ pub(crate) fn build(
         compared: Cell::new(COMPARED),
         met: Cell::new(None),
         limits: HashMap::new(),
+        not_read: HashMap::new(),
         reads: ClassReads::default(),
         types: modules.iter().map(|module| module.types.len()).sum(),
         compiled: compiler
@@ -933,7 +955,7 @@ pub(crate) fn build(
             Item::Default(m, c, f) => {
                 builder.default(m, c, f)?;
             }
-            Item::Defaults(..) => {}
+            Item::Defaults(..) | Item::Class(..) => {}
         }
     }
 
@@ -944,13 +966,16 @@ pub(crate) fn build(
 
     for (m, module) in modules.iter().enumerate() {
         for (c, class) in module.object_classes.iter().enumerate() {
-            let class = builder.object_class(m, c, class)?;
+            let class = builder.telling(Item::Class(m, c), |builder| {
+                builder.object_class(m, c, class)
+            })?;
 
             names
                 .classes
                 .entry(class.name.clone())
                 .or_insert(classes.len());
             classes.push(class);
+            items.push(Item::Class(m, c));
             items
                 .extend((0..module.object_classes[c].fields.len()).map(|f| Item::Default(m, c, f)));
         }
@@ -981,6 +1006,12 @@ pub(crate) fn build(
     // How many warnings of each limit there are, of which the first
     // are told.
     let mut met: Vec<(Limit, usize)> = Vec::new();
+    // The first warning of `NOT_READ` of each assignment and of each
+    // module not given, and how many more of it there are, which are not
+    // told.
+    let mut first_not_read: HashMap<Once, usize> = HashMap::new();
+    let mut more_not_read: Vec<usize> = Vec::new();
+    let mut not_read_at: Vec<(usize, Once)> = Vec::new();
 
     for item in items {
         for warning in builder.told.remove(&item).unwrap_or_default() {
@@ -988,6 +1019,20 @@ pub(crate) fn build(
             // told once.
             if !told.insert((warning.kind.clone(), warning.message.clone())) {
                 continue;
+            }
+
+            if let Some(once) = builder.not_read.get(&warning.message) {
+                match first_not_read.get(once) {
+                    Some(&at) => {
+                        more_not_read[at] += 1;
+                        continue;
+                    }
+                    None => {
+                        first_not_read.insert(once.clone(), warnings.len());
+                        more_not_read.push(0);
+                        not_read_at.push((warnings.len(), once.clone()));
+                    }
+                }
             }
 
             if let Some(limit) = builder.limits.get(&warning.message) {
@@ -1008,6 +1053,30 @@ pub(crate) fn build(
 
             warnings.push(warning);
         }
+    }
+
+    for ((at, once), more) in not_read_at.into_iter().zip(more_not_read) {
+        if more == 0 {
+            continue;
+        }
+
+        let told = match (once, more) {
+            (Once::Assignment(_), 1) => {
+                " One more thing in it is not read, which is not told.".to_string()
+            }
+            (Once::Assignment(_), _) => {
+                format!(" {more} more things in it are not read, which are not told.")
+            }
+            (Once::Module(module), 1) => format!(
+                " One more name imported from module '{module}' is not read, which is not told."
+            ),
+            (Once::Module(module), _) => format!(
+                " {more} more names imported from module '{module}' are not read, which are not \
+                 told."
+            ),
+        };
+
+        warnings[at].message.push_str(&told);
     }
 
     for (limit, count) in met {
@@ -1412,6 +1481,36 @@ impl<'a> Builder<'a> {
         });
     }
 
+    /// Tells, as a warning of `NOT_READ`, that `subject` is not read, as
+    /// `why`, and so that `follows`, once for the assignment it is in or,
+    /// if `module`, once for that module, which is not given; and gives
+    /// what is not resolved for it, `reason`.
+    fn not_read(
+        &mut self,
+        subject: &str,
+        why: &str,
+        follows: &str,
+        module: Option<&str>,
+        reason: String,
+        context: &Context,
+    ) -> Unresolved {
+        self.warn(
+            NOT_READ,
+            format!("{subject} is not read: {why}; {follows}"),
+            context,
+        );
+
+        let message = self.warnings.last().unwrap().message.clone();
+        let once = match module {
+            Some(module) => Once::Module(module.to_string()),
+            None => Once::Assignment(context.root.clone()),
+        };
+
+        self.not_read.insert(message, once);
+
+        self.unresolved(reason, context)
+    }
+
     /// Tells that what `context` is of meets `limit`, and so that
     /// `unchecked`, as a warning of its own kind, and gives what is not
     /// resolved for it, `reason`.
@@ -1730,6 +1829,7 @@ impl<'a> Builder<'a> {
                     _ => {}
                 }
             }
+            Item::Class(..) => {}
             Item::Defaults(m, c) => names.extend(
                 self.infos[m][c]
                     .object_defaults
@@ -1885,7 +1985,9 @@ impl<'a> Builder<'a> {
 
                 format!("{}.{}", class.name, class.fields[f].name)
             }
-            Item::Defaults(m, c) => self.modules[m].object_classes[c].name.clone(),
+            Item::Defaults(m, c) | Item::Class(m, c) => {
+                self.modules[m].object_classes[c].name.clone()
+            }
         };
         // The objects and sets on the way, which are what is written.
         let names: Vec<String> = way
@@ -1930,8 +2032,9 @@ impl<'a> Builder<'a> {
                     class.fields[f].location.or(class.location),
                 )
             }
-            // Not in an exact order, which alone tells of a cycle.
-            Item::Defaults(m, c) => (
+            // Not in an exact order, which alone tells of a cycle, and
+            // not in any order.
+            Item::Defaults(m, c) | Item::Class(m, c) => (
                 "The defaults of class",
                 "refer to themselves",
                 m,
@@ -1961,10 +2064,25 @@ impl<'a> Builder<'a> {
         let parameterized = self.is_parameterized((m, c));
 
         if parameterized {
-            unresolved.push(Unresolved {
-                reason: "it is parameterized, which is not supported".to_string(),
-                place: self.place(class.location),
+            let context = Context::new(Context {
+                module: m,
+                location: class.location,
+                owner: format!(
+                    "class '{}' in module '{}'",
+                    class.name, self.modules[m].name
+                ),
+                root: String::new(),
             });
+            let why = "it is parameterized, which is not supported";
+
+            unresolved.push(self.not_read(
+                &capitalize(&context.owner),
+                why,
+                "its fields, its objects and its sets are not resolved or checked",
+                None,
+                why.to_string(),
+                &context,
+            ));
         }
 
         for (f, field) in class.fields.iter().enumerate() {
@@ -2123,12 +2241,22 @@ impl<'a> Builder<'a> {
                     .find_class(m, &assignment.class_name)
                     .map(|found| self.class_name(found))
                     .unwrap_or_else(|| Name::new(&modules[m].name, &assignment.class_name));
+                let unresolved = self.telling(Item::Object(m, o), |builder| {
+                    builder.not_read(
+                        &capitalize(&context.owner),
+                        &reason,
+                        "it is not resolved, and what has it is not checked for it",
+                        None,
+                        reason.clone(),
+                        &context,
+                    )
+                });
                 let object = Object {
                     name: Some(name),
                     place: self.place(assignment.location),
                     class,
                     settings: Arc::new([]),
-                    unresolved: vec![self.unresolved(reason, &context)],
+                    unresolved: vec![unresolved],
                     class_at: None,
                 };
 
@@ -2160,12 +2288,37 @@ impl<'a> Builder<'a> {
 
         match self.find(module, name, Section::Class) {
             Found::At(m, c) => Ok((m, c)),
-            Found::Elsewhere(from) => not_found(format!(
-                "its class '{name}' is imported from module '{from}', which is not given"
-            )),
-            Found::Nowhere if is_builtin_class(name) => not_found(format!(
-                "its class '{name}' is one of X.681 Annex A, which is not supported"
-            )),
+            Found::Elsewhere(from) => {
+                let why = format!(
+                    "its class '{name}' is imported from module '{from}', which is not given"
+                );
+
+                self.not_read(
+                    &capitalize(&context.owner),
+                    &why,
+                    "it is not resolved or checked, nor is what else is of a class from that module",
+                    Some(&from),
+                    String::new(),
+                    context,
+                );
+
+                not_found(why)
+            }
+            Found::Nowhere if is_builtin_class(name) => {
+                let why =
+                    format!("its class '{name}' is one of X.681 Annex A, which is not supported");
+
+                self.not_read(
+                    &capitalize(&context.owner),
+                    &why,
+                    "it is not resolved or checked",
+                    None,
+                    String::new(),
+                    context,
+                );
+
+                not_found(why)
+            }
             Found::Nowhere => {
                 let subject = capitalize(&context.owner);
 
@@ -2221,13 +2374,20 @@ impl<'a> Builder<'a> {
         let subject = capitalize(&context.owner);
 
         if self.is_parameterized((m, c)) {
-            object.unresolved.push(self.unresolved(
-                format!(
-                    "its class '{}' is parameterized, which is not supported",
-                    class.name
-                ),
+            let why = format!(
+                "its class '{}' is parameterized, which is not supported",
+                class.name
+            );
+            let unresolved = self.not_read(
+                &subject,
+                &why,
+                "it is not resolved, and what has it is not checked for it",
+                None,
+                why.clone(),
                 context,
-            ));
+            );
+
+            object.unresolved.push(unresolved);
 
             return Ok((object, meta));
         }
@@ -2302,9 +2462,17 @@ impl<'a> Builder<'a> {
                 return Ok((object, meta));
             }
             _ => {
-                object
-                    .unresolved
-                    .push(self.unresolved("it is not read".to_string(), context));
+                let unresolved = self.not_read(
+                    &subject,
+                    "it is in a form the compiler does not read, as a name given actual \
+                     parameters",
+                    "it is not resolved, and what has it is not checked for it",
+                    None,
+                    "it is not read".to_string(),
+                    context,
+                );
+
+                object.unresolved.push(unresolved);
 
                 return Ok((object, meta));
             }
@@ -2607,6 +2775,26 @@ impl<'a> Builder<'a> {
 
             Ok((Setting::Unresolved(value.clone()), meta))
         };
+        // What is valid and the compiler does not read, which it tells.
+        let skipped = |builder: &mut Self,
+                       problems: &mut Vec<Unresolved>,
+                       why: &str,
+                       module: Option<&str>,
+                       reason: String| {
+            builder.not_read(
+                subject,
+                why,
+                "it is not resolved, and its object is not checked for it",
+                module,
+                String::new(),
+                context,
+            );
+
+            unresolved(builder, problems, reason)
+        };
+        const FORM: &str = "it is in a form the compiler does not read: information from \
+                            objects, INSTANCE OF, EMBEDDED PDV, a selection type or a name given \
+                            actual parameters";
         let wrong_kind = |builder: &mut Self, problems: &mut Vec<Unresolved>, what: &str| {
             let expected = match field.kind() {
                 FieldKind::Type => "a type",
@@ -2662,7 +2850,7 @@ impl<'a> Builder<'a> {
                 | ast::Value::PlusInfinity
                 | ast::Value::MinusInfinity
                 | ast::Value::NotANumber => wrong_kind(self, problems, "a value"),
-                _ => unresolved(self, problems, "it is not read".to_string()),
+                _ => skipped(self, problems, FORM, None, "it is not read".to_string()),
             },
             FieldKind::Value => {
                 let raw = match value {
@@ -2680,7 +2868,15 @@ impl<'a> Builder<'a> {
                             "TRUE" => Raw::Bool(true),
                             "FALSE" => Raw::Bool(false),
                             "NULL" => Raw::Null,
-                            _ => return unresolved(self, problems, "it is not read".to_string()),
+                            _ => {
+                                return skipped(
+                                    self,
+                                    problems,
+                                    FORM,
+                                    None,
+                                    "it is not read".to_string(),
+                                );
+                            }
                         }
                     }
                     ast::Value::Type(_) => return wrong_kind(self, problems, "a type"),
@@ -2705,7 +2901,12 @@ impl<'a> Builder<'a> {
 
                         unresolved(self, problems, format!("it is {value}, which {why}"))
                     }
-                    Err(Problem::Unresolved(why)) => unresolved(self, problems, why),
+                    Err(Problem::Unresolved(why)) => {
+                        skipped(self, problems, &why, None, why.clone())
+                    }
+                    Err(Problem::Imported(why, from)) => {
+                        skipped(self, problems, &why, Some(&from), why.clone())
+                    }
                 }
             }
             FieldKind::Object => {
@@ -2772,7 +2973,7 @@ impl<'a> Builder<'a> {
                     ast::Value::Number(_) | ast::Value::Bool(_) | ast::Value::Str(_) => {
                         wrong_kind(self, problems, "a value")
                     }
-                    _ => unresolved(self, problems, "it is not read".to_string()),
+                    _ => skipped(self, problems, FORM, None, "it is not read".to_string()),
                 }
             }
             FieldKind::ObjectSet => {
@@ -2808,7 +3009,7 @@ impl<'a> Builder<'a> {
                     ast::Value::Number(_) | ast::Value::Bool(_) | ast::Value::Str(_) => {
                         wrong_kind(self, problems, "a value")
                     }
-                    _ => unresolved(self, problems, "it is not read".to_string()),
+                    _ => skipped(self, problems, FORM, None, "it is not read".to_string()),
                 }
             }
         };
@@ -2903,11 +3104,21 @@ impl<'a> Builder<'a> {
 
                 Ok((Setting::Object(id), self.meta[id.0].key))
             }
-            Found::Elsewhere(from) => unresolved(
-                self,
-                problems,
-                format!("object '{name}' is imported from module '{from}', which is not given"),
-            ),
+            Found::Elsewhere(from) => {
+                let why =
+                    format!("object '{name}' is imported from module '{from}', which is not given");
+
+                self.not_read(
+                    subject,
+                    &why,
+                    "it is not resolved, and its object is not checked for it",
+                    Some(&from),
+                    String::new(),
+                    context,
+                );
+
+                unresolved(self, problems, why)
+            }
             Found::Nowhere => {
                 let others = [
                     Section::ObjectSet,
@@ -3010,11 +3221,21 @@ impl<'a> Builder<'a> {
                     Setting::Type(TypeSetting::Reference(reference))
                 }
             }
-            Found::Elsewhere(from) => unresolved(
-                self,
-                problems,
-                format!("type '{name}' is imported from module '{from}', which is not given"),
-            ),
+            Found::Elsewhere(from) => {
+                let why =
+                    format!("type '{name}' is imported from module '{from}', which is not given");
+
+                self.not_read(
+                    subject,
+                    &why,
+                    "it is not resolved, and its object is not checked for it",
+                    Some(&from),
+                    String::new(),
+                    context,
+                );
+
+                unresolved(self, problems, why)
+            }
             Found::Nowhere => {
                 let module = match &type_.common.module_name {
                     Some(module) => format!(" in module '{module}'"),
@@ -3515,9 +3736,12 @@ impl<'a> Builder<'a> {
                     module = found;
                 }
                 Found::Elsewhere(from) => {
-                    return Err(Problem::Unresolved(format!(
-                        "value '{name}' is imported from module '{from}', which is not given"
-                    )));
+                    return Err(Problem::Imported(
+                        format!(
+                            "value '{name}' is imported from module '{from}', which is not given"
+                        ),
+                        from,
+                    ));
                 }
                 Found::Nowhere => {
                     let problem = match &*simple {
@@ -3539,7 +3763,11 @@ impl<'a> Builder<'a> {
         }
 
         let result = match (&*simple, raw) {
-            (_, Raw::Other(ast::Value::UnsupportedValue)) => not_read(),
+            (_, Raw::Other(ast::Value::UnsupportedValue)) => Err(Problem::Unresolved(
+                "it is in a form the compiler does not read: information from objects or a name \
+                 given actual parameters"
+                    .to_string(),
+            )),
             (Simple::Boolean, Raw::Bool(value)) => Ok(SettingValue::Boolean(value)),
             (Simple::Integer { constraints, .. }, Raw::Int(Some(number))) => constraints
                 .iter()
@@ -3752,7 +3980,16 @@ impl<'a> Builder<'a> {
                     class,
                     objects: Vec::new(),
                     extensible: false,
-                    unresolved: vec![self.unresolved(reason, &context)],
+                    unresolved: vec![self.telling(Item::ObjectSet(m, s), |builder| {
+                        builder.not_read(
+                            &capitalize(&context.owner),
+                            &reason,
+                            "its objects are not resolved, and its UNIQUE fields are not checked",
+                            None,
+                            reason.clone(),
+                            &context,
+                        )
+                    })],
                 };
 
                 (set, SetMeta::default())
@@ -3803,13 +4040,20 @@ impl<'a> Builder<'a> {
         };
 
         if self.is_parameterized(class) {
-            set.unresolved.push(self.unresolved(
-                format!(
-                    "its class '{}' is parameterized, which is not supported",
-                    set.class.name
-                ),
+            let why = format!(
+                "its class '{}' is parameterized, which is not supported",
+                set.class.name
+            );
+            let unresolved = self.not_read(
+                &capitalize(&context.owner),
+                &why,
+                "its objects are not resolved, and its UNIQUE fields are not checked",
+                None,
+                why.clone(),
                 context,
-            ));
+            );
+
+            set.unresolved.push(unresolved);
 
             return Ok((set, meta));
         }
@@ -3839,17 +4083,34 @@ impl<'a> Builder<'a> {
 
                     self.add(&mut set, &mut members_of, id, context);
                 }
-                ast::Value::UnsupportedValue => set.unresolved.push(
-                    self.unresolved(
-                        "it has EXCEPT, ALL EXCEPT, ^, INTERSECTION, objects of objects or a set \
-                     given actual parameters, which are not supported"
-                            .to_string(),
+                ast::Value::UnsupportedValue => {
+                    let why = "it has EXCEPT, ALL EXCEPT, ^, INTERSECTION, objects of objects or \
+                               a set given actual parameters, which are not supported";
+                    let unresolved = self.not_read(
+                        &capitalize(&context.owner),
+                        why,
+                        "those members are not followed, and its UNIQUE fields are checked \
+                         among its other objects only",
+                        None,
+                        why.to_string(),
                         context,
-                    ),
-                ),
-                _ => set
-                    .unresolved
-                    .push(self.unresolved("a member of it is not read".to_string(), context)),
+                    );
+
+                    set.unresolved.push(unresolved);
+                }
+                _ => {
+                    let unresolved = self.not_read(
+                        &capitalize(&context.owner),
+                        "a member of it is in a form the compiler does not read",
+                        "that member is not followed, and its UNIQUE fields are checked among \
+                         its other objects only",
+                        None,
+                        "a member of it is not read".to_string(),
+                        context,
+                    );
+
+                    set.unresolved.push(unresolved);
+                }
             }
         }
 
@@ -4011,10 +4272,18 @@ impl<'a> Builder<'a> {
         }
 
         if let Some(from) = elsewhere {
-            set.unresolved.push(self.unresolved(
-                format!("'{name}' is imported from module '{from}', which is not given"),
+            let why = format!("'{name}' is imported from module '{from}', which is not given");
+            let unresolved = self.not_read(
+                &subject,
+                &why,
+                "it is not followed, and the UNIQUE fields of the set are checked among its \
+                 other objects only",
+                Some(&from),
+                why.clone(),
                 context,
-            ));
+            );
+
+            set.unresolved.push(unresolved);
 
             return Ok(());
         }

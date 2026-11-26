@@ -104,6 +104,23 @@ fn told(input: &Input) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What the warnings of what the compiler does not read are of, as
+/// `Object 'o' in module 'M' is not read`, where there is no warning of
+/// another kind.
+fn not_read_of(input: &Input) -> Vec<String> {
+    let warnings = warnings_of(input);
+
+    assert!(
+        warnings.iter().all(|warning| warning.kind == "NotRead"),
+        "{warnings:?}"
+    );
+
+    warnings
+        .iter()
+        .map(|warning| warning.message.split(": ").next().unwrap().to_string())
+        .collect()
+}
+
 fn error_of(input: &Input) -> Error {
     let error = compile(input).unwrap_err();
 
@@ -327,6 +344,20 @@ fn objects_in_objects_and_sets_in_sets_are_resolved() {
                 "ObjectNotOfSyntax",
                 "Object 'op9' in module 'M' does not follow the syntax of its class 'OP', at \
                  line 15, column 1."
+            ),
+            (
+                "NotRead",
+                "Object set 'Ops3' in module 'M' is not read: it has EXCEPT, ALL EXCEPT, ^, \
+                 INTERSECTION, objects of objects or a set given actual parameters, which are \
+                 not supported; those members are not followed, and its UNIQUE fields are \
+                 checked among its other objects only, at line 19, column 1."
+            ),
+            (
+                "NotRead",
+                "Object set 'Ops4' in module 'M' is not read: it has EXCEPT, ALL EXCEPT, ^, \
+                 INTERSECTION, objects of objects or a set given actual parameters, which are \
+                 not supported; those members are not followed, and its UNIQUE fields are \
+                 checked among its other objects only, at line 20, column 1."
             ),
         ]
         .map(|(kind, message)| (kind.to_string(), message.to_string()))
@@ -922,23 +953,27 @@ fn values_are_followed_and_converted_by_the_types_of_their_fields() {
 }
 
 #[test]
-fn what_the_compiler_does_not_support_is_not_resolved_and_not_told() {
-    for (body, reason) in [
+fn what_the_compiler_does_not_support_is_not_resolved_and_told_once() {
+    let cases: Vec<(&str, &str, &[&str])> = vec![
         (
             "o TYPE-IDENTIFIER ::= { INTEGER IDENTIFIED BY { 1 2 } }",
             "its class 'TYPE-IDENTIFIER' is one of X.681 Annex A, which is not supported",
+            &["Object 'o' in module 'M' is not read"],
         ),
         (
             "IMPORTS OTHER FROM Elsewhere;\no OTHER ::= { CODE 1 }",
             "its class 'OTHER' is imported from module 'Elsewhere', which is not given",
+            &["Object 'o' in module 'M' is not read"],
         ),
         (
             "IMPORTS T FROM Elsewhere;\nC ::= CLASS { &T }\no C ::= { &T T }",
             "setting '&T': type 'T' is imported from module 'Elsewhere', which is not given",
+            &["Setting '&T' of object 'o' in module 'M' is not read"],
         ),
         (
             "C ::= CLASS { &id INTEGER }\no C ::= { &id { 1 2 } }",
             "setting '&id': its value is not read",
+            &["Setting '&id' of object 'o' in module 'M' is not read"],
         ),
         // Parameterized classes and objects, and objects of them, whose
         // names may be dummy parameters (X.683 8).
@@ -946,26 +981,40 @@ fn what_the_compiler_does_not_support_is_not_resolved_and_not_told() {
             "PC {T} ::= CLASS { &id INTEGER, &Type DEFAULT T } WITH SYNTAX { ID &id [TYPE &Type] }\n\
              T ::= INTEGER\no PC {BOOLEAN} ::= { ID 1 }",
             "its class 'PC' is given with actual parameters, which is not supported",
+            &[
+                "Class 'PC' in module 'M' is not read",
+                "Object 'o' in module 'M' is not read",
+            ],
         ),
         (
             "PC {T} ::= CLASS { &id INTEGER, &Type DEFAULT T } WITH SYNTAX { ID &id [TYPE &Type] }\n\
              o PC ::= { ID 1 }",
             "its class 'PC' is parameterized, which is not supported",
+            &[
+                "Class 'PC' in module 'M' is not read",
+                "Object 'o' in module 'M' is not read",
+            ],
         ),
         (
             "C ::= CLASS { &id INTEGER, &Type OPTIONAL } WITH SYNTAX { ID &id [TYPE &Type] }\n\
              o {INTEGER: x, T} C ::= { ID x TYPE T }",
             "it is parameterized, which is not supported",
+            &["Object 'o' in module 'M' is not read"],
         ),
         (
             "C ::= CLASS { &id INTEGER, &next C OPTIONAL } WITH SYNTAX { ID &id [NEXT &next] }\n\
              o {C: p} C ::= { ID 1 NEXT p }\np C ::= { ID 2 NEXT o }",
             "it is parameterized, which is not supported",
+            &["Object 'o' in module 'M' is not read"],
         ),
-    ] {
+    ];
+
+    for (body, reason, told) in cases {
         let input = module(body);
 
-        assert!(warnings_of(&input).is_empty(), "{body}");
+        // Told once, of the object, and of its class too if that is
+        // parameterized.
+        assert_eq!(not_read_of(&input), *told, "{body}");
 
         let view = information_objects(&input).unwrap();
 
@@ -981,7 +1030,16 @@ fn what_the_compiler_does_not_support_is_not_resolved_and_not_told() {
          a C ::= { ID 1 P { ID 2 } }\nUses C ::= { q | a }",
     );
 
-    assert!(warnings_of(&input).is_empty(), "{:?}", warnings_of(&input));
+    // Each once, and not what has them, as Uses.
+    assert_eq!(
+        not_read_of(&input),
+        [
+            "Class 'PC' in module 'M' is not read",
+            "Object 'q' in module 'M' is not read",
+            "The object of setting '&p' of object 'a' in module 'M' is not read",
+            "Object set 'P' in module 'M' is not read",
+        ]
+    );
 
     let view = information_objects(&input).unwrap();
     let class = view.class("M", "PC").unwrap();
@@ -1013,7 +1071,10 @@ fn what_the_compiler_does_not_support_is_not_resolved_and_not_told() {
          T C ::= { a INTERSECTION a, ... }\nU C ::= { a | ALL EXCEPT a }\nV C ::= { a EXCEPT a }",
     );
 
-    assert!(warnings_of(&input).is_empty());
+    assert_eq!(
+        not_read_of(&input),
+        ["S", "T", "U", "V"].map(|name| format!("Object set '{name}' in module 'M' is not read"))
+    );
 
     let view = information_objects(&input).unwrap();
 
@@ -1378,7 +1439,7 @@ fn names_are_found_through_a_chain_of_imports() {
 }
 
 #[test]
-fn settings_the_compiler_does_not_read_are_not_resolved_and_not_told() {
+fn settings_the_compiler_does_not_read_are_not_resolved_and_told() {
     // Information from objects (X.681 15), INSTANCE OF, EMBEDDED PDV and
     // a selection type, in objects that follow the syntax of their class.
     // A type nested deeper than the parser reads meets a limit of the
@@ -1397,8 +1458,28 @@ fn settings_the_compiler_does_not_read_are_not_resolved_and_not_told() {
     );
     let (warnings, view) =
         on_large_stack(move || (warnings_of(&input), information_objects(&input).unwrap()));
+    let told: Vec<&str> = warnings
+        .iter()
+        .map(|warning| {
+            assert_eq!(warning.kind, "NotRead", "{warning:?}");
 
-    assert!(warnings.is_empty(), "{warnings:?}");
+            warning.message.split(": ").next().unwrap()
+        })
+        .collect();
+
+    // Each told once, as what the compiler does not read.
+    assert_eq!(
+        told,
+        ["o1", "o2", "o3", "o4", "o5", "o7", "o8"].map(|name| {
+            let field = match name {
+                "o2" => "&code",
+                "o8" => "&err",
+                _ => "&Arg",
+            };
+
+            format!("Setting '{field}' of object '{name}' in module 'M' is not read")
+        })
+    );
 
     for (name, field) in [
         ("o1", "&Arg"),
@@ -1705,7 +1786,7 @@ fn what_is_plainly_not_a_setting_is_told() {
 /// warned of, and is not resolved in the view, with a reason; what is
 /// ordinary is read.
 #[test]
-fn what_the_compiler_only_does_not_read_is_not_told_and_what_is_ordinary_is_read() {
+fn what_the_compiler_only_does_not_read_is_told_as_such_and_what_is_ordinary_is_read() {
     let input = string(
         "M0 DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nEXPORTS ALL;\n\
          C ::= CLASS { &id INTEGER UNIQUE, &T OPTIONAL, &o C OPTIONAL, &r REAL OPTIONAL, \
@@ -1727,7 +1808,21 @@ fn what_the_compiler_only_does_not_read_is_not_told_and_what_is_ordinary_is_read
          s C ::= { ID 7 S \"a\n   b\" }\nEND\n",
     );
 
-    assert!(warnings_of(&input).is_empty(), "{:?}", warnings_of(&input));
+    assert_eq!(
+        not_read_of(&input),
+        [
+            "Class 'PC' in module 'M0' is not read",
+            "Object 'po' in module 'M0' is not read",
+            "Setting '&o' of object 'b2' in module 'M' is not read",
+            "Setting '&id' of object 'e2' in module 'M' is not read",
+            "Setting '&id' of object 'big' in module 'M' is not read",
+            "Object 'ti' in module 'M' is not read",
+            "Object 'e' in module 'M' is not read",
+            "Object 'p1' in module 'M' is not read",
+            "Object set 'Ex' in module 'M' is not read",
+            "Object set 'In' in module 'M' is not read",
+        ]
+    );
 
     let view = information_objects(&input).unwrap();
 
@@ -1771,7 +1866,10 @@ fn a_setting_skipped_is_tried_to_end_at_each_word_of_the_syntax() {
          a C ::= { TYPE INSTANCE OF EXT OF 2 }",
     );
 
-    assert!(warnings_of(&input).is_empty(), "{:?}", warnings_of(&input));
+    assert_eq!(
+        not_read_of(&input),
+        ["Setting '&T' of object 'a' in module 'M' is not read"]
+    );
 
     let view = information_objects(&input).unwrap();
     let a = view.object("M", "a").unwrap();
@@ -1824,5 +1922,68 @@ fn the_members_of_a_set_in_another_order_are_not_surely_different() {
         error_of(&input)
             .message
             .contains("has objects 'w1' and 'w2'")
+    );
+}
+
+/// What the compiler does not read is told as such, once for each
+/// assignment and once for each module not given that names are
+/// imported from, with how many more there are, and not again for what
+/// has it in it; a warning that something is wrong is told beside it.
+#[test]
+fn what_is_not_read_is_told_once_for_each_assignment_and_each_module_not_given() {
+    let input = module(
+        "IMPORTS EXT, ext, T FROM Missing;\n\
+         C ::= CLASS { &id INTEGER UNIQUE, &T OPTIONAL, &o C OPTIONAL } \
+         WITH SYNTAX { ID &id [TYPE &T] [O &o] }\n\
+         e1 EXT ::= { whatever 1 }\ne2 EXT ::= { whatever 2 }\n\
+         a C ::= { ID 1 TYPE T O ext }\n\
+         b C ::= { ID e1.&id O { ID x.&id } }\n\
+         All C ::= { a | b | { ID 2 TYPE INSTANCE OF X } }\n\
+         Ex C ::= { All EXCEPT a }\n\
+         w C ::= { ID \"text\" }",
+    );
+    let warnings = warnings_of(&input);
+    let told: Vec<(&str, &str)> = warnings
+        .iter()
+        .map(|warning| (warning.kind.as_str(), warning.message.as_str()))
+        .collect();
+
+    assert_eq!(
+        told,
+        [
+            (
+                "NotRead",
+                "Object 'e1' in module 'M' is not read: its class 'EXT' is imported from module \
+                 'Missing', which is not given; it is not resolved or checked, nor is what else \
+                 is of a class from that module, at line 4, column 1. 3 more names imported from \
+                 module 'Missing' are not read, which are not told."
+            ),
+            (
+                "NotRead",
+                "Setting '&id' of object 'b' in module 'M' is not read: it is in a form the \
+                 compiler does not read: information from objects or a name given actual \
+                 parameters; it is not resolved, and its object is not checked for it, at line \
+                 7, column 1. One more thing in it is not read, which is not told."
+            ),
+            (
+                "ValueNotOfType",
+                "Setting '&id' of object 'w' in module 'M' is \"text\", which is not a value of \
+                 INTEGER, at line 10, column 1."
+            ),
+            (
+                "NotRead",
+                "Setting '&T' of an object in object set 'All' in module 'M' is not read: it is \
+                 in a form the compiler does not read: information from objects, INSTANCE OF, \
+                 EMBEDDED PDV, a selection type or a name given actual parameters; it is not \
+                 resolved, and its object is not checked for it, at line 8, column 1."
+            ),
+            (
+                "NotRead",
+                "Object set 'Ex' in module 'M' is not read: it has EXCEPT, ALL EXCEPT, ^, \
+                 INTERSECTION, objects of objects or a set given actual parameters, which are not \
+                 supported; those members are not followed, and its UNIQUE fields are checked \
+                 among its other objects only, at line 9, column 1."
+            ),
+        ]
     );
 }

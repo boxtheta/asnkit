@@ -591,7 +591,7 @@ fn a_setting_skipped_with_many_words_of_the_syntax_in_it_is_tried_a_few_times() 
 fn parameters_of_objects_sets_and_classes_given_anywhere_are_not_resolved() {
     // Dummy parameters and actual parameters in each place a class, an
     // object or a set is named, which the compiler reads and does not
-    // resolve, and says nothing of.
+    // resolve, and tells once for each assignment.
     let input = module(
         "C ::= CLASS { &id INTEGER UNIQUE, &o C OPTIONAL, &S C OPTIONAL } WITH SYNTAX { ID &id [O &o] [S &S] }\n\
          PC{T} ::= CLASS { &id INTEGER UNIQUE, &V OPTIONAL } WITH SYNTAX { ID &id [V &V] }\n\
@@ -602,6 +602,26 @@ fn parameters_of_objects_sets_and_classes_given_anywhere_are_not_resolved() {
     let warnings = compile_to_asni_with_warnings(&input, &CompileOptions::default())
         .unwrap()
         .warnings;
+    let told: Vec<&str> = warnings
+        .iter()
+        .map(|warning| {
+            assert_eq!(warning.kind, "NotRead", "{warning:?}");
 
-    assert!(warnings.is_empty(), "{warnings:?}");
+            warning.message.split(": ").next().unwrap()
+        })
+        .collect();
+
+    // Each assignment once, and not what has it.
+    assert_eq!(
+        told,
+        [
+            "Class 'PC' in module 'Foo' is not read",
+            "Object 'po' in module 'Foo' is not read",
+            "Object 'p' in module 'Foo' is not read",
+            "Setting '&o' of object 'b' in module 'Foo' is not read",
+            "Object set 'PSet' in module 'Foo' is not read",
+            "Object set 'Ps' in module 'Foo' is not read",
+            "Object set 'B' in module 'Foo' is not read",
+        ]
+    );
 }

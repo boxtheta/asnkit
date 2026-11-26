@@ -305,8 +305,10 @@ fn the_places_tried_as_the_end_of_a_setting_are_told_when_spent() {
         compiled(input)
     };
     let (warnings, view) = object(10);
+    let kinds: Vec<&str> = warnings.iter().map(|w| w.kind.as_str()).collect();
 
-    assert!(warnings.is_empty(), "{warnings:?}");
+    // Read, but for the setting, which the compiler does not read.
+    assert_eq!(kinds, ["NotRead"], "{warnings:?}");
     assert!(view.object("M", "a").unwrap().given("&id").is_some());
 
     let (warnings, view) = object(20);

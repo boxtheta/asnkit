@@ -53,8 +53,8 @@ security fixes.
   settings the compiler does not read; only a setting in a form the
   compiler knows it does not read is skipped, and anything else that is
   not a setting of its field is an `ObjectNotOfSyntax`. What is valid
-  ASN.1 that the compiler only does not read is not warned of: `EXCEPT`
-  and `^` in object sets, `TYPE-IDENTIFIER` and `ABSTRACT-SYNTAX`, what
+  ASN.1 that the compiler only does not read is a `NotRead` (see below):
+  `EXCEPT` and `^` in object sets, `TYPE-IDENTIFIER` and `ABSTRACT-SYNTAX`, what
   is imported from a module that is not given, anything parameterized
   or given actual parameters, whose names may be dummy parameters,
   information from objects (X.681 15), `INSTANCE OF`, `EMBEDDED PDV`, a
@@ -64,6 +64,17 @@ security fixes.
   field and a string over two lines are read; an object in place with
   a tagged type in an object set and a tagged `DEFAULT` of a type field
   were syntax errors.
+- `NotRead`, a warning of what is valid ASN.1 in an information object,
+  an object set or a class that the compiler does not read, which is
+  not a fault of the specification: it tells what is not read, where,
+  in what form, and what is therefore not checked, as the `UNIQUE`
+  fields of a set. It is told once for each assignment, with how many
+  more there are in it, and once for each module not given that names
+  are imported from; what has such an object or set in it is not told
+  of again. `asnkit_compiler::NOT_READ` is its kind.
+- `asnkitcc --quiet`, with `compile`, `generate` and `schema`, leaves
+  out the warnings of `NotRead`; errors and the other warnings are still
+  printed. The library gives all the warnings.
 - `LimitReached`, a warning of an object or an object set that meets a
   limit of the compiler, which names the limit and what is therefore not
   checked; the view tells it is not resolved. The limits are five:

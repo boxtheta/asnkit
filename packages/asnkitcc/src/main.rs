@@ -22,10 +22,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: asnkitcc {compile,parse} [-v] [-o OUTPUT] [-e ENCODING] FILE [FILE ...]\n       asnkitcc generate --plugin NAME [--plugin-opt KEY=VALUE ...] [-v] [-o FOLDER] [-e ENCODING] FILE [FILE ...]
+const USAGE: &str = "usage: asnkitcc compile [-v] [--quiet] [-o OUTPUT] [-e ENCODING] FILE [FILE ...]
+       asnkitcc parse [-v] [-o OUTPUT] [-e ENCODING] FILE [FILE ...]
+       asnkitcc generate --plugin NAME [--plugin-opt KEY=VALUE ...] [-v] [--quiet] [-o FOLDER] [-e ENCODING] FILE [FILE ...]
        asnkitcc convert -t [MODULE.]TYPE [--from CODEC] [--to CODEC] [-i INPUT] [-o OUTPUT] [--input-hex] [--output-hex]
        [--indent N] [--lenient] [-v] [-e ENCODING] {FILE.asni | FILE.asn [FILE.asn ...]}
-       asnkitcc schema [--format FORMAT] [-t [MODULE.]TYPE ...] [--skip-unsupported] [-o OUTPUT] [-v] [-e ENCODING]
+       asnkitcc schema [--format FORMAT] [-t [MODULE.]TYPE ...] [--skip-unsupported] [-o OUTPUT] [-v] [--quiet] [-e ENCODING]
        {FILE.asni | FILE.asn [FILE.asn ...]}
        asnkitcc {-h,--help,help}
        asnkitcc {-V,--version,version}
@@ -37,6 +39,8 @@ input is read from standard input and the output written to standard output when
 schema writes a JSON Schema of JER (--format json-schema), or an XML Schema (--format xsd) or a
 DTD (--format dtd) of XER, of the types or of those given with -t, told by the extension of the
 output (.json, .xsd or .dtd) without --format. What a schema can not tell, as an ANY, is an error, or left out with --skip-unsupported.
+--quiet leaves out, with compile, generate and schema, the warnings of what is valid ASN.1 that the
+compiler does not read (NotRead); the others, and errors, are printed.
 --version tells the versions of asnkitcc and of the plugins found where programs are.";
 
 /// The options of what `.asni` files no longer have: a nonce, a
@@ -61,6 +65,8 @@ struct Arguments {
     command: String,
     output: Option<PathBuf>,
     verbose: bool,
+    /// Whether warnings of what the compiler does not read are left out.
+    quiet: bool,
     encoding: String,
     plugin: Option<String>,
     plugin_options: Vec<String>,
@@ -98,6 +104,7 @@ fn parse_arguments(arguments: &[String]) -> Result<Request, String> {
         command,
         output: None,
         verbose: false,
+        quiet: false,
         encoding: "utf-8".to_string(),
         plugin: None,
         plugin_options: Vec::new(),
@@ -128,6 +135,7 @@ fn parse_arguments(arguments: &[String]) -> Result<Request, String> {
             "-h" | "--help" => return Ok(Request::Help),
             "-V" | "--version" => return Ok(Request::Version),
             "-v" | "--verbose" => parsed.verbose = true,
+            "--quiet" => parsed.quiet = true,
             "--any-defined-by" => parsed
                 .any_defined_by
                 .push(PathBuf::from(value("--any-defined-by")?)),
@@ -186,6 +194,10 @@ fn parse_arguments(arguments: &[String]) -> Result<Request, String> {
         && !matches!(parsed.command.as_str(), "compile" | "generate" | "schema")
     {
         return Err("error: --any-defined-by is for compile, generate and schema.".into());
+    }
+
+    if parsed.quiet && !matches!(parsed.command.as_str(), "compile" | "generate" | "schema") {
+        return Err("error: --quiet is for compile, generate and schema.".into());
     }
 
     let converting = parsed.from.is_some()
@@ -308,6 +320,11 @@ fn compile(input: &Input, arguments: &Arguments) -> Result<Compiled, String> {
         .map_err(|error| format!("error: {}", error.message))?;
 
     for warning in &compiled.warnings {
+        // What is valid and not read, which is not wrong.
+        if arguments.quiet && warning.kind == asnkit_compiler::NOT_READ {
+            continue;
+        }
+
         eprintln!("warning: {}", warning.message);
     }
 
