@@ -1185,6 +1185,121 @@ fn a_real_number_with_an_exponent_and_no_fraction_is_read() {
     );
 }
 
+/// The default of `S.a` as compiled, where it is `default`, of a REAL.
+fn real_default(default: &str) -> Result<serde_json::Value, String> {
+    let nodes = compile(&module(&format!(
+        "S ::= SEQUENCE {{ a REAL DEFAULT {default} }}"
+    )))
+    .map_err(|error| error.message)?;
+
+    Ok(nodes[1][1][2][1][2][1][1][4].clone())
+}
+
+/// A real number is read as X.680 12.9 tells it is written, sentence by
+/// sentence, and a number as 12.8 tells. The pass that refuses a zero
+/// before other digits took the exponent of `1.e+05` for a number, `05`,
+/// as it took `1.e` for a name, and refused it, where `1.e05` compiled.
+#[test]
+fn a_real_number_is_read_as_x680_12_9_tells() {
+    for (written, expected) in [
+        // "an integer part that is a series of one or more digits, and
+        // optionally a decimal point (.)"
+        ("5", (5.0, false)),
+        ("12", (12.0, false)),
+        ("1.", (1.0, true)),
+        // "The decimal point can optionally be followed by a fractional
+        // part which is one or more digits."
+        ("1.5", (1.5, true)),
+        ("2.0625", (2.0625, true)),
+        // "The integer part, decimal point or fractional part (whichever
+        // is last present) can optionally be followed by an e or E and an
+        // optionally-signed exponent which is one or more digits", any
+        // digits, with zeros first or not.
+        ("1e5", (100000.0, true)),
+        ("1.e5", (100000.0, true)),
+        ("1.e+05", (100000.0, true)),
+        ("1.e05", (100000.0, true)),
+        ("1.E-05", (0.00001, true)),
+        ("1e05", (100000.0, true)),
+        ("1.5e-007", (0.00000015, true)),
+        ("2.5E+3", (2500.0, true)),
+        // "The leading digit of the "realnumber" shall not be zero unless
+        // it is either the only digit or is immediately followed by a
+        // decimal point followed by a fractional part of which at least
+        // one digit is not zero."
+        ("0", (0.0, false)),
+        ("0.5", (0.5, true)),
+        ("0.05", (0.05, true)),
+        ("0.0001e3", (0.1, true)),
+    ] {
+        // The number, and whether it is a real number, which an integer
+        // is not, whatever its digits.
+        let compiled = real_default(written).unwrap();
+
+        assert_eq!(
+            (compiled.as_f64().unwrap(), compiled.is_f64()),
+            expected,
+            "{written}"
+        );
+    }
+
+    // The leading digit zero, but alone or before a decimal point.
+    for (written, number) in [
+        ("01.5", "01"),
+        ("00.5", "00"),
+        ("007e1", "007"),
+        ("012E+5", "012"),
+    ] {
+        let error = real_default(written).unwrap_err();
+
+        assert!(
+            error.starts_with(&format!(
+                "The number '{number}' has a zero before its other digits, which the integer \
+                 part of a real number does not have (X.680 12.9)"
+            )),
+            "{written}: {error}"
+        );
+    }
+
+    // "A "number" shall consist of one or more digits. The first digit
+    // shall not be zero unless the "number" is a single digit." (12.8)
+    for (written, number) in [("INTEGER DEFAULT 007", "007"), ("INTEGER (0..05)", "05")] {
+        let error = compile(&module(&format!("S ::= SEQUENCE {{ a {written} }}"))).unwrap_err();
+
+        assert!(
+            error.message.starts_with(&format!(
+                "The number '{number}' has a zero before its other digits, which a number does \
+                 not have (X.680 12.8)"
+            )),
+            "{written}: {error}"
+        );
+    }
+
+    compiles("S ::= SEQUENCE { a INTEGER (0..10) DEFAULT 0, b INTEGER (1..2) DEFAULT 1 }");
+}
+
+/// A zero written as a real number of an integer part `0` is taken, as
+/// a deliberate deviation from X.680 12.9, which refuses it: its leading
+/// digit is zero, and it is neither the only digit nor followed by a
+/// decimal point and a fraction with a digit that is not zero. They
+/// compiled before zeros before other digits were refused, and still do,
+/// to what they compiled to: a zero is no other number.
+#[test]
+fn zero_written_as_a_real_number_is_taken_against_x680_12_9() {
+    for written in [
+        "0.0", "0.00", "0.00e1", "0e0", "0.e5", "0.0e5", "0.", "0E-3",
+    ] {
+        assert_eq!(
+            real_default(written).unwrap().to_string(),
+            "0.0",
+            "{written}"
+        );
+    }
+
+    assert_eq!(real_default("-0.0").unwrap().to_string(), "-0.0");
+    compiles("x REAL ::= 0.0\ny REAL ::= -0.0\nz REAL ::= 0e0\nT ::= REAL (0.0..1.0)");
+}
+
 /// A single value of an ENUMERATED in a constraint is an item of it, by
 /// its name, as `E (a | b)`, as a value of it is anywhere (X.680 20.10,
 /// 51.2): it was looked up as a value of the module, and refused when

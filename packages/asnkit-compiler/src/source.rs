@@ -116,10 +116,32 @@ pub fn ignore_comments(string: &str) -> Result<(String, Vec<PragmaComment>), Com
 
 /// The first number with a zero before its other digits, as `007`, which
 /// a number does not have (X.680 12.8), nor the integer part of a real
-/// number (12.9), with its offset, in a text without comments. Strings,
-/// bit strings and hexadecimal strings, names, the fraction of a real
-/// number and its exponent are not numbers.
-pub fn number_with_zeros(text: &str) -> Option<(usize, &str)> {
+/// number (12.9), with its offset and whether it is the integer part of a
+/// real number, in a text without comments. Strings, bit strings and
+/// hexadecimal strings and names are not numbers.
+///
+/// A number is read as X.680 12.9 tells a "realnumber" is written, and
+/// as the parser reads one (`grammar::real_number()`): an integer part of
+/// one or more digits, then a decimal point, not that of `..`, with a
+/// fraction of none or more digits, then `e` or `E`, a sign or none and
+/// an exponent of one or more digits. 12.9 restricts only the leading
+/// digit: the fraction and the exponent may have any digits, as `0.05`,
+/// `1.e+05` and `1.5e-007`.
+///
+/// It is done on the text, before it is parsed, as the numbers of a
+/// specification are read by more than one reader, the parser, the reader
+/// of values read again from their text and the reader of objects, and
+/// each number is met here once, whichever reads it.
+///
+/// A deliberate deviation from 12.9: the leading digit of a real number
+/// "shall not be zero unless it is either the only digit or is
+/// immediately followed by a decimal point followed by a fractional part
+/// of which at least one digit is not zero", which refuses `0.0`, `0.00`,
+/// `0e0`, `0.e5` and `0.00e1`. Such ways of writing zero, of an integer
+/// part `0`, are taken, as they were before the check of leading zeros:
+/// a zero is no other number. An integer part of more than one digit
+/// with a zero first, as `00.0` or `01.5`, is refused.
+pub fn number_with_zeros(text: &str) -> Option<(usize, &str, bool)> {
     let bytes = text.as_bytes();
     let digits = |from: usize| {
         from + bytes[from..]
@@ -147,26 +169,32 @@ pub fn number_with_zeros(text: &str) -> Option<(usize, &str)> {
                     .count();
             }
             b if b.is_ascii_digit() => {
-                let end = digits(at);
+                let begin = at;
+                let integer = digits(at);
+                let mut real = false;
 
-                if bytes[at] == b'0' && end - at > 1 {
-                    return Some((at, &text[at..end]));
-                }
+                at = integer;
 
-                at = end;
-
-                // A fraction, and an exponent, of any digits.
-                if bytes.get(at) == Some(&b'.') && bytes.get(at + 1).is_some_and(u8::is_ascii_digit)
-                {
+                // A decimal point, and a fraction of any digits.
+                if bytes.get(at) == Some(&b'.') && bytes.get(at + 1) != Some(&b'.') {
+                    real = true;
                     at = digits(at + 1);
                 }
 
+                // An exponent, optionally signed, of any digits.
                 if matches!(bytes.get(at), Some(b'e' | b'E')) {
                     let sign = usize::from(matches!(bytes.get(at + 1), Some(b'+' | b'-')));
 
                     if bytes.get(at + 1 + sign).is_some_and(u8::is_ascii_digit) {
+                        real = true;
                         at = digits(at + 1 + sign);
                     }
+                }
+
+                // The leading digit is zero only as the only digit of the
+                // integer part.
+                if bytes[begin] == b'0' && integer - begin > 1 {
+                    return Some((begin, &text[begin..integer], real));
                 }
             }
             _ => at += 1,

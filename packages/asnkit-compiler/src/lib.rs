@@ -368,12 +368,16 @@ fn parse_tree_here(input: &Input) -> Result<(ast::SyntaxTree, Option<Vec<String>
         }
     };
 
-    if let Some((offset, number)) = source::number_with_zeros(&stripped) {
+    if let Some((offset, number, real)) = source::number_with_zeros(&stripped) {
         let (source, line, column, _) = locator.locate_error(offset);
+        let (what, clause) = match real {
+            true => ("the integer part of a real number does", "X.680 12.9"),
+            false => ("a number does", "X.680 12.8"),
+        };
 
         return Err(parse_error(format!(
-            "The number '{number}' has a zero before its other digits, which a number does not \
-             have (X.680 12.8), {}at line {line}, column {column}.",
+            "The number '{number}' has a zero before its other digits, which {what} not have \
+             ({clause}), {}at line {line}, column {column}.",
             where_(source)
         )));
     }

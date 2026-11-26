@@ -276,8 +276,13 @@ security fixes.
   constraint, and the integer part of a real number with one, as
   `01.5`, are a `ParseError` that says so (X.680 12.8, 12.9), where they
   were taken as `int()` of Python takes them: `[00] INTEGER` was
-  `[0] INTEGER`. A fraction and an exponent may have them, as `0.05`
-  and `1.5e05`. No specification of the tests and the examples has one.
+  `[0] INTEGER`. A fraction and an exponent may have them, as `0.05`,
+  `1.5e05` and `1.e+05`. No specification of the tests and the examples
+  has one. A zero written as a real number with an integer part `0`,
+  as `0.0`, `-0.0`, `0.00e1` or `0e0`, which 12.9 refuses, as its
+  leading digit is zero and neither alone nor followed by a fraction
+  with a digit that is not zero, is taken, on purpose, as it was: the
+  README of `asnkit-compiler` tells this deviation.
 - Two members of a `SEQUENCE` or a `SET` with one name, with those of
   `COMPONENTS OF`, of groups and after the extension marker, and two
   alternatives of a `CHOICE` with one name, in a type assignment, a type

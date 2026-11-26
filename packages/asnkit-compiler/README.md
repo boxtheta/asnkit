@@ -97,6 +97,16 @@ crash:
   of 'T' in module 'M' is 9223372036854775808, beyond what asnkit holds
   the numbers of items in, from -2^63 to 2^63 - 1`.
 
+The compiler departs from X.680 (02/2021) on purpose in one place. A
+real number whose leading digit is zero is, by 12.9, that zero alone,
+or followed by a decimal point and a fraction with a digit that is not
+zero. A zero written otherwise with an integer part `0`, as `0.0`,
+`-0.0`, `0.00`, `0.00e1` or `0e0`, is taken as the zero it is, as it
+was before zeros before other digits were refused: it is no other
+number. An integer part with a zero
+before its other digits, as `01.5` or `00.0`, is refused as 12.9 says,
+and so is a number with one, as `007`, as 12.8 says.
+
 What meets a limit is not resolved, with a reason that says so, and the
 compiler warns of it with a `LimitReached`, which tells what is
 therefore not checked. Of the warnings of one limit, the first five are

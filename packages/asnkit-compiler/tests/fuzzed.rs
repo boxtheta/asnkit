@@ -36,7 +36,6 @@ fn numbers_with_zeros_before_them_are_an_error() {
         ("A ::= INTEGER (00..5)", "00"),
         ("A ::= INTEGER (0..05)", "05"),
         ("A ::= OCTET STRING (SIZE (01))", "01"),
-        ("x REAL ::= 01.5", "01"),
         ("x REAL ::= { mantissa 01, base 2, exponent 0 }", "01"),
     ] {
         let error = compile(&module(zeros)).unwrap_err();
@@ -51,6 +50,18 @@ fn numbers_with_zeros_before_them_are_an_error() {
             error.message
         );
     }
+
+    // Nor the integer part of a real number (12.9).
+    let error = compile(&module("x REAL ::= 01.5")).unwrap_err();
+
+    assert!(
+        error.message.starts_with(
+            "The number '01' has a zero before its other digits, which the integer part of a \
+             real number does not have (X.680 12.9), at line 2, column "
+        ),
+        "{}",
+        error.message
+    );
 
     // Zero alone, a fraction, an exponent, a string and a comment may.
     compile(&module(
