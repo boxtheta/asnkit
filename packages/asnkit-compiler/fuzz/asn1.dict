@@ -159,3 +159,8 @@
 "{ S | o, ... }"
 "&O { o }"
 "DEFAULT {"
+"INSTANCE OF"
+"EMBEDDED PDV"
+"[1]"
+"{C:x}"
+"{INTEGER}"

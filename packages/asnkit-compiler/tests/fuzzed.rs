@@ -6,7 +6,9 @@
 //! which it panicked, ran out of stack or had no end, which are to be an
 //! error or compiled.
 
-use asnkit_compiler::{Input, compile, compile_to_asni};
+use asnkit_compiler::{
+    CompileOptions, Input, compile, compile_to_asni, compile_to_asni_with_warnings,
+};
 
 fn module(types: &str) -> Input {
     Input::String(format!(
@@ -552,4 +554,54 @@ fn objects_and_sets_named_twice_are_followed_once() {
             &types[..80]
         );
     }
+}
+
+#[test]
+fn a_setting_skipped_with_many_words_of_the_syntax_in_it_is_tried_a_few_times() {
+    // A setting the reader skips, with 10 000 words of the syntax after
+    // it, in objects in place nested in one another: each is tried to
+    // end at a few of them, and not at each, which would try the rest
+    // of the object again for each.
+    let words = "OF ".repeat(10_000);
+    let nested = "{ TYPE EMBEDDED PDV OF 1 SUB ".repeat(8)
+        + &format!("{{ TYPE EMBEDDED PDV {words}OF 2 }}")
+        + &" }".repeat(8);
+    let input = module(&format!(
+        "C ::= CLASS {{ &T, &id INTEGER, &sub C OPTIONAL }} WITH SYNTAX {{ TYPE &T OF &id [SUB &sub] }}\n\
+         a C ::= {nested}"
+    ));
+    let started = std::time::Instant::now();
+    let compiled = on_main_stack(move || {
+        compile_to_asni_with_warnings(&input, &CompileOptions::default()).map(|c| c.warnings)
+    });
+
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+
+    let warnings = compiled.unwrap();
+
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.kind == "LimitReached"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn parameters_of_objects_sets_and_classes_given_anywhere_are_not_resolved() {
+    // Dummy parameters and actual parameters in each place a class, an
+    // object or a set is named, which the compiler reads and does not
+    // resolve, and says nothing of.
+    let input = module(
+        "C ::= CLASS { &id INTEGER UNIQUE, &o C OPTIONAL, &S C OPTIONAL } WITH SYNTAX { ID &id [O &o] [S &S] }\n\
+         PC{T} ::= CLASS { &id INTEGER UNIQUE, &V OPTIONAL } WITH SYNTAX { ID &id [V &V] }\n\
+         po{C:x} C ::= { ID 1 O x }\nPSet{C:x} C ::= { x | { ID 9 } }\nplain C ::= { ID 5 }\n\
+         p PC{INTEGER} ::= { BAD }\nPs PC{INTEGER} ::= { p | { BAD } }\n\
+         b C ::= { ID 2 O po{plain} S { PSet{plain} | plain } }\nB C ::= { b | po{plain} }",
+    );
+    let warnings = compile_to_asni_with_warnings(&input, &CompileOptions::default())
+        .unwrap()
+        .warnings;
+
+    assert!(warnings.is_empty(), "{warnings:?}");
 }

@@ -73,6 +73,24 @@ OBJECTS = (
     "C ::= CLASS { &id INTEGER UNIQUE } WITH SYNTAX { ID &id }\n"
     "a C ::= { ID 1 }\nS C ::= { a | { ID 1 } | { ID 2 } }\nT C ::= { S EXCEPT a }\n"
     "U C ::= { ALL EXCEPT a }\nV C ::= { S ^ T }",
+    # Tagged type settings, settings the reader skips, which may end at
+    # a word of the syntax, a string over lines and a real number.
+    "C ::= CLASS { &T, &id INTEGER UNIQUE, &T2 DEFAULT [2] BOOLEAN } WITH SYNTAX { TYPE &T OF &id }\n"
+    "a C ::= { TYPE [1] SEQUENCE OF INTEGER OF 2 }\nb C ::= { TYPE INSTANCE OF X OF 3 }\n"
+    "c C ::= { TYPE EMBEDDED PDV OF OF OF 4 }\nS C ::= { { TYPE [1] INTEGER OF 5 } | a }",
+    "C ::= CLASS { &id INTEGER, &s IA5String OPTIONAL, &r REAL OPTIONAL, &v INTEGER OPTIONAL } "
+    "WITH SYNTAX { ID &id [S &s] [R &r] [V &v] }\n"
+    'a C ::= { ID 1 S "a\n  b" R 1.5 }\nb C ::= { ID 2 V e.&id }\nc C ::= { ID 3 V p{a} }',
+    # Parameterized classes, objects and sets, and classes given actual
+    # parameters.
+    "C ::= CLASS { &id INTEGER UNIQUE, &o C OPTIONAL } WITH SYNTAX { ID &id [O &o] }\n"
+    "PC{T} ::= CLASS { &id INTEGER UNIQUE, &V T OPTIONAL }\npo{C:x} C ::= { ID 1 O x }\n"
+    "PSet{C:x} C ::= { x | { ID 9 } }\np PC{INTEGER} ::= { &id 1 }\nq PC{INTEGER} ::= { BAD }\n"
+    "Ps PC{INTEGER} ::= { p | q }",
+    # The same members of a SET in another order.
+    "C ::= CLASS { &id INTEGER UNIQUE, &T } WITH SYNTAX { ID &id TYPE &T }\n"
+    "a C ::= { ID 1 TYPE SET { a INTEGER, b BOOLEAN } }\n"
+    "b C ::= { ID 1 TYPE SET { b BOOLEAN, a INTEGER } }\nS C ::= { a | b }",
 )
 
 
@@ -115,6 +133,18 @@ def diamonds():
     yield (
         "C ::= CLASS { &id INTEGER, &next C OPTIONAL }\no0 C ::= { &id 0 }\n"
         + "".join(f"o{n} C ::= {{ &id {n}, &next o{n - 1} }}\n" for n in range(1, 200))
+    )
+    # A class of many defaults and many objects that take them, all with
+    # the same UNIQUE value, which hold each default once and are
+    # compared by the settings they give.
+    yield (
+        "C ::= CLASS { &id INTEGER UNIQUE, &T"
+        + "".join(f", &f{n} INTEGER DEFAULT 1" for n in range(200))
+        + " }\n"
+        + "".join(f"o{n} C ::= {{ &id 1, &T INTEGER (0..{n}) }}\n" for n in range(200))
+        + "S C ::= { "
+        + " | ".join(f"o{n}" for n in range(200))
+        + " }"
     )
 
 

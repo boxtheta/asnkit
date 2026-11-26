@@ -422,7 +422,10 @@ fn objects_in_objects_and_sets_in_sets_are_resolved() {
         assert!(ops.objects.is_empty());
         assert_eq!(
             reasons(&ops.unresolved),
-            ["it has EXCEPT, ALL EXCEPT, ^ or INTERSECTION, which are not supported"]
+            [
+                "it has EXCEPT, ALL EXCEPT, ^, INTERSECTION, objects of objects or a set given actual \
+             parameters, which are not supported"
+            ]
         );
     }
 }
@@ -1021,7 +1024,10 @@ fn what_the_compiler_does_not_support_is_not_resolved_and_not_told() {
 
         assert_eq!(
             reasons(&set.unresolved),
-            ["it has EXCEPT, ALL EXCEPT, ^ or INTERSECTION, which are not supported"],
+            [
+                "it has EXCEPT, ALL EXCEPT, ^, INTERSECTION, objects of objects or a set given actual \
+             parameters, which are not supported"
+            ],
             "{name}"
         );
     }

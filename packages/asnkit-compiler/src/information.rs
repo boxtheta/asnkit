@@ -3841,7 +3841,8 @@ impl<'a> Builder<'a> {
                 }
                 ast::Value::UnsupportedValue => set.unresolved.push(
                     self.unresolved(
-                        "it has EXCEPT, ALL EXCEPT, ^ or INTERSECTION, which are not supported"
+                        "it has EXCEPT, ALL EXCEPT, ^, INTERSECTION, objects of objects or a set \
+                     given actual parameters, which are not supported"
                             .to_string(),
                         context,
                     ),

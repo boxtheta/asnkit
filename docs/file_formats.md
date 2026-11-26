@@ -487,8 +487,9 @@ file with a field of another type than told here.
 
 - A member of the `members` of an `ObjectSetAssignment` or an
   `ObjectSet` that has `EXCEPT`, `ALL EXCEPT`, `^` or `INTERSECTION`
-  in it is an `UnsupportedValue`, as the compiler does not support
-  them.
+  in it, that is objects of objects, as `o.&Errors` (X.681 15), or a
+  name given actual parameters, as `Set{o}`, is an `UnsupportedValue`,
+  as the compiler does not support them.
 
 - Names are not followed, defaults of classes are not applied, and a
   value is not checked against its type: `CODE 1.5` for an `INTEGER`

@@ -103,7 +103,9 @@ security fixes.
   read, where `EXCEPT` was a syntax error and `^` and `INTERSECTION`
   were read as a union. The syntax tree has such a member as an
   `UnsupportedValue`, and `information_objects()` tells that the set is
-  not resolved.
+  not resolved. So are a member that is objects of objects, as
+  `o.&Errors`, and one given actual parameters, as `Set{o}`, which
+  were syntax errors.
 - `.asnst`: a value setting of an object, and the value `DEFAULT` of a
   field of a class, are read with the type of the field, as a value of
   that type is in a value assignment, once the class is known: `TRUE`

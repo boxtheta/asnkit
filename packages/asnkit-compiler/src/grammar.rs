@@ -3466,6 +3466,26 @@ fn object_set_element(i: &mut Input) -> R<Value> {
             identifier(i)?.0
         };
 
+        // A name given actual parameters, as `Set{o}`, and objects of
+        // objects, as `o.&Errors` (X.681 15), which are not supported.
+        if peek_char(i) == Some('{') {
+            commit(actual_parameters(i))?;
+
+            return Ok(Value::UnsupportedValue);
+        }
+
+        if i.starts_with(".&") {
+            i.next_token();
+            commit(field_reference(i))?;
+
+            while i.starts_with(".&") {
+                i.next_token();
+                commit(field_reference(i))?;
+            }
+
+            return Ok(Value::UnsupportedValue);
+        }
+
         return Ok(Value::Str(name));
     }
 
