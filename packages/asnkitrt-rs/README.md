@@ -158,6 +158,24 @@ twice, one of two alternatives of a `CHOICE` given, and the text in the
 element of a `NULL`, as `<fixed>x</fixed>`. A `data-value-descriptor`
 of a `CHARACTER STRING` is refused.
 
+Other known limits, each of which a decoder takes in and none of which
+makes a wrong value of one that is right:
+
+- GSER is asnkit's own form, for debug output, and not the text of RFC
+  3641: it is written as a value assignment, `name Type ::= ...`, and a
+  value of a `CHOICE` as `identifier : value`, with the spaces RFC 3641
+  3.12 does not have.
+- BER takes a subidentifier of an `OBJECT IDENTIFIER` that starts with
+  the octet `80` and an `INTEGER` not in the fewest octets, which X.690
+  8.19.2 and 8.3.2 do not allow; DER refuses them.
+- PER, UPER and OER take octets after the encoding of a value, and leave
+  them out.
+- An arc of an `OBJECT IDENTIFIER` written with a leading zero in JER and
+  XER, as `1.2.03`, is taken as `1.2.3`; the runtime for Python keeps
+  the text as it is.
+- A value is decoded 128 levels deep at most, as in the runtime for the
+  JVM; the runtime for Python goes as deep as its recursion limit.
+
 Not supported: `ANY` in JER and XER, which need its type, and the
 type `EMBEDDED PDV`. The `SIZE` of a `CHARACTER STRING` counts the
 characters of its character abstract syntax, which the runtime does not

@@ -36,6 +36,20 @@ Known limits:
   specification, those visible to PER (X.691 10.3); a value outside the
   root of one with an extension marker is taken, of every type (X.680
   52.1), and nothing of an inner type constraint with one is checked.
+- GSER is asnkit's own form, for debug output, and not the text of RFC
+  3641: it is written as a value assignment, ``name Type ::= ...``, and
+  a value of a ``CHOICE`` as ``identifier : value``, with the spaces RFC
+  3641 3.12 does not have.
+- BER takes a subidentifier of an ``OBJECT IDENTIFIER`` that starts with
+  the octet ``80`` and an ``INTEGER`` not in the fewest octets, which
+  X.690 8.19.2 and 8.3.2 do not allow; DER refuses them.
+- PER, UPER and OER take octets after the encoding of a value, and leave
+  them out.
+- An arc of an ``OBJECT IDENTIFIER`` written with a leading zero in JER
+  and XER, as ``1.2.03``, is taken, and kept as it is written, where the
+  runtime for Rust takes it as ``1.2.3``.
+- A value is decoded as deep as the recursion limit of Python lets it;
+  the runtimes for Rust and the JVM decode 128 levels at most.
 
 The runtime reads version 2 ``.asni`` files. Recompile version 1 files
 from their ASN.1 sources. A file whose CRC-32 does not match is
