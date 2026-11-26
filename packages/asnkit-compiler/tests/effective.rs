@@ -329,23 +329,29 @@ fn a_character_string_is_constrained_as_its_associated_type() {
 #[test]
 fn syntaxes_constrained_to_values_is_refused() {
     // PER and OER leave out the identification of a CHARACTER STRING of
-    // which the syntaxes are one value (X.691 31.1, X.696 28.1), which a
-    // compiled specification can not tell yet.
+    // which the syntaxes are one value, or which is fixed (X.691 31.1,
+    // X.696 28.1), which a compiled specification can not tell of values
+    // the parser does not read, in braces in a constraint.
     for constraint in [
-        "syntaxes ({ abstract { 1 2 }, transfer { 1 3 } })",
-        "syntaxes (WITH COMPONENTS { abstract ({ 1 2 }), transfer ({ 1 3 }) })",
+        "(WITH COMPONENTS { syntaxes ({ abstract { 1 2 }, transfer { 1 3 } }) })",
+        "(WITH COMPONENTS { syntaxes (WITH COMPONENTS { abstract ({ 1 2 }), transfer ({ 1 3 }) \
+         }) })",
+        "(WITH COMPONENTS { syntaxes (WITH COMPONENTS { abstract (id-as), transfer (id-as) }) })",
+        "(fixed : NULL)",
+        "(syntaxes : { abstract { 1 2 }, transfer { 1 3 } })",
     ] {
         let text = format!(
-            "Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nA ::= CHARACTER STRING (WITH COMPONENTS \
-             {{ identification (WITH COMPONENTS {{ {constraint} }}) }})\nEND\n"
+            "Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nid-as OBJECT IDENTIFIER ::= {{ 1 2 }}\nA \
+             ::= CHARACTER STRING (WITH COMPONENTS {{ identification {constraint} }})\nEND\n"
         );
         let error = compile(&Input::String(text)).unwrap_err();
 
         assert!(
             error.message.starts_with(
-                "The syntaxes of a CHARACTER STRING are constrained to values, which the compiler \
-                 does not write yet: PER and OER would encode the identification it leaves out \
-                 (X.691 31.1, X.696 28.1), a limit of asnkit, in type 'A'"
+                "The identification of a CHARACTER STRING is constrained to a value, or its \
+                 syntaxes to values, which the compiler does not write yet: PER and OER would \
+                 encode the identification they leave out (X.691 31.1, X.696 28.1), a limit of \
+                 asnkit, in type 'A'"
             ),
             "{}",
             error.message

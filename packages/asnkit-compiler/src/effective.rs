@@ -914,9 +914,10 @@ impl Compiler {
             })
         {
             return Err(
-                "The syntaxes of a CHARACTER STRING are constrained to values, which the \
-                        compiler does not write yet: PER and OER would encode the identification \
-                        it leaves out (X.691 31.1, X.696 28.1), a limit of asnkit"
+                "The identification of a CHARACTER STRING is constrained to a value, or its \
+                 syntaxes to values, which the compiler does not write yet: PER and OER would \
+                 encode the identification they leave out (X.691 31.1, X.696 28.1), a limit of \
+                 asnkit"
                     .to_string(),
             );
         }
@@ -1367,8 +1368,10 @@ fn constraint_values(
 }
 
 /// Whether constraints of the `identification` of a CHARACTER STRING
-/// constrain the value of its `syntaxes`: a single value of it, or any
-/// constraint of `syntaxes` in its WITH COMPONENTS but its presence.
+/// may make it one value, or its `syntaxes` one value: a single value of
+/// it or a contained subtype, of which the parser does not read a value
+/// in braces, or any constraint of `syntaxes` in its WITH COMPONENTS but
+/// its presence.
 fn constrains_syntaxes(constraints: &[Constraint]) -> bool {
     fn of_set(set: &ElementSet) -> bool {
         match set {

@@ -100,10 +100,12 @@ security fixes.
   `data-value-descriptor`, which is always absent. Its `SIZE` counts
   characters of its character abstract syntax (51.5.4), which the
   compiler does not know: it is not written, and a value of a type
-  with one is told as a `NotRead`. Constraints that make `syntaxes` of
-  its `identification` one value are an error, a limit of asnkit, as
-  PER and OER leave out an `identification` so constrained (X.691 31.1,
-  X.696 28.1), which an `.asni` file can not tell yet.
+  with one is told as a `NotRead`. A single value of its
+  `identification`, as `identification (fixed : NULL)`, and a
+  constraint of the value of its `syntaxes` are an error, a limit of
+  asnkit, as PER and OER leave out an `identification` so constrained
+  (X.691 31.1, X.696 28.1), which an `.asni` file can not tell yet, and
+  of which the parser does not read a value in braces.
 - The runtime for Rust, and so those for C, C++ and WebAssembly,
   encode and decode a `CHARACTER STRING` with every codec, as a value of
   its associated type, a map of `identification`, a choice, and
