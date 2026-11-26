@@ -201,6 +201,9 @@ impl Value {
 /// by the parser has `Source::default()`.
 #[derive(Debug, Clone, Default)]
 pub struct Source {
+    /// Of a member taken in by `COMPONENTS OF` from another module, that
+    /// module, in which the names in it are looked up (X.680 25.5).
+    pub(crate) module: Option<usize>,
     /// Where it is: the name of a field of a class, the brace that opens
     /// the members of an object set, a value in braces.
     pub(crate) offset: Option<usize>,

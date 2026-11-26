@@ -481,6 +481,71 @@ fn components_of_takes_in_the_members_of_the_type_it_names_where_it_is() {
     );
 }
 
+/// Every name in a member taken in by `COMPONENTS OF` from another module
+/// is looked up in the module it is written in (X.680 25.5): its default,
+/// the tag of its type and the named number its default names, which were
+/// looked up in the module that takes it in, and compiled to 111 and [111]
+/// where the module of the member has 5, in silence; the type and the
+/// bound, which were right. And a type given as an actual parameter of a
+/// type of another module taken in, as `COMPONENTS OF P {L}`, is looked up
+/// where it is given, where it was looked up in the module of `P`.
+#[test]
+fn names_of_members_taken_in_from_another_module_are_looked_up_there() {
+    use asnkitrt::container::Checks;
+    use asnkitrt::runtime::{Options, Specification};
+    use asnkitrt::types::Codec;
+
+    let input = Input::String(
+        "M1 DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nIMPORTS A, P FROM M2;\nv INTEGER ::= 111\n\
+         T ::= BOOLEAN\nL ::= INTEGER\nS ::= SEQUENCE { COMPONENTS OF A }\n\
+         N ::= SEQUENCE { m SEQUENCE { COMPONENTS OF A } }\n\
+         Q ::= SEQUENCE { m SEQUENCE { COMPONENTS OF P {L}, q BOOLEAN } }\nEND\n\
+         M2 DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nv INTEGER ::= 5\nT ::= INTEGER\nL ::= BOOLEAN\n\
+         A ::= SEQUENCE { a INTEGER DEFAULT v, f INTEGER (0..v) DEFAULT v, t T OPTIONAL, \
+         g [v] INTEGER OPTIONAL, n INTEGER { x(v) } DEFAULT x }\nP {X} ::= SEQUENCE { t X }\nEND\n"
+            .to_string(),
+    );
+    let asni = asnkit_compiler::compile_to_asni(&input).unwrap();
+    let spec =
+        Specification::from_asni(&asni, &Checks::default(), Options::new(Codec::Der)).unwrap();
+    let json = |value: &asnkitrt::value::Value| format!("{value:?}");
+
+    // At the top of a type, and in a type in a type.
+    for (name, data) in [
+        ("S", [0x30, 0x00].as_slice()),
+        ("N", &[0x30, 0x02, 0xa0, 0x00]),
+    ] {
+        let decoded = json(&spec.decode_in("M1", name, data).unwrap());
+
+        assert!(
+            decoded.matches("Integer(5)").count() == 3 && !decoded.contains("111"),
+            "{name}: {decoded}"
+        );
+    }
+
+    // The tag [5] of g, and t an INTEGER.
+    let nodes = compile(&input).unwrap().to_string();
+
+    assert!(
+        nodes.contains(r#"[4,"g",[12,null,[5,5,null,"IMPLICIT"]"#),
+        "{nodes}"
+    );
+
+    // t of P {L} is the INTEGER L of M1.
+    let value = asnkitrt::value::Value::Map(vec![(
+        "m".into(),
+        asnkitrt::value::Value::Map(vec![
+            ("t".into(), asnkitrt::value::Value::Integer(5)),
+            ("q".into(), asnkitrt::value::Value::Boolean(true)),
+        ]),
+    )]);
+
+    assert_eq!(
+        spec.encode_in("M1", "Q", &value).unwrap(),
+        [0x30, 0x08, 0xa0, 0x06, 0x80, 0x01, 0x05, 0x81, 0x01, 0xff]
+    );
+}
+
 /// What COMPONENTS OF takes in is taken in once for each type: twelve
 /// types that each take in two of the one before them, in types of their
 /// members, are compiled, and more meet the limit of the members taken

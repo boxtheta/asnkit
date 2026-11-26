@@ -488,6 +488,18 @@ security fixes.
 
 ### Fixed
 
+- A name in a member taken in by `COMPONENTS OF` from another module was
+  looked up in the module that takes it in: its default, as `DEFAULT v`,
+  a tag by reference, as `[v]`, and a named number its default names,
+  where the type and a bound were looked up in its own module, so that
+  `a INTEGER DEFAULT v` of a module with `v INTEGER ::= 5` taken in by
+  one with `v INTEGER ::= 111` had the default 111, in silence, as at
+  base (X.680 25.5). Each is looked up where it is written, and the
+  `.asni` file of such a specification changes. A type given as an
+  actual parameter of a type of another module taken in, as `COMPONENTS
+  OF P {L}`, is looked up where it is given, where `L` was that of the
+  module of `P`.
+
 - The runtime for Rust took a default of an `OBJECT IDENTIFIER` in
   braces, as `DEFAULT { 1 2 3 }`, and a default with a `NULL` in it, as
   `DEFAULT fixed : NULL` of a `CHOICE`, as no default, and the member

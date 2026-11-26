@@ -603,6 +603,11 @@ impl Compiler {
     fn of_module(&self, item: &mut MemberItem, m: usize) {
         match item {
             MemberItem::Member(member) => {
+                // Its names, as its default and the tag of its type, are
+                // looked up there, and so are those of what it takes in
+                // from elsewhere, where they are written.
+                member.source.module.get_or_insert(m);
+
                 let tree = member.type_.to_tree().to_string();
                 let names = tree.contains("\"ReferencedType\"")
                     || tree.contains("\"Identifier\"")
@@ -673,6 +678,21 @@ impl Compiler {
             }
 
             let mut given = type_.clone();
+
+            // A type given as an actual parameter is looked up where it is
+            // given, and not in the module of the parameterized type, where
+            // what is taken in is written.
+            if let Ok((parameterized, _)) = self.lookup_type(&type_.type_name(), module)
+                && parameterized != module
+            {
+                let name = self.modules[module].name.clone();
+
+                for parameter in given.common.actual_parameters.iter_mut().flatten() {
+                    if let Value::Type(parameter) = parameter {
+                        of_module_named(parameter, &name);
+                    }
+                }
+            }
 
             self.parameterization_step_1_type(&mut given, &type_.type_name(), module, 0)?;
 
@@ -768,6 +788,39 @@ impl Compiler {
         *in_members = taking.in_members;
 
         Ok(())
+    }
+}
+
+/// Gives each reference to a type in `type_`, and the type itself, that
+/// names no module, the module `name`, as a type given as an actual
+/// parameter is looked up where it is given.
+fn of_module_named(type_: &mut Type, name: &str) {
+    if let Body::Referenced(referenced) = &type_.body
+        && type_.common.module_name.is_none()
+        && !is_builtin_type_name(referenced)
+        && !referenced.contains('&')
+    {
+        type_.common.module_name = Some(name.to_string());
+    }
+
+    match &mut type_.body {
+        Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+            for item in items.iter_mut() {
+                match item {
+                    MemberItem::Member(member) => of_module_named(&mut member.type_, name),
+                    MemberItem::Group(group) => {
+                        for inner in group.iter_mut() {
+                            if let MemberItem::Member(member) = inner {
+                                of_module_named(&mut member.type_, name);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Body::SequenceOf(element, _) | Body::SetOf(element, _) => of_module_named(element, name),
+        _ => {}
     }
 }
 
@@ -1015,6 +1068,8 @@ impl Compiler {
         }
 
         for member in flat {
+            let module = member.source.module.unwrap_or(module);
+
             if let Some(n) = number {
                 let tag = member.type_.common.tag.get_or_insert(Tag {
                     number: Value::int(n),
@@ -1173,6 +1228,8 @@ impl Compiler {
             if let Some(members) = members_of(type_) {
                 for item in members.iter_mut() {
                     if let MemberItem::Member(member) = item {
+                        let module = member.source.module.unwrap_or(module);
+
                         self.pre_process_default(member, module, dummies);
                     }
                 }
@@ -1183,11 +1240,15 @@ impl Compiler {
             for item in members.iter_mut() {
                 match item {
                     MemberItem::Member(member) => {
+                        let module = member.source.module.unwrap_or(module);
+
                         self.pre_process_defaults_type(&mut member.type_, module, dummies)
                     }
                     MemberItem::Group(group) => {
                         for inner in group.iter_mut() {
                             if let MemberItem::Member(member) = inner {
+                                let module = member.source.module.unwrap_or(module);
+
                                 self.pre_process_defaults_type(&mut member.type_, module, dummies);
                             }
                         }
