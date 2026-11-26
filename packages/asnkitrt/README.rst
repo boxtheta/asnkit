@@ -25,6 +25,14 @@ type is a ``DecodeError``, and DER reads only DER unless the
 specification is loaded with ``lenient=True``. Every error of the
 package is an ``asnkitrt.Error``.
 
+Known limits:
+
+- The decoders of JER and XER are lenient: they leave out members of a
+  ``SEQUENCE`` or a ``SET`` they do not know, take the last of a member
+  given twice, the first of two alternatives of a ``CHOICE`` given, and
+  the text in the element of a ``NULL``, as ``<fixed>x</fixed>``. A
+  ``data-value-descriptor`` of a ``CHARACTER STRING`` is refused.
+
 The runtime reads version 2 ``.asni`` files. Recompile version 1 files
 from their ASN.1 sources. A file whose CRC-32 does not match is
 corrupt, and is not loaded. On ``load``, ``load_asni`` and

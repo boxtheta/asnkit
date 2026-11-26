@@ -488,6 +488,12 @@ security fixes.
 
 ### Fixed
 
+- The decoders of JER and XER of the runtimes for Rust, Python and the
+  JVM took a `data-value-descriptor` in a value of a `CHARACTER STRING`,
+  which it never has (X.680 44.5), and left it out, where BER and DER
+  refuse it. They refuse it. Their leniency with other members they do
+  not know is told in the READMEs of the runtimes.
+
 - The runtime for Rust wrote a member equal to its default in DER, PER,
   UPER and OER where its value, a `SEQUENCE` or a `SET`, had its members
   in another order than the default, as it compared them in order (X.690

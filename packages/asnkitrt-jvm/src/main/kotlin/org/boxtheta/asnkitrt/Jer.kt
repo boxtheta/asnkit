@@ -597,7 +597,14 @@ internal class Jer(
             }
             is Kind.Any, is Kind.AnyDefinedBy, is Kind.OpenType -> unsupported("JER needs the type of the value of an ANY or an open type.")
             is Kind.Ref -> error("The type has no contents of its own.")
-            is Kind.Sequence, is Kind.Set, is Kind.External, is Kind.CharacterString -> decodeMembers(kind.mapMembers!!, json, depth)
+            is Kind.Sequence, is Kind.Set, is Kind.External, is Kind.CharacterString -> {
+                // A CHARACTER STRING never has a data-value-descriptor (X.680 44.5, X.697 39).
+                if (kind is Kind.CharacterString && json is Json.Object && json.members.containsKey("data-value-descriptor")) {
+                    error("A CHARACTER STRING has no data-value-descriptor.")
+                }
+
+                decodeMembers(kind.mapMembers!!, json, depth)
+            }
         }
     }
 

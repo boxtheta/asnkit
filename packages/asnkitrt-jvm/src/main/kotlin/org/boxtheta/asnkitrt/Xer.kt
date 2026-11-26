@@ -693,6 +693,11 @@ internal class Xer(
                 }
             }
             is Kind.Sequence, is Kind.Set, is Kind.External, is Kind.CharacterString -> {
+                // A CHARACTER STRING never has a data-value-descriptor (X.680 44.5, X.693 8.3.1).
+                if (kind is Kind.CharacterString && element.child("data-value-descriptor") != null) {
+                    error("A CHARACTER STRING has no data-value-descriptor.")
+                }
+
                 val map = LinkedHashMap<String, Value>()
 
                 for (member in kind.mapMembers!!.all) {

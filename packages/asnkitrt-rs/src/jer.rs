@@ -27,6 +27,10 @@ fn encode_error<T>(what: &'static str) -> Result<T> {
     Err(Error::encode(what))
 }
 
+/// The member of the associated type of a CHARACTER STRING that is always
+/// absent (X.680 44.5).
+const DATA_VALUE_DESCRIPTOR: &str = "data-value-descriptor";
+
 fn decode_error<T>(what: &'static str) -> Result<T> {
     Err(Error::decode(what, 0))
 }
@@ -477,6 +481,14 @@ impl<'a> Coder<'a> {
                     None if additions.is_some() => Ok(Value::Null),
                     None => decode_error("Expected an enumeration value."),
                 }
+            }
+            // A CHARACTER STRING never has a data-value-descriptor (X.680
+            // 44.5, X.697 39).
+            Kind::CharacterString(_)
+                if matches!(json, Json::Object(members)
+                    if members.iter().any(|(name, _)| name == DATA_VALUE_DESCRIPTOR)) =>
+            {
+                decode_error("A CHARACTER STRING has no data-value-descriptor.")
             }
             Kind::Sequence(members)
             | Kind::Set(members)

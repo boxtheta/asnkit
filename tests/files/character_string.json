@@ -980,6 +980,20 @@
   },
   {
    "type": "CS",
+   "codec": "jer",
+   "operation": "decode",
+   "encoded": "7b226964656e74696669636174696f6e223a7b226669786564223a6e756c6c7d2c22646174612d76616c75652d64657363726970746f72223a2264222c22737472696e672d76616c7565223a22227d",
+   "why": "A data-value-descriptor, which a CHARACTER STRING never has (X.680 44.5, X.697 39)."
+  },
+  {
+   "type": "CS",
+   "codec": "xer",
+   "operation": "decode",
+   "encoded": "3c43533e3c6964656e74696669636174696f6e3e3c6669786564202f3e3c2f6964656e74696669636174696f6e3e3c646174612d76616c75652d64657363726970746f723e643c2f646174612d76616c75652d64657363726970746f723e3c737472696e672d76616c7565202f3e3c2f43533e",
+   "why": "A data-value-descriptor, which a CHARACTER STRING never has (X.680 44.5, X.693 8.3.1)."
+  },
+  {
+   "type": "CS",
    "codec": "xer",
    "operation": "decode",
    "encoded": "3c43533e3c6964656e74696669636174696f6e3e3c6669786564202f3e3c2f6964656e74696669636174696f6e3e3c2f43533e",

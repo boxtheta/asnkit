@@ -109,6 +109,12 @@ run from a checkout of it.
 
 ## Limitations
 
+The decoders of JER and XER are lenient: they leave out members of a
+`SEQUENCE` or a `SET` they do not know, take one of a member given
+twice, one of two alternatives of a `CHOICE` given, and the text in the
+element of a `NULL`, as `<fixed>x</fixed>`. A `data-value-descriptor`
+of a `CHARACTER STRING` is refused.
+
 Not supported: `ANY` and open types in JER and XER, which need their type, and
 the type `EMBEDDED PDV`. These return an error; none produces a wrong value.
 The `SIZE` of a `CHARACTER STRING` counts the characters of its character

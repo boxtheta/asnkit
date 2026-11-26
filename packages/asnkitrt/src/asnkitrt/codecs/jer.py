@@ -362,6 +362,19 @@ class Sequence(MembersType):
         super(Sequence, self).__init__(name, members, "SEQUENCE")
 
 
+class CharacterString(Sequence):
+    """A CHARACTER STRING, as its associated type, which never has a
+    data-value-descriptor (X.680 44.5, X.697 39).
+
+    """
+
+    def decode(self, data):
+        if "data-value-descriptor" in data if isinstance(data, dict) else False:
+            raise DecodeError("A CHARACTER STRING has no data-value-descriptor.")
+
+        return super().decode(data)
+
+
 class SequenceOf(Type):
     def __init__(self, name, element_type):
         super(SequenceOf, self).__init__(name, "SEQUENCE OF")
@@ -799,7 +812,7 @@ class Compiler(compiler.Compiler):
             members, _ = self.compile_members(
                 self.character_string_type_descriptor()["members"], module_name
             )
-            compiled = Sequence(name, members)
+            compiled = CharacterString(name, members)
         elif type_name == "ObjectDescriptor":
             compiled = ObjectDescriptor(name)
         else:

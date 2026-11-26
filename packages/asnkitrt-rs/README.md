@@ -147,6 +147,12 @@ codec that is not compiled in.
 
 ## Limitations
 
+The decoders of JER and XER are lenient: they leave out members of a
+`SEQUENCE` or a `SET` they do not know, take one of a member given
+twice, one of two alternatives of a `CHOICE` given, and the text in the
+element of a `NULL`, as `<fixed>x</fixed>`. A `data-value-descriptor`
+of a `CHARACTER STRING` is refused.
+
 Not supported: `ANY` in JER and XER, which need its type, and the
 type `EMBEDDED PDV`. The `SIZE` of a `CHARACTER STRING` counts the
 characters of its character abstract syntax, which the runtime does not

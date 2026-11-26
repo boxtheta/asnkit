@@ -549,6 +549,11 @@ impl<'a> Coder<'a> {
                     None => decode_error("Expected an enumeration value."),
                 }
             }
+            // A CHARACTER STRING never has a data-value-descriptor (X.680
+            // 44.5, X.693 8.3.1).
+            Kind::CharacterString(_) if element.child("data-value-descriptor").is_some() => {
+                decode_error("A CHARACTER STRING has no data-value-descriptor.")
+            }
             Kind::Sequence(members)
             | Kind::Set(members)
             | Kind::External(members)
