@@ -1,0 +1,181 @@
+# Modules valid by X.680 to X.683 (02/2021), from a review of the
+# compiler, which tests/valid.rs compiles. A case runs from a line
+# "### name" to the next. One without DEFINITIONS is put in a module M,
+# with AUTOMATIC TAGS if its name ends in -auto, and IMPLICIT TAGS in
+# -impl. These lines, before the first case, are of none.
+
+### oidn-a
+id-a OBJECT IDENTIFIER ::= { 1 2 }
+S ::= SEQUENCE { o OBJECT IDENTIFIER }
+s S ::= { o { iso member-body(2) } }
+### oidn-b
+id-a OBJECT IDENTIFIER ::= { 1 2 }
+S ::= SEQUENCE { o OBJECT IDENTIFIER }
+s S ::= { o { id-a foo(3) } }
+### oidn-c
+id-a OBJECT IDENTIFIER ::= { 1 2 }
+S ::= SEQUENCE { o OBJECT IDENTIFIER }
+s S ::= { o { id-a } }
+### oidn-d
+id-a OBJECT IDENTIFIER ::= { 1 2 }
+S ::= SEQUENCE { o OBJECT IDENTIFIER }
+s S ::= { o { id-a 3 4 } }
+### oidn-e
+S ::= SEQUENCE { o OBJECT IDENTIFIER }
+s S ::= { o { 1 2 } }
+### oidn-f-constraint
+id-a OBJECT IDENTIFIER ::= { 1 2 }
+S ::= SEQUENCE { o OBJECT IDENTIFIER }
+T ::= S ({ o { id-a 3 } })
+### oidn-g-object
+id-a OBJECT IDENTIFIER ::= { 1 2 }
+ALG ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type OPTIONAL, &ai AI OPTIONAL } WITH SYNTAX { ID &id [TYPE &Type] [AI &ai] }
+AI ::= SEQUENCE { algorithm OBJECT IDENTIFIER, p NULL OPTIONAL }
+o1 ALG ::= { ID { id-a 3 } TYPE INTEGER AI { algorithm { id-a 3 } } }
+Set ALG ::= { o1 }
+### import-values
+M1 DEFINITIONS ::= BEGIN
+IMPORTS five, Color, id-x, E, dflt, S FROM M2;
+T ::= SEQUENCE { a INTEGER DEFAULT five, b Color DEFAULT red, c OBJECT IDENTIFIER DEFAULT id-x, d E DEFAULT on, e M2.Color DEFAULT M2.five, f S DEFAULT dflt, g S DEFAULT { x five, e off } }
+six INTEGER ::= five
+c Color ::= green
+o OBJECT IDENTIFIER ::= { id-x 5 }
+X ::= INTEGER (five..10)
+END
+M2 DEFINITIONS ::= BEGIN
+EXPORTS ALL;
+five INTEGER ::= 5
+Color ::= INTEGER { red(0), green(1) }
+id-x OBJECT IDENTIFIER ::= { 1 2 3 }
+E ::= ENUMERATED { on, off }
+S ::= SEQUENCE { x INTEGER, e E DEFAULT on }
+dflt S ::= { x 1 }
+END
+### import-missing
+M1 DEFINITIONS ::= BEGIN
+IMPORTS five, Color, id-x, S FROM Gone;
+T ::= SEQUENCE { a INTEGER DEFAULT five, b Color DEFAULT red, c OBJECT IDENTIFIER DEFAULT id-x, f S DEFAULT { x 1 }, g Color DEFAULT 5 }
+six INTEGER ::= five
+c Color ::= green
+o OBJECT IDENTIFIER ::= { id-x 5 }
+X ::= INTEGER (five..10)
+END
+### parameterized
+P{T} ::= SEQUENCE { a T, b INTEGER DEFAULT 1 }
+Q{INTEGER:max} ::= INTEGER (0..max)
+R{INTEGER:dflt} ::= SEQUENCE { a INTEGER DEFAULT dflt, b INTEGER (0..dflt) DEFAULT 0 }
+U{T, T:v} ::= SEQUENCE { a T DEFAULT v }
+I1 ::= P{INTEGER}
+I2 ::= Q{7}
+I3 ::= R{5}
+I4 ::= U{BOOLEAN, TRUE}
+p I1 ::= { a 5 }
+q I2 ::= 3
+S ::= SEQUENCE { m Q{7} DEFAULT 3, n P{BOOLEAN} DEFAULT { a TRUE }, o I2 DEFAULT 9 }
+B{INTEGER:lb, INTEGER:ub} ::= SEQUENCE (SIZE (lb..ub)) OF INTEGER
+b B{1, 2} ::= { 1, 2, 3 }
+W{T} ::= T (0..5)
+w W{INTEGER} ::= 3
+V{T} ::= SEQUENCE { x T DEFAULT 5 }
+### param-dummy-shadow
+T ::= BOOLEAN
+v INTEGER ::= 5
+P{T, T:v} ::= SEQUENCE { a T DEFAULT v, b T DEFAULT 5, c T (1..2) OPTIONAL, d T (SIZE (2)) OPTIONAL }
+X ::= P{INTEGER, 3}
+### class-basic
+OP ::= CLASS { &code INTEGER UNIQUE, &Arg OPTIONAL, &flag BOOLEAN DEFAULT TRUE, &name IA5String DEFAULT "x", &e E DEFAULT a, &oid OBJECT IDENTIFIER OPTIONAL, &r REAL DEFAULT 1.5, &b BIT STRING { k(0) } DEFAULT { k } } WITH SYNTAX { CODE &code [ARG &Arg] [FLAG &flag] [NAME &name] [E &e] [OID &oid] [R &r] [B &b] }
+E ::= ENUMERATED { a, b }
+op1 OP ::= { CODE 1 ARG INTEGER FLAG FALSE NAME "n" E b OID { 1 2 3 } R 2 B { k } }
+op2 OP ::= { CODE 2 }
+Ops OP ::= { op1 | op2 | { CODE 3 ARG BOOLEAN } }
+Msg ::= SEQUENCE { code OP.&code ({Ops}), arg OP.&Arg ({Ops}{@code}) OPTIONAL, x OP.&code DEFAULT 1, y OP.&flag DEFAULT TRUE }
+m Msg ::= { code 1, arg INTEGER : 5 }
+### type-identifier
+A ::= SEQUENCE { id TYPE-IDENTIFIER.&id ({S}), val TYPE-IDENTIFIER.&Type ({S}{@id}) }
+S TYPE-IDENTIFIER ::= { { INTEGER IDENTIFIED BY { 1 2 3 } } }
+I ::= INSTANCE OF TYPE-IDENTIFIER
+MH ::= SEQUENCE { m INSTANCE OF TYPE-IDENTIFIER ({S}) }
+### constraints-misc
+A ::= OCTET STRING (CONSTRAINED BY { -- comment -- })
+B ::= INTEGER (CONSTRAINED BY { INTEGER, -- shall be -- BOOLEAN : TRUE })
+C ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL } (WITH COMPONENTS { a (0..5), b PRESENT })
+D ::= SEQUENCE OF INTEGER (0..5)
+E ::= SEQUENCE (SIZE (1..5)) OF INTEGER
+F ::= SEQUENCE OF C (WITH COMPONENTS { ..., b ABSENT })
+G ::= SEQUENCE (WITH COMPONENT (0..5)) OF INTEGER
+H ::= SET OF INTEGER (0..5) 
+I ::= D (SIZE (1..2)) (WITH COMPONENT (1..2))
+J ::= CHOICE { a INTEGER, b NULL } (WITH COMPONENTS { a PRESENT })
+K ::= OCTET STRING (SIZE (4) | SIZE (16))
+L ::= INTEGER (0..10 | 20..30, ..., 40..50)
+N ::= INTEGER (1..10) (2..5, ...)
+O ::= BOOLEAN (TRUE, ...)
+P ::= NULL (NULL)
+Q ::= C ({ a 1 } | { a 2, b TRUE })
+R ::= SEQUENCE OF INTEGER ({ 1, 2 } | { })
+S ::= BIT STRING { x(0) } ({ x } | { })
+T ::= CHOICE { a INTEGER, b NULL } (a : 5 | b : NULL)
+U ::= ENUMERATED { p, q } (ALL EXCEPT q)
+V ::= INTEGER (0..10) (CONSTRAINED BY {})
+W ::= IA5String (SIZE (1..10)) (FROM ("a".."f"))
+X ::= C (C)
+Y ::= OCTET STRING (K)
+Z ::= SEQUENCE { a INTEGER (0..1) DEFAULT 0, b SEQUENCE OF INTEGER (0..5) DEFAULT { 1, 2 }, c K DEFAULT '00000000'H, d E DEFAULT { 1 } }
+AA ::= SEQUENCE (SIZE (1..5)) OF SEQUENCE (SIZE (1..2)) OF INTEGER
+aa AA ::= { { 1, 2 }, { 3 } }
+AB ::= INTEGER (0..10) ! 5
+AC ::= INTEGER (0..10, ... ! 5)
+AD ::= REAL (WITH COMPONENTS { ..., base (10) })
+AE ::= EXTERNAL (WITH COMPONENTS { ..., identification (WITH COMPONENTS { syntax }) })
+AF ::= UTF8String (SIZE (1..MAX)) (PATTERN "abc")
+AG ::= OBJECT IDENTIFIER ({ 1 2 3 })
+AH ::= INTEGER (INCLUDES N | 99)
+AI ::= OCTET STRING (SIZE (0..10)) (CONTAINING C)
+AJ ::= BIT STRING (SIZE (0..10) ^ CONTAINING C)
+### constr-values-ref
+max INTEGER ::= 10
+S ::= SEQUENCE { a INTEGER (0..max) DEFAULT max, b SEQUENCE (SIZE (1..max)) OF BOOLEAN DEFAULT { TRUE }, c IA5String (SIZE (max)) DEFAULT "0123456789" }
+dflt-str IA5String ::= "abc"
+T ::= IA5String (dflt-str | "zzz")
+t T ::= dflt-str
+tru BOOLEAN ::= TRUE
+U ::= BOOLEAN (tru)
+u U ::= TRUE
+E ::= ENUMERATED { a, b }
+ea E ::= a
+### choice-old
+C ::= CHOICE { a INTEGER, b BOOLEAN }
+c C ::= a 5
+S ::= SEQUENCE { m C DEFAULT a 5 }
+### int-named-as-bound
+T ::= INTEGER { lo(1), hi(5) } (lo..hi)
+t T ::= hi
+U ::= T (lo | 3)
+S ::= SEQUENCE { a T DEFAULT lo, b U DEFAULT 3, c INTEGER { z(0) } (z..5) DEFAULT z }
+### size-on-named-bits
+B ::= BIT STRING { a(0), b(31) } (SIZE (32))
+S ::= SEQUENCE { f B DEFAULT { a }, g B DEFAULT {}, h B DEFAULT '1'B, i BIT STRING { z(3) } (SIZE (1..2)) DEFAULT '1'B }
+### default-of-default
+S ::= SEQUENCE { a SEQUENCE { b SEQUENCE { c INTEGER DEFAULT 1 } DEFAULT { } } DEFAULT { b { c 2 } } }
+### utf8-size
+S ::= SEQUENCE { a UTF8String (SIZE (1)) DEFAULT "é", b BMPString (SIZE (1)) DEFAULT "✓", c UTF8String (SIZE (1)) DEFAULT "𝄞" }
+### useful
+T ::= SEQUENCE { a GeneralizedTime DEFAULT "20000101000000Z", o ObjectDescriptor DEFAULT "x", e EXTERNAL OPTIONAL }
+### value-xml-etc
+a INTEGER ::= 0
+b INTEGER ::= -0
+B ::= BOOLEAN
+S ::= SEQUENCE { x [0] IMPLICIT B DEFAULT TRUE, y [1] EXPLICIT B DEFAULT FALSE }
+### open-default
+C ::= CLASS { &id INTEGER UNIQUE, &Type }
+S ::= SEQUENCE { id C.&id, v C.&Type DEFAULT INTEGER : 5, w C.&Type OPTIONAL }
+### ext-valref
+M1 DEFINITIONS ::= BEGIN
+T ::= SEQUENCE { a INTEGER DEFAULT M2.five, b M2.Color DEFAULT red, o OBJECT IDENTIFIER DEFAULT { M2.id-x 4 } }
+o2 OBJECT IDENTIFIER ::= { M2.id-x 4 }
+END
+M2 DEFINITIONS ::= BEGIN
+five INTEGER ::= 5
+Color ::= INTEGER { red(0), green(1) }
+id-x OBJECT IDENTIFIER ::= { 1 2 3 }
+END

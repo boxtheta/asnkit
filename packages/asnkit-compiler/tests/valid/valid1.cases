@@ -1,0 +1,174 @@
+# Modules valid by X.680 to X.683 (02/2021), from a review of the
+# compiler, which tests/valid.rs compiles. A case runs from a line
+# "### name" to the next. One without DEFINITIONS is put in a module M,
+# with AUTOMATIC TAGS if its name ends in -auto, and IMPLICIT TAGS in
+# -impl. These lines, before the first case, are of none.
+
+### int-basic
+A ::= INTEGER
+a A ::= 5
+b INTEGER ::= -5
+c INTEGER ::= a
+T ::= SEQUENCE { x INTEGER DEFAULT 0, y A DEFAULT a, z INTEGER DEFAULT -1, w [0] INTEGER DEFAULT 3, v [1] EXPLICIT A DEFAULT 4, u [2] IMPLICIT A DEFAULT c }
+big INTEGER ::= 123456789012345678901234567890123456789012345678901234567890
+neg INTEGER ::= -123456789012345678901234567890123456789012345678901234567890
+### int-named
+Color ::= INTEGER { red(0), green(1), blue(2) }
+c1 Color ::= red
+c2 Color ::= 7
+c3 Color ::= c1
+T ::= SEQUENCE { c Color DEFAULT blue, d INTEGER { one(1), two(2) } DEFAULT two, e Color DEFAULT c3 }
+U ::= Color (red | blue)
+u U ::= blue
+V ::= Color (red..blue)
+v V ::= green
+### int-named-ref
+zero INTEGER ::= 0
+N ::= INTEGER { a(zero), b(1) }
+n N ::= a
+S ::= SEQUENCE { f N DEFAULT a }
+### int-scope
+-- X.680 19.4 note: named number takes precedence within the type; b(a) names value a
+a INTEGER ::= 1
+T1 ::= INTEGER { a(2) }
+T2 ::= INTEGER { a(3), b(a) }
+c T2 ::= b
+d T2 ::= a
+e T1 ::= a
+S ::= SEQUENCE { m T2 (0..3) DEFAULT a }
+### int-constraints
+A ::= INTEGER (0..7)
+B ::= INTEGER (MIN..7)
+C ::= INTEGER (0..MAX)
+D ::= INTEGER (MIN..MAX)
+E ::= INTEGER (0 | 2 | 4..8)
+F ::= INTEGER (0..10 ^ 5..20)
+G ::= INTEGER (0..10 EXCEPT 5)
+H ::= INTEGER (0..7, ...)
+I ::= INTEGER (0..7, ..., 8..15)
+J ::= INTEGER (0<..<8)
+K ::= INTEGER (ALL EXCEPT 5)
+L ::= INTEGER (0..10 INTERSECTION 5..20)
+N ::= INTEGER (0..10 UNION 20..30)
+O ::= INTEGER ((0..10) | (20..30))
+P ::= INTEGER (A)
+Q ::= INTEGER (INCLUDES A)
+R ::= INTEGER (A | 9)
+S ::= A (1..3)
+lo INTEGER ::= 2
+hi INTEGER ::= 9
+T ::= INTEGER (lo..hi)
+U ::= INTEGER (lo | hi)
+a A ::= 7
+b B ::= -100
+c C ::= 100
+d D ::= 0
+e E ::= 6
+f F ::= 5
+g G ::= 4
+h H ::= 9
+i I ::= 100
+j J ::= 1
+k K ::= 6
+l L ::= 10
+n N ::= 25
+o O ::= 0
+p P ::= 3
+q Q ::= 3
+r R ::= 9
+s S ::= 2
+t T ::= 9
+u U ::= 9
+Z ::= SEQUENCE { a A DEFAULT 7, b B DEFAULT -1, e E DEFAULT 2, f F DEFAULT 10, g G DEFAULT 0, h H DEFAULT 99, j J DEFAULT 7, r R DEFAULT 9, s S DEFAULT 3, t T DEFAULT lo, o O DEFAULT 30, k K DEFAULT 0 }
+### int-except-value
+G ::= INTEGER (0..10 EXCEPT 5)
+T ::= SEQUENCE { a INTEGER ((0..3) EXCEPT (1..2)) DEFAULT 0, b INTEGER (ALL EXCEPT 0) DEFAULT 1, c INTEGER (0..10) (2..8) DEFAULT 5 }
+### bool
+t BOOLEAN ::= TRUE
+f BOOLEAN ::= FALSE
+g BOOLEAN ::= t
+T ::= SEQUENCE { a BOOLEAN DEFAULT TRUE, b BOOLEAN DEFAULT FALSE, c BOOLEAN (TRUE) DEFAULT TRUE, d [0] BOOLEAN DEFAULT g, e BOOLEAN (TRUE | FALSE) DEFAULT FALSE }
+B ::= BOOLEAN (TRUE)
+b B ::= TRUE
+### null
+n NULL ::= NULL
+T ::= SEQUENCE { a NULL DEFAULT NULL, b NULL OPTIONAL, c [0] NULL DEFAULT n }
+N ::= NULL
+m N ::= NULL
+### real
+r0 REAL ::= 0
+r1 REAL ::= 5
+r2 REAL ::= 1.5
+r3 REAL ::= { mantissa 1, base 2, exponent 3 }
+r4 REAL ::= PLUS-INFINITY
+r5 REAL ::= MINUS-INFINITY
+r6 REAL ::= NOT-A-NUMBER
+r7 REAL ::= -1.5E3
+r8 REAL ::= { mantissa 314, base 10, exponent -2 }
+r9 REAL ::= r2
+r10 REAL ::= -0
+r11 REAL ::= 1.0e-10
+r12 REAL ::= 5.
+m INTEGER ::= 3
+r13 REAL ::= { mantissa m, base 2, exponent m }
+T ::= SEQUENCE { a REAL DEFAULT 0, b REAL DEFAULT 1.5, c REAL DEFAULT PLUS-INFINITY, d REAL DEFAULT { mantissa 1, base 2, exponent 3 }, e REAL DEFAULT r2, f REAL (0..10) DEFAULT 5, g REAL (0.5..1.5) DEFAULT 1.0, h REAL DEFAULT -1, i REAL DEFAULT MINUS-INFINITY, j REAL DEFAULT NOT-A-NUMBER }
+R1 ::= REAL (0..MAX)
+R2 ::= REAL (MIN..0)
+R3 ::= REAL (1.5)
+R4 ::= REAL (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-125..128) })
+R5 ::= REAL (0 | PLUS-INFINITY | MINUS-INFINITY)
+R6 ::= REAL (0<..<1)
+R7 ::= REAL ({mantissa 1, base 2, exponent 0} .. {mantissa 1, base 2, exponent 10})
+R8 ::= REAL (r0..r2)
+R9 ::= REAL (MINUS-INFINITY..PLUS-INFINITY)
+### bitstring
+B1 ::= BIT STRING
+B2 ::= BIT STRING { a(0), b(1), c(2) }
+v1 B1 ::= '0101'B
+v2 B1 ::= 'AF'H
+v3 B2 ::= { a, b }
+v4 B2 ::= {}
+v5 B2 ::= '101'B
+v6 B1 ::= ''B
+v7 B1 ::= ''H
+v8 B2 ::= v3
+v9 B1 ::= {}
+B3 ::= BIT STRING (SIZE (8))
+v10 B3 ::= 'FF'H
+v11 B3 ::= '11110000'B
+B4 ::= BIT STRING { a(0), b(1) } (SIZE (16))
+v12 B4 ::= { a }
+v13 B4 ::= '1'B
+B5 ::= BIT STRING (SIZE (1..4, ...))
+v14 B5 ::= '11111111'B
+B6 ::= BIT STRING (CONTAINING INTEGER)
+B7 ::= BIT STRING (CONTAINING INTEGER ENCODED BY { joint-iso-itu-t asn1(1) basic-encoding(1) })
+B8 ::= BIT STRING ('0101'B | '1111'B)
+B9 ::= B2 (SIZE (3))
+v15 B9 ::= { a }
+v16 B9 ::= { c }
+T ::= SEQUENCE { a B1 DEFAULT '0101'B, b B2 DEFAULT { a, c }, c B2 DEFAULT {}, d B3 DEFAULT '00'H, e BIT STRING { x(0), y(5) } DEFAULT { y }, f B2 DEFAULT '1'B, g B1 DEFAULT ''B, h B2 DEFAULT v3, i BIT STRING (SIZE (4)) DEFAULT 'F'H, j BIT STRING { p(0) } (SIZE (32)) DEFAULT { p } }
+n3 INTEGER ::= 3
+B10 ::= BIT STRING { a(n3), b(4) }
+v17 B10 ::= { a, b }
+v18 B1 ::= CONTAINING 5
+### octetstring
+O1 ::= OCTET STRING
+v1 O1 ::= 'AF'H
+v2 O1 ::= '0101'B
+v3 O1 ::= ''H
+v4 O1 ::= v1
+O2 ::= OCTET STRING (SIZE (2))
+v5 O2 ::= 'AABB'H
+v6 O2 ::= '0000000011111111'B
+O3 ::= OCTET STRING (SIZE (1..4))
+v7 O3 ::= 'A'H
+v8 O3 ::= '1'B
+O4 ::= OCTET STRING (CONTAINING INTEGER)
+O5 ::= OCTET STRING ('AA'H | 'BB'H)
+O6 ::= OCTET STRING (SIZE (0..MAX))
+O7 ::= OCTET STRING (SIZE (4), ...)
+v9 O7 ::= 'AA'H
+v10 O1 ::= 'A B
+  C D'H
+T ::= SEQUENCE { a O1 DEFAULT 'AF'H, b O2 DEFAULT '0000'H }

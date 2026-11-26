@@ -1,0 +1,279 @@
+# Modules valid by X.680 to X.683 (02/2021), from a review of the
+# compiler, which tests/valid.rs compiles. A case runs from a line
+# "### name" to the next. One without DEFINITIONS is put in a module M,
+# with AUTOMATIC TAGS if its name ends in -auto, and IMPLICIT TAGS in
+# -impl. These lines, before the first case, are of none.
+
+### enum
+E ::= ENUMERATED { a, b, c }
+E2 ::= ENUMERATED { a(1), b(5), c(0) }
+E3 ::= ENUMERATED { a, b, ..., c }
+E4 ::= ENUMERATED { a, b, ..., c(10), d }
+e1 E ::= a
+e2 E3 ::= c
+e3 E ::= e1
+E5 ::= E (a | b)
+e5 E5 ::= b
+E6 ::= E (ALL EXCEPT c)
+e6 E6 ::= a
+E7 ::= E3 (a, ...)
+e7 E7 ::= b
+T ::= SEQUENCE { x E DEFAULT a, y E3 DEFAULT c, z E5 DEFAULT a, w ENUMERATED { p, q } DEFAULT q, v [0] E DEFAULT e1, u E6 DEFAULT b }
+### enum-scope
+-- 'a' is both a value and an item
+a INTEGER ::= 5
+E ::= ENUMERATED { a, b }
+e E ::= a
+S ::= SEQUENCE { m E DEFAULT a, n INTEGER DEFAULT a }
+b E ::= b
+### enum-ref-number
+r INTEGER ::= 0
+E ::= ENUMERATED { a(r), b }
+x E ::= b
+### strings
+s1 IA5String ::= "abc"
+s2 UTF8String ::= "héllo ✓"
+s3 PrintableString ::= "Hello World-1"
+s4 NumericString ::= "123 456"
+s5 VisibleString ::= "vis~"
+s6 BMPString ::= "bmp"
+s7 UniversalString ::= "uni"
+s8 GeneralString ::= "gen"
+s9 GraphicString ::= "gra"
+s10 TeletexString ::= "tel"
+s11 T61String ::= "t61"
+s12 VideotexString ::= "vid"
+s13 ISO646String ::= "iso"
+s14 ObjectDescriptor ::= "desc"
+s15 IA5String ::= ""
+s16 IA5String ::= "with ""quotes"""
+s17 UTF8String ::= s1
+s18 IA5String ::= { "abc", "def" }
+s19 IA5String ::= { 0, 10 }
+s20 UniversalString ::= { 0, 0, 0, 65 }
+s21 BMPString ::= { 0, 0, 0, 65 }
+s22 IA5String ::= { "abc", cr, lf }
+cr IA5String ::= { 0, 13 }
+lf IA5String ::= { 0, 10 }
+s23 UTF8String ::= { "a", { 0, 0, 3, 145 } }
+s24 PrintableString ::= "A'()+,-./:=? z"
+s25 UTF8String ::= s20
+s26 IA5String ::= "tab	in"
+s27 UTF8String ::= "multi
+   line"
+T ::= SEQUENCE { a IA5String DEFAULT "abc", b UTF8String DEFAULT "é", c PrintableString DEFAULT "x", d IA5String DEFAULT s1, e BMPString DEFAULT { 0, 0, 0, 65 }, f IA5String DEFAULT { "a", cr }, g UTF8String DEFAULT "" }
+### string-constraints
+A ::= IA5String (SIZE (1..5))
+B ::= IA5String (FROM ("a".."z"))
+C ::= IA5String (FROM ("abc" | "0".."9"))
+D ::= IA5String (SIZE (1..5) ^ FROM ("a".."z"))
+E ::= IA5String ("abc" | "def")
+F ::= UTF8String (SIZE (0..MAX))
+G ::= PrintableString (SIZE (2))
+H ::= IA5String (PATTERN "[a-z]+")
+I ::= BMPString (FROM ({0,0,0,65}..{0,0,0,90}))
+J ::= IA5String (SIZE (1..5, ...))
+K ::= IA5String (SIZE (1..5), ...)
+L ::= NumericString (FROM ("0".."9"))
+N ::= IA5String (FROM (ALL EXCEPT " "))
+O ::= UTF8String (FROM ("a".."z" | "A".."Z"))
+P ::= IA5String (A)
+Q ::= IA5String (SIZE (1) | SIZE (3))
+R ::= UniversalString (FROM (latinA..latinZ))
+latinA UniversalString ::= {0,0,0,65}
+latinZ UniversalString ::= {0,0,0,90}
+S ::= VisibleString (FROM ("A".."Z") ^ SIZE (1..10))
+U ::= IA5String (FROM (cr | lf | "a".."z"))
+cr IA5String ::= { 0, 13 }
+lf IA5String ::= { 0, 10 }
+V ::= GeneralString (SIZE (1..10))
+W ::= TeletexString (SIZE (1..10))
+X ::= IA5String (SIZE (n1..n5))
+n1 INTEGER ::= 1
+n5 INTEGER ::= 5
+a A ::= "abcde"
+b B ::= "abc"
+e E ::= "def"
+g G ::= "ab"
+j J ::= "toolongforit"
+k K ::= "toolongforit"
+q Q ::= "abc"
+v V ::= "x"
+x X ::= "abcde"
+T ::= SEQUENCE { a A DEFAULT "abc", e E DEFAULT "abc", g G DEFAULT "zz", j J DEFAULT "0123456789", x X DEFAULT "a", s UTF8String (SIZE (1..2)) DEFAULT "é✓", u UTF8String (SIZE (2)) DEFAULT s2 }
+s2 UTF8String ::= "ab"
+### times
+t1 UTCTime ::= "9912312359Z"
+t2 GeneralizedTime ::= "19991231235959Z"
+t3 DATE ::= "2000-01-01"
+t4 TIME-OF-DAY ::= "12:00:00"
+t5 DATE-TIME ::= "2000-01-01T12:00:00"
+t6 DURATION ::= "P1Y"
+t7 TIME ::= "2000-W01"
+t8 UTCTime ::= t1
+T ::= SEQUENCE { a UTCTime DEFAULT "9912312359Z", b GeneralizedTime DEFAULT "19991231235959Z", c DATE DEFAULT "2000-01-01", d UTCTime DEFAULT t1 }
+G ::= GeneralizedTime ("19991231235959Z")
+D ::= DATE ("2000-01-01".."2020-12-31")
+U ::= UTCTime (SIZE (11 | 13))
+TT ::= TIME (SETTINGS "Basic=Date")
+DT ::= DATE-TIME ("2000-01-01T00:00:00".."2020-12-31T23:59:59")
+### oid
+id-a OBJECT IDENTIFIER ::= { iso member-body(2) 840 }
+id-b OBJECT IDENTIFIER ::= { id-a 113549 }
+id-c OBJECT IDENTIFIER ::= { 1 2 3 }
+id-d OBJECT IDENTIFIER ::= { joint-iso-itu-t ds(5) 4 }
+id-e OBJECT IDENTIFIER ::= { iso(1) identified-organization(3) dod(6) internet(1) }
+id-f OBJECT IDENTIFIER ::= { id-e private(4) 1 }
+id-g OBJECT IDENTIFIER ::= id-f
+id-h OBJECT IDENTIFIER ::= { itu-t recommendation(0) x(24) 509 }
+id-i OBJECT IDENTIFIER ::= { ccitt 0 }
+id-j OBJECT IDENTIFIER ::= { joint-iso-ccitt 5 }
+id-k OBJECT IDENTIFIER ::= { id-c n 4 }
+n INTEGER ::= 9
+id-l OBJECT IDENTIFIER ::= { id-c }
+id-m OBJECT IDENTIFIER ::= { id-c rel }
+rel RELATIVE-OID ::= { 4 5 }
+rel2 RELATIVE-OID ::= { rel 6 }
+rel3 RELATIVE-OID ::= { a(1) b(2) }
+id-n OBJECT IDENTIFIER ::= { 2 999 340282366920938463463374607431768211456 }
+id-o OBJECT IDENTIFIER ::= { iso standard 8571 }
+id-p OBJECT IDENTIFIER ::= { 0 4 0 }
+OID ::= OBJECT IDENTIFIER
+id-q OID ::= { id-a 1 }
+T ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT { 1 2 3 }, b OBJECT IDENTIFIER DEFAULT id-a, c OID DEFAULT { id-a 5 }, d RELATIVE-OID DEFAULT { 1 2 }, e OBJECT IDENTIFIER DEFAULT { iso member-body(2) 840 } }
+C ::= OBJECT IDENTIFIER (id-a | id-b)
+C2 ::= OBJECT IDENTIFIER ({ 1 2 3 } | { 1 2 4 })
+### choice
+C ::= CHOICE { a INTEGER, b BOOLEAN, c IA5String, d SEQUENCE { x INTEGER }, e C2, ..., f NULL }
+C2 ::= CHOICE { p INTEGER, q C }
+c1 C ::= a : 5
+c2 C ::= b : TRUE
+c3 C ::= d : { x 1 }
+c4 C ::= e : p : 5
+c5 C ::= e : q : a : 7
+c6 C ::= f : NULL
+c7 C ::= c1
+c8 C ::= c : "x"
+T ::= SEQUENCE { m C DEFAULT a : 5, n C DEFAULT c3, o [0] C DEFAULT e : q : b : FALSE, p C2 DEFAULT p : 1 }
+D ::= C (WITH COMPONENTS { a })
+D2 ::= C (WITH COMPONENTS { ..., b ABSENT })
+d D ::= a : 1
+SO ::= SEQUENCE OF C
+so SO ::= { a : 1, b : TRUE, e : p : 2 }
+### sequence
+S ::= SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL, c IA5String DEFAULT "x", ..., d INTEGER, [[ e INTEGER, f BOOLEAN OPTIONAL ]], ..., g NULL OPTIONAL }
+s1 S ::= { a 1 }
+s2 S ::= { a 1, b TRUE, c "y", d 3, e 4, g NULL }
+s3 S ::= { a 1, g NULL }
+E ::= SEQUENCE { }
+e1 E ::= { }
+e2 E ::= {}
+O ::= SEQUENCE { a INTEGER OPTIONAL, b INTEGER DEFAULT 1 }
+o1 O ::= { }
+o2 O ::= { b 2 }
+N ::= SEQUENCE { s S, o O DEFAULT { }, e E DEFAULT {}, n N OPTIONAL }
+n1 N ::= { s { a 1 }, o { a 1 }, n { s { a 2 } } }
+n2 N ::= { s s1 }
+X ::= SEQUENCE { a INTEGER, ... }
+x1 X ::= { a 1 }
+Y ::= SEQUENCE { ..., a INTEGER }
+y1 Y ::= { }
+Z ::= SEQUENCE { a INTEGER, ..., ..., b INTEGER }
+z1 Z ::= { a 1, b 2 }
+T ::= SEQUENCE { m S DEFAULT { a 1 }, n O DEFAULT { }, o N DEFAULT { s { a 1 } }, p S DEFAULT s2, q SEQUENCE { i INTEGER, j BOOLEAN } DEFAULT { i 1, j TRUE } }
+W ::= S (WITH COMPONENTS { ..., b PRESENT })
+W2 ::= S (WITH COMPONENTS { a (0..5), b ABSENT })
+W3 ::= S (WITH COMPONENTS { ..., a (1) }) 
+w W ::= { a 1, b TRUE }
+### sequence-idvals
+-- member values that are bare identifiers
+E ::= ENUMERATED { a, b }
+i INTEGER ::= 3
+S ::= SEQUENCE { e E, n INTEGER, m INTEGER { k(1) }, t BOOLEAN }
+s S ::= { e a, n i, m k, t TRUE }
+s2 S ::= { e b, n 1, m i, t FALSE }
+### set
+S ::= SET { a [0] INTEGER, b [1] BOOLEAN OPTIONAL, c [2] IA5String DEFAULT "x", ... , d [3] INTEGER }
+s1 S ::= { c "y", a 1 }
+s2 S ::= { b TRUE, a 2, d 5 }
+T ::= SEQUENCE { m S DEFAULT { a 1 }, n SET { x INTEGER, y BOOLEAN } DEFAULT { y TRUE, x 1 } }
+### seqof
+A ::= SEQUENCE OF INTEGER
+B ::= SET OF BOOLEAN
+C ::= SEQUENCE (SIZE (1..3)) OF INTEGER
+D ::= SEQUENCE SIZE (2) OF IA5String
+E ::= SEQUENCE OF SEQUENCE { x INTEGER }
+F ::= SEQUENCE OF A
+G ::= SEQUENCE OF x INTEGER
+H ::= SET (SIZE (0..MAX)) OF INTEGER (0..7)
+I ::= SEQUENCE (SIZE (1..2, ...)) OF INTEGER
+J ::= A (SIZE (2))
+K ::= A (WITH COMPONENT (0..10))
+L ::= SEQUENCE OF INTEGER (0..10)
+N ::= SEQUENCE (SIZE (1..4)) OF BIT STRING { a(0) }
+O ::= SEQUENCE OF CHOICE { a INTEGER, b NULL }
+P ::= SEQUENCE OF OBJECT IDENTIFIER
+Q ::= SEQUENCE OF ENUMERATED { r, g }
+a1 A ::= { 1, 2, 3 }
+a2 A ::= { }
+b1 B ::= { TRUE, FALSE }
+c1 C ::= { 1 }
+d1 D ::= { "a", "b" }
+e1 E ::= { { x 1 }, { x 2 } }
+f1 F ::= { { 1 }, { }, a1 }
+g1 G ::= { x 1, x 2 }
+g2 G ::= { 1, 2 }
+h1 H ::= { 0, 7 }
+i1 I ::= { 1, 2, 3, 4 }
+j1 J ::= { 1, 2 }
+n1 N ::= { { a }, '1'B, {} }
+o1 O ::= { a : 1, b : NULL }
+p1 P ::= { { 1 2 3 }, { iso 3 } }
+q1 Q ::= { r, g, r }
+one INTEGER ::= 1
+a3 A ::= { one, 2, one }
+T ::= SEQUENCE { a A DEFAULT { }, b A DEFAULT { 1, 2 }, c C DEFAULT { 1, 2, 3 }, d SEQUENCE OF BOOLEAN DEFAULT { TRUE }, e E DEFAULT { { x 5 } }, f A DEFAULT a1, g SEQUENCE (SIZE (1)) OF INTEGER DEFAULT { 1 }, q Q DEFAULT { g } }
+### forward-recursive
+T ::= SEQUENCE { a B DEFAULT later, b R OPTIONAL, c C DEFAULT x : 1 }
+later B ::= 5
+B ::= INTEGER (0..10)
+R ::= SEQUENCE { t T OPTIONAL, v INTEGER DEFAULT d1, w R2 DEFAULT { } }
+R2 ::= SEQUENCE { r R OPTIONAL }
+d1 INTEGER ::= d2
+d2 INTEGER ::= 3
+C ::= CHOICE { x INTEGER, y C, z SEQUENCE OF C }
+c1 C ::= y : y : z : { x : 1, y : x : 2 }
+A1 ::= A2
+A2 ::= A3
+A3 ::= INTEGER { n(1) } (0..5)
+T2 ::= SEQUENCE { m A1 DEFAULT n, k [5] A1 DEFAULT 5 }
+### tags-auto
+T ::= SEQUENCE { a INTEGER DEFAULT 1, b [3] BOOLEAN DEFAULT TRUE, c CHOICE { x INTEGER, y NULL } DEFAULT x : 1, d E DEFAULT p }
+E ::= ENUMERATED { p, q }
+U ::= [APPLICATION 1] INTEGER
+u U ::= 5
+V ::= [PRIVATE 2] EXPLICIT SEQUENCE { a INTEGER }
+v V ::= { a 1 }
+W ::= [UNIVERSAL 30] IMPLICIT OCTET STRING
+w W ::= 'AA'H
+X ::= [0] [1] [2] INTEGER (0..5)
+x X ::= 5
+### tags-impl
+T ::= SEQUENCE { a [0] INTEGER DEFAULT 1, b [1] EXPLICIT BOOLEAN DEFAULT TRUE, c [2] CHOICE { x INTEGER, y NULL } DEFAULT y : NULL }
+U ::= [APPLICATION 1] IMPLICIT INTEGER { z(0) }
+u U ::= z
+### selection-any
+C ::= CHOICE { a INTEGER, b BOOLEAN }
+S ::= a < C
+s S ::= 5
+T ::= SEQUENCE { m a < C DEFAULT 1, n b < C DEFAULT TRUE }
+### misc-types
+X ::= EXTERNAL
+P ::= EMBEDDED PDV
+CS ::= CHARACTER STRING
+I ::= INSTANCE OF TYPE-IDENTIFIER
+T ::= SEQUENCE { a ANY, b ANY DEFINED BY c OPTIONAL, c INTEGER }
+cs CS ::= { identification fixed : NULL, string-value 'AA'H }
+x X ::= { identification syntax : { 1 2 3 }, data-value 'AA'H }
+x2 X ::= { direct-reference { 1 2 3 }, encoding octet-aligned : 'AA'H }
+p P ::= { identification syntaxes : { abstract { 1 2 }, transfer { 1 3 } }, data-value '00'H }

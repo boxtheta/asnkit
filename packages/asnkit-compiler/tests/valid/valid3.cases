@@ -1,0 +1,194 @@
+# Modules valid by X.680 to X.683 (02/2021), from a review of the
+# compiler, which tests/valid.rs compiles. A case runs from a line
+# "### name" to the next. One without DEFINITIONS is put in a module M,
+# with AUTOMATIC TAGS if its name ends in -auto, and IMPLICIT TAGS in
+# -impl. These lines, before the first case, are of none.
+
+### oidnest-seqof
+P ::= SEQUENCE OF OBJECT IDENTIFIER
+p1 P ::= { { 1 2 3 }, { iso 3 } }
+### oidnest-seqof2
+id-a OBJECT IDENTIFIER ::= { 1 2 }
+P ::= SEQUENCE OF OBJECT IDENTIFIER
+p1 P ::= { { id-a 3 } }
+### oidnest-member
+id-a OBJECT IDENTIFIER ::= { 1 2 }
+S ::= SEQUENCE { algorithm OBJECT IDENTIFIER, parameters NULL OPTIONAL }
+s S ::= { algorithm { id-a 3 }, parameters NULL }
+### oidnest-member-default
+id-a OBJECT IDENTIFIER ::= { 1 2 }
+S ::= SEQUENCE { algorithm OBJECT IDENTIFIER, parameters NULL OPTIONAL }
+T ::= SEQUENCE { alg S DEFAULT { algorithm { id-a 3 } } }
+### oidnest-choice
+id-a OBJECT IDENTIFIER ::= { 1 2 }
+C ::= CHOICE { o OBJECT IDENTIFIER, n NULL }
+c C ::= o : { id-a 3 }
+c2 C ::= o : { iso 3 }
+### oidnest-named
+S ::= SEQUENCE { algorithm OBJECT IDENTIFIER }
+s S ::= { algorithm { iso member-body(2) 840 } }
+s2 S ::= { algorithm { iso(1) 2 } }
+s3 S ::= { algorithm { 1 2 } }
+### oidnest-two
+id-a OBJECT IDENTIFIER ::= { 1 2 }
+n INTEGER ::= 4
+S ::= SEQUENCE { algorithm OBJECT IDENTIFIER }
+s S ::= { algorithm { id-a n } }
+### reloid-nest
+S ::= SEQUENCE { r RELATIVE-OID }
+s S ::= { r { 1 2 } }
+### nested-seq-one-member
+I ::= SEQUENCE { x INTEGER }
+S ::= SEQUENCE OF I
+s S ::= { { x 3 } }
+O ::= SEQUENCE { i I }
+o O ::= { i { x 3 } }
+### nested-real
+S ::= SEQUENCE { r REAL, q SEQUENCE OF REAL }
+s S ::= { r { mantissa 1, base 2, exponent 3 }, q { { mantissa 1, base 2, exponent 3 }, 0, 1.5, PLUS-INFINITY } }
+### nested-bits
+B ::= BIT STRING { a(0), b(1) }
+S ::= SEQUENCE { f B, g SEQUENCE OF B, h OCTET STRING, i BIT STRING }
+s S ::= { f { a }, g { { a, b }, { }, '01'B, { b } }, h 'AA'H, i '1'B }
+### nested-strings
+S ::= SEQUENCE { a IA5String, b UniversalString, c SEQUENCE OF IA5String, d UTF8String }
+s S ::= { a { "x", { 0, 10 } }, b { 0, 0, 0, 65 }, c { "a", { 0, 13 }, { "b", "c" } }, d "é" }
+### nested-seqof-named
+G ::= SEQUENCE OF x INTEGER
+S ::= SEQUENCE { g G, h SEQUENCE OF y BOOLEAN }
+s S ::= { g { x 1, x 2 }, h { y TRUE } }
+s2 S ::= { g { x 1 }, h { } }
+### nested-seqof-one-ident
+E ::= ENUMERATED { a, b }
+v INTEGER ::= 2
+S ::= SEQUENCE { e SEQUENCE OF E, n SEQUENCE OF INTEGER, m SET OF INTEGER { k(1) } }
+s S ::= { e { a }, n { v }, m { k } }
+s2 S ::= { e { a, b }, n { v, 1 }, m { k, 2, v } }
+### nested-choice-in-seq
+C ::= CHOICE { a INTEGER, o OBJECT IDENTIFIER, s SEQUENCE { x INTEGER } }
+S ::= SEQUENCE { c C, d SEQUENCE OF C }
+s S ::= { c a : 1, d { a : 1, o : { 1 2 }, s : { x 1 } } }
+### nested-any
+S ::= SEQUENCE { a ANY, b INTEGER }
+s S ::= { a INTEGER : 5, b 1 }
+### enum-a
+E ::= ENUMERATED { a, b, c }
+e1 E ::= a
+E5 ::= E (a | b)
+e5 E5 ::= b
+### enum-b
+E ::= ENUMERATED { a, b, c }
+E6 ::= E (ALL EXCEPT c)
+e6 E6 ::= a
+### enum-c
+E3 ::= ENUMERATED { a, b, ..., c }
+E7 ::= E3 (a, ...)
+e7 E7 ::= b
+### enum-d
+E ::= ENUMERATED { a, b, c }
+E3 ::= ENUMERATED { a, b, ..., c }
+E4 ::= ENUMERATED { a, b, ..., c(10), d }
+E2 ::= ENUMERATED { a(1), b(5), c(0) }
+e1 E ::= a
+e3 E ::= e1
+T ::= SEQUENCE { x E DEFAULT a, y E3 DEFAULT c, w ENUMERATED { p, q } DEFAULT q, v [0] E DEFAULT e1 }
+### enum-inline-constraint
+T ::= SEQUENCE { x ENUMERATED { a, b, c } (a | b) DEFAULT a }
+### strings2
+s1 IA5String ::= "abc"
+s2 UTF8String ::= "héllo ✓"
+s3 PrintableString ::= "Hello World-1"
+s4 NumericString ::= "123 456"
+s5 VisibleString ::= "vis~"
+s6 BMPString ::= "bmp"
+s7 UniversalString ::= "uni"
+s8 GeneralString ::= "gen"
+s9 GraphicString ::= "gra"
+s10 TeletexString ::= "tel"
+s11 T61String ::= "t61"
+s12 VideotexString ::= "vid"
+s13 ISO646String ::= "iso"
+s14 ObjectDescriptor ::= "desc"
+s15 IA5String ::= ""
+s17 UTF8String ::= s1
+s18 IA5String ::= { "abc", "def" }
+s19 IA5String ::= { 0, 10 }
+s20 UniversalString ::= { 0, 0, 0, 65 }
+s21 BMPString ::= { 0, 0, 0, 65 }
+s22 IA5String ::= { "abc", cr, lf }
+cr IA5String ::= { 0, 13 }
+lf IA5String ::= { 0, 10 }
+s23 UTF8String ::= { "a", { 0, 0, 3, 145 } }
+s24 PrintableString ::= "A'()+,-./:=? z"
+s25 UTF8String ::= s20
+s26 IA5String ::= "tab	in"
+s27 UTF8String ::= "multi
+   line"
+s28 GeneralString ::= "é"
+s29 TeletexString ::= "é"
+s30 GraphicString ::= "✓"
+T ::= SEQUENCE { a IA5String DEFAULT "abc", b UTF8String DEFAULT "é", c PrintableString DEFAULT "x", d IA5String DEFAULT s1, e BMPString DEFAULT { 0, 0, 0, 65 }, f IA5String DEFAULT { "a", cr }, g UTF8String DEFAULT "" }
+### strings-quote
+s16 IA5String ::= "with ""quotes"""
+### times2
+t1 UTCTime ::= "9912312359Z"
+t2 GeneralizedTime ::= "19991231235959Z"
+t8 UTCTime ::= t1
+T ::= SEQUENCE { a UTCTime DEFAULT "9912312359Z", b GeneralizedTime DEFAULT "19991231235959Z", d UTCTime DEFAULT t1 }
+G ::= GeneralizedTime ("19991231235959Z")
+U ::= UTCTime (SIZE (11 | 13))
+### times3
+t3 DATE ::= "2000-01-01"
+t4 TIME-OF-DAY ::= "12:00:00"
+t5 DATE-TIME ::= "2000-01-01T12:00:00"
+t6 DURATION ::= "P1Y"
+t7 TIME ::= "2000-W01"
+T ::= SEQUENCE { c DATE DEFAULT "2000-01-01" }
+### times-range
+D ::= DATE ("2000-01-01".."2020-12-31")
+### times-range2
+DT ::= DATE-TIME ("2000-01-01T00:00:00".."2020-12-31T23:59:59")
+### gt-range
+G ::= GeneralizedTime ("19990101000000Z".."20001231235959Z")
+### oid2
+id-a OBJECT IDENTIFIER ::= { iso member-body(2) 840 }
+id-b OBJECT IDENTIFIER ::= { id-a 113549 }
+id-c OBJECT IDENTIFIER ::= { 1 2 3 }
+id-d OBJECT IDENTIFIER ::= { joint-iso-itu-t ds(5) 4 }
+id-e OBJECT IDENTIFIER ::= { iso(1) identified-organization(3) dod(6) internet(1) }
+id-f OBJECT IDENTIFIER ::= { id-e private(4) 1 }
+id-g OBJECT IDENTIFIER ::= id-f
+id-h OBJECT IDENTIFIER ::= { itu-t recommendation(0) x(24) 509 }
+id-i OBJECT IDENTIFIER ::= { ccitt 0 }
+id-j OBJECT IDENTIFIER ::= { joint-iso-ccitt 5 }
+id-k OBJECT IDENTIFIER ::= { id-c n 4 }
+n INTEGER ::= 9
+id-l OBJECT IDENTIFIER ::= { id-c }
+id-n OBJECT IDENTIFIER ::= { 2 999 340282366920938463463374607431768211456 }
+id-o OBJECT IDENTIFIER ::= { iso standard 8571 }
+id-p OBJECT IDENTIFIER ::= { 0 4 0 }
+OID ::= OBJECT IDENTIFIER
+id-q OID ::= { id-a 1 }
+id-r OBJECT IDENTIFIER ::= { id-c x(n) }
+T ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT { 1 2 3 }, b OBJECT IDENTIFIER DEFAULT id-a, c OID DEFAULT { id-a 5 }, e OBJECT IDENTIFIER DEFAULT { iso member-body(2) 840 }, f [0] OID DEFAULT { id-a n }, g OID DEFAULT { iso 3 } }
+C ::= OBJECT IDENTIFIER (id-a | id-b)
+C2 ::= OBJECT IDENTIFIER ({ 1 2 3 } | { 1 2 4 })
+C3 ::= OBJECT IDENTIFIER ({ id-a 3 } | { iso 3 })
+### reloid
+rel RELATIVE-OID ::= { 4 5 }
+### misc2
+X ::= EXTERNAL
+P ::= EMBEDDED PDV
+T ::= SEQUENCE { a ANY, b ANY DEFINED BY c OPTIONAL, c INTEGER }
+x X ::= { identification syntax : { 1 2 3 }, data-value 'AA'H }
+x2 X ::= { direct-reference { 1 2 3 }, encoding octet-aligned : 'AA'H }
+p P ::= { identification syntaxes : { abstract { 1 2 }, transfer { 1 3 } }, data-value '00'H }
+### tags2-auto
+T ::= SEQUENCE { a INTEGER DEFAULT 1, b [3] BOOLEAN DEFAULT TRUE, c CHOICE { x INTEGER, y NULL } DEFAULT x : 1, d E DEFAULT p }
+E ::= ENUMERATED { p, q }
+U ::= [APPLICATION 1] INTEGER
+u U ::= 5
+V ::= [PRIVATE 2] EXPLICIT SEQUENCE { a INTEGER }
+v V ::= { a 1 }
+W ::= [UNIVERSAL 30] IMPLICIT OCTET STRING
+w W ::= 'AA'H
