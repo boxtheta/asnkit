@@ -484,8 +484,10 @@ impl Compiler {
                 .flatten()
                 .map(|p| p.name.clone())
                 .collect();
-            let mut type_ = self.modules[module].types[index].type_.clone();
-            self.pre_process_tags_type(&mut type_, &module_tags, module, &parameters)?;
+            let assignment = &self.modules[module].types[index];
+            let mut type_ = assignment.type_.clone();
+            self.pre_process_tags_type(&mut type_, &module_tags, module, &parameters)
+                .map_err(|error| self.in_type(error, &assignment.name, assignment.location))?;
             self.modules[module].types[index].type_ = type_;
         }
 
@@ -1660,6 +1662,20 @@ impl Compiler {
         Ok(())
     }
 
+    /// An error found in a type, with the type and its place, if it has no
+    /// place of its own.
+    fn in_type(&self, error: String, name: &str, location: Option<Location>) -> String {
+        if error.contains(" at line ") {
+            return error;
+        }
+
+        format!(
+            "{}, in type '{name}'{}.",
+            error.trim_end_matches('.'),
+            self.place(location)
+        )
+    }
+
     /// Writes the effective constraints of all the types, while the values
     /// and the imports they may refer to are still there. They are worked
     /// out of the types as they are written, which this does not change.
@@ -1672,7 +1688,8 @@ impl Compiler {
             for (t, assignment) in module.types.iter().enumerate() {
                 let mut type_ = assignment.type_.clone();
 
-                self.write_effective(&mut type_, m, &mut memo)?;
+                self.write_effective(&mut type_, m, &mut memo)
+                    .map_err(|error| self.in_type(error, &assignment.name, assignment.location))?;
                 written.push((m, t, type_));
             }
 
@@ -1680,7 +1697,11 @@ impl Compiler {
                 for (f, field) in class.fields.iter().enumerate() {
                     let mut type_ = field.type_.clone();
 
-                    self.write_effective(&mut type_, m, &mut memo)?;
+                    self.write_effective(&mut type_, m, &mut memo)
+                        .map_err(|error| {
+                            let name = format!("{}.{}", class.name, field.name);
+                            self.in_type(error, &name, field.location.or(class.location))
+                        })?;
                     fields.push((m, c, f, type_));
                 }
             }

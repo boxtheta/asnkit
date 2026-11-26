@@ -277,7 +277,11 @@ fn a_number_of_a_tag_beyond_64_bits_is_an_error() {
         assert_eq!(error.kind, "CompileError", "{types}");
         assert_eq!(
             error.message,
-            format!("Tag number {number} in module 'Foo' is not from 0 to {largest}.")
+            format!(
+                "Tag number {number} in module 'Foo' is not from 0 to {largest}, in type 'A', at \
+                 line {}, column 1.",
+                types.lines().count() + 1
+            )
         );
     }
 }

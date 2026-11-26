@@ -969,7 +969,7 @@ fn a_real_number_is_never_an_integer() {
         compile(&module("r REAL ::= 1.5\nT ::= INTEGER (0..r)"))
             .unwrap_err()
             .message,
-        "The bound 1.5 of a constraint is not an integer."
+        "The bound 1.5 of a constraint is not an integer, in type 'T', at line 3, column 1."
     );
 }
 

@@ -325,6 +325,11 @@ security fixes.
   `P {INTEGER: v} ::= SEQUENCE { a INTEGER DEFAULT v }` with
   `v BOOLEAN ::= TRUE`, was taken for that value in a default, which
   `P {5}` was compiled with as TRUE: it is the parameter.
+- An error found as the tags of a type or its effective constraints
+  are worked out, as `The bound 1.5 of a constraint is not an integer`
+  or `Tag number 'r' in module 'M' is not an integer`, told no place.
+  It tells the type and its place, as `, in type 'T', at line 3,
+  column 1`.
 - An item of an `ENUMERATED` as a single value of a constraint, as
   `E5 ::= E (a | b)` where `E ::= ENUMERATED { a, b, c }`, was looked up
   as a value of the module, and the specification was refused, as

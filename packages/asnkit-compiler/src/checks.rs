@@ -307,7 +307,7 @@ impl Compiler {
     }
 
     /// Where something is, as a message tells it after what it is.
-    fn place(&self, location: Option<Location>) -> String {
+    pub(super) fn place(&self, location: Option<Location>) -> String {
         let Some((source, line, column)) = location else {
             return String::new();
         };

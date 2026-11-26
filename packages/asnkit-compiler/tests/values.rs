@@ -1100,3 +1100,30 @@ fn an_item_of_an_enumeration_is_a_single_value_of_it() {
          (ENUMERATED), do not permit"
     );
 }
+
+/// An error of a bound of a constraint or of the number of a tag, found
+/// as the type is worked out, tells the type and its place, which it did
+/// not.
+#[test]
+fn an_error_of_a_bound_or_a_tag_tells_its_place() {
+    for (body, expected) in [
+        (
+            "T ::= INTEGER (0..1e2)",
+            "The bound 100.0 of a constraint is not an integer, in type 'T', at line 2, column 1.",
+        ),
+        (
+            "x REAL ::= 1.5\nT ::= SEQUENCE { a INTEGER (0..x) }",
+            "The bound 1.5 of a constraint is not an integer, in type 'T', at line 3, column 1.",
+        ),
+        (
+            "r BOOLEAN ::= TRUE\nT ::= [r] INTEGER",
+            "Tag number 'r' in module 'M' is not an integer, in type 'T', at line 3, column 1.",
+        ),
+    ] {
+        assert_eq!(
+            compile(&module(body)).unwrap_err().message,
+            expected,
+            "{body}"
+        );
+    }
+}
