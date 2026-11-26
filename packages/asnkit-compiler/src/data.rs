@@ -61,16 +61,16 @@ fn parse_int(text: &str) -> Option<String> {
     })
 }
 
-/// `convert_number()` of the Python parser: an integer if it can be one.
+/// `convert_number()` of the Python parser: an integer if the digits of a
+/// word are one. A real number stays one, and so does a boolean: the
+/// Python parser made them integers, dropping the fraction, which is
+/// not a value of the type it was written for.
 pub fn convert_number(data: Data) -> Data {
     match data {
         Data::Word(text) => match parse_int(&text) {
             Some(number) => Data::Int(number),
             None => Data::Word(text),
         },
-        // int() of a float drops the fraction.
-        Data::Float(value) => Data::Int(format!("{}", value.trunc() as i128)),
-        Data::Bool(value) => Data::Int(if value { "1" } else { "0" }.to_string()),
         other => other,
     }
 }

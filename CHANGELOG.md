@@ -79,17 +79,35 @@ security fixes.
   were read as a union. The syntax tree has such a member as an
   `UnsupportedValue`, and `information_objects()` tells that the set is
   not resolved.
+- `.asnst`: a value setting of an object, and the value `DEFAULT` of a
+  field of a class, are read with the type of the field, as a value of
+  that type is in a value assignment, once the class is known: `TRUE`
+  of a `BOOLEAN` is `true` where it was the text `"TRUE"`, an `OBJECT
+  IDENTIFIER` is a list of its components where it was an
+  `UnsupportedValue`, a `SEQUENCE` is a `SequenceValue`. A plugin that
+  reads settings must take a setting as it takes a value of a value
+  assignment. A setting the parser does not read, in an object that
+  otherwise follows the syntax of its class, is an `UnsupportedValue`.
+  None of the `.asnst` files of the tests and the examples changes.
+- A real number is never made an integer: `1.5` for an `INTEGER`, in a
+  setting, a value assignment, a `DEFAULT` or a constraint, stays 1.5,
+  where the fraction was dropped. In a setting it is a
+  `ValueNotOfType`. As the bound of a constraint, as `INTEGER (1.5)`,
+  `SIZE (1.5)` or `(0..x)` where `x INTEGER ::= 1.5`, it is an error
+  that says so, where it was taken for 1; a `DEFAULT 1.5` of an
+  `INTEGER` member and `REAL (1.5)` are compiled as 1.5. No
+  specification of the tests and the examples has one.
 - `asnkit-compiler`: the syntax tree of the crate (`ast`) changes in
   ways that break code that makes its nodes:
   - `ObjectClassField` has `class_name`, `optional`, `unique` and
     `default`, and `kind()` tells what it is, a `FieldKind`.
   - `ObjectClassField`, `ObjectClassAssignment`, `ObjectAssignment`,
-    `ObjectSetAssignment`, `RawValue` and `ObjectField` have `source`, a
-    `Source`: where the parser found the node, which it reads again
-    once all modules are parsed. It is not part of the tree, and two
-    nodes that differ only in it are equal. A node made other than by
-    the parser has `Source::default()`; `ObjectField::new()` makes an
-    `ObjectField` with it.
+    `ObjectSetAssignment` and `RawValue` have `source`, a `Source`:
+    where the parser found the node, which it reads again once all
+    modules are parsed, and whether it has dummy parameters. It is not
+    part of the tree, and two nodes that differ only in it are equal. A
+    node made other than by the parser has `Source::default()`.
+  - `ObjectField::new()` makes an `ObjectField`, which is as it was.
 - `.asnst`: a type written in an object given in the syntax of its
   class, as `{ ARGUMENT SEQUENCE { name UTF8String } }`, has its members
   with their `location`, as in a type assignment: the object is read

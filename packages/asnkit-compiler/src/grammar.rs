@@ -3104,7 +3104,6 @@ fn class_field(i: &mut Input, class: &str) -> R<ObjectClassField> {
             // A value, or an object of a class not known yet, which is
             // read again with it.
             let tokens = commit(value_tokens(i))?;
-            field.source.text = Some(tokens.text.trim().to_string());
 
             setting_value(&tokens)
         });
@@ -3126,7 +3125,9 @@ pub(crate) fn value_set_field<T>(i: &mut Input, field: &ObjectClassField, class:
     )
 }
 
-/// The value of a value setting, or of the default of a value field.
+/// A value as it looks, without a type: a setting or a default of a
+/// field of a class not known yet, which is read again with the type of
+/// the field once it is (`typed_value()`).
 fn setting_value(tokens: &ValueTokens) -> Value {
     value_from_data(
         &convert_number(tok_data(&tokens.first)),
@@ -3371,7 +3372,6 @@ fn default_syntax(i: &mut Input) -> R<Vec<ObjectField>> {
 
     loop {
         let (name, _) = field_reference(i)?;
-        let mut text = None;
         let setting = if peek_char_ws(i).is_some_and(|c| c.is_ascii_uppercase()) {
             let checkpoint = i.checkpoint();
 
@@ -3391,19 +3391,10 @@ fn default_syntax(i: &mut Input) -> R<Vec<ObjectField>> {
                 return backtrack();
             }
 
-            text = Some(tokens.text.trim().to_string());
-
             setting_value(&tokens)
         };
 
-        fields.push(ObjectField {
-            name,
-            setting,
-            source: Source {
-                text,
-                ..Source::default()
-            },
-        });
+        fields.push(ObjectField { name, setting });
 
         if lit(i, ",").is_err() {
             break;
@@ -4035,6 +4026,10 @@ pub fn parse_all(i: &mut Input) -> R<SyntaxTree> {
 /// module, with the module each is in.
 pub(crate) trait Classes {
     fn class(&self, module: usize, name: &str) -> Option<(usize, &ObjectClassAssignment)>;
+
+    /// The name of the built-in type that the type `type_name` is, as
+    /// seen from `module`, past references, if it is found.
+    fn builtin_type_name(&self, module: usize, type_name: &str) -> Option<String>;
 }
 
 /// What reads objects once their classes are known, by the kind of each
@@ -4180,15 +4175,8 @@ fn read_object_once<'a>(
                 return backtrack();
             };
 
-            let (setting, text) = setting_of(i, r, module, field)?;
-            fields.push(ObjectField {
-                name,
-                setting,
-                source: Source {
-                    text,
-                    ..Source::default()
-                },
-            });
+            let setting = setting_of(i, r, module, field)?;
+            fields.push(ObjectField { name, setting });
 
             if lit(i, ",").is_err() {
                 break;
@@ -4241,32 +4229,49 @@ fn object_set_member(i: &mut Input, r: &mut Reader, module: usize, class_name: &
     object_set_element(i)
 }
 
-/// The setting of `field`, a field of a class in `module`, by its kind.
+/// The setting of `field`, a field of a class in `module`, by its kind:
+/// a value with the type of the field, as in a value assignment.
 pub(crate) fn read_setting(
     i: &mut Input,
     r: &mut Reader,
     module: usize,
     field: &ObjectClassField,
 ) -> R<Value> {
-    read_field_setting(i, r, module, field).map(|(setting, _)| setting)
+    let class_name = field.class_name.as_deref().unwrap_or_default();
+
+    match field.kind() {
+        FieldKind::Type => Ok(Value::Type(Box::new(type_setting(i)?))),
+        FieldKind::Value => {
+            let tokens = value_tokens(i)?;
+
+            Ok(typed_value(r, module, &tokens, &field.type_))
+        }
+        FieldKind::Object => {
+            if peek_char_ws(i) == Some('{') {
+                object_in_place(i, r, module, class_name)
+            } else {
+                Ok(Value::Identifier(identifier(i)?.0))
+            }
+        }
+        FieldKind::ObjectSet => {
+            let members = nested(i, |i| read_object_set(i, r, module, class_name))?;
+
+            Ok(Value::ObjectSet(members))
+        }
+    }
 }
 
-/// The setting of `field` in an object being read, and the text of a
-/// value setting: by the kind of the field or, if the object is read
-/// again as it did not match (see `Reader::lenient`), as it is.
-fn setting_of(
-    i: &mut Input,
-    r: &mut Reader,
-    module: usize,
-    field: &ObjectClassField,
-) -> R<(Value, Option<String>)> {
+/// The setting of `field` in an object being read: by the kind of the
+/// field or, if the object is read again as it did not match (see
+/// `Reader::lenient`), as it is.
+fn setting_of(i: &mut Input, r: &mut Reader, module: usize, field: &ObjectClassField) -> R<Value> {
     if !r.lenient {
-        return read_field_setting(i, r, module, field);
+        return read_setting(i, r, module, field);
     }
 
     let checkpoint = i.checkpoint();
 
-    match read_field_setting(i, r, module, field) {
+    match read_setting(i, r, module, field) {
         Ok(read) if at_stop(i, r) => return Ok(read),
         // Too deep to read: the object is not read, as it was not.
         Err(error) if i.state.conversion_error.is_some() => {
@@ -4282,11 +4287,11 @@ fn setting_of(
     // A setting of another kind: a value for a type, a type or a name
     // for a value, an object or a set.
     let other = match field.kind() {
-        FieldKind::Type => value_tokens(i).map(|tokens| (setting_value(&tokens), None)),
+        FieldKind::Type => value_tokens(i).map(|tokens| setting_value(&tokens)),
         _ if peek_char_ws(i).is_some_and(|c| c.is_ascii_uppercase()) => {
-            type_setting(i).map(|type_| (Value::Type(Box::new(type_)), None))
+            type_setting(i).map(|type_| Value::Type(Box::new(type_)))
         }
-        _ => value_tokens(i).map(|tokens| (setting_value(&tokens), None)),
+        _ => value_tokens(i).map(|tokens| setting_value(&tokens)),
     };
 
     if let Ok(read) = other
@@ -4298,7 +4303,7 @@ fn setting_of(
     forget_failure(i, &checkpoint);
     skip_setting(i, r)?;
 
-    Ok((Value::UnsupportedValue, None))
+    Ok(Value::UnsupportedValue)
 }
 
 /// Whether what comes next may come after a setting: the end of the
@@ -4373,41 +4378,17 @@ fn skip_setting(i: &mut Input, r: &Reader) -> R<()> {
     Ok(())
 }
 
-/// `read_setting()`, and the text of a value setting as it is written.
-fn read_field_setting(
-    i: &mut Input,
-    r: &mut Reader,
-    module: usize,
-    field: &ObjectClassField,
-) -> R<(Value, Option<String>)> {
-    let class_name = field.class_name.as_deref().unwrap_or_default();
+/// A value of `type_`, a type written in `module`, as a value of it is
+/// in a value assignment or a `DEFAULT` of a member: converted with the
+/// name of the type, and an object identifier with the built-in type it
+/// is.
+fn typed_value(r: &Reader, module: usize, tokens: &ValueTokens, type_: &Type) -> Value {
+    let type_name = type_.type_name();
+    let data = convert_value(tokens, Some(&type_name));
+    let builtin = r.classes.builtin_type_name(module, &type_name);
+    let data = crate::objects::object_identifier_value(data, builtin.as_deref());
 
-    match field.kind() {
-        FieldKind::Type => Ok((Value::Type(Box::new(type_setting(i)?)), None)),
-        FieldKind::Value => {
-            let tokens = value_tokens(i)?;
-
-            Ok((setting_value(&tokens), Some(tokens.text.trim().to_string())))
-        }
-        FieldKind::Object => {
-            if peek_char_ws(i) == Some('{') {
-                Ok((object_in_place(i, r, module, class_name)?, None))
-            } else {
-                Ok((Value::Identifier(identifier(i)?.0), None))
-            }
-        }
-        FieldKind::ObjectSet => {
-            let members = nested(i, |i| read_object_set(i, r, module, class_name))?;
-
-            Ok((Value::ObjectSet(members), None))
-        }
-    }
-}
-
-/// The data of a value as its text is written, read with the name of
-/// its type if it is a built-in type, or `None` if it is not a value.
-pub(crate) fn value_data(text: &str, type_name: Option<&str>) -> Option<Data> {
-    read_text(text, value_tokens).map(|tokens| convert_value(&tokens, type_name))
+    value_from_data(&data, Where::Value, Some(&type_name), false)
 }
 
 /// An object of the class `class_name`, as seen from `module`, written
@@ -4485,27 +4466,19 @@ fn syntax_match<'a>(
             SyntaxToken::Word(word) if word == "," => lit(i, ",")?,
             SyntaxToken::Word(word) if !word.starts_with('&') => syntax_keyword(i, word)?,
             SyntaxToken::Word(word) => {
-                let (setting, text) = match class.fields.iter().find(|f| &f.name == word) {
+                let setting = match class.fields.iter().find(|f| &f.name == word) {
                     Some(field) => setting_of(i, r, module, field)?,
                     // A field the class does not have is read by the case
                     // of its name, as when the class was not known.
                     None if word[1..].starts_with(|c: char| c.is_ascii_uppercase()) => {
-                        (Value::Type(Box::new(parse_type(i)?)), None)
+                        Value::Type(Box::new(parse_type(i)?))
                     }
-                    None => {
-                        let tokens = value_tokens(i)?;
-
-                        (setting_value(&tokens), Some(tokens.text.trim().to_string()))
-                    }
+                    None => setting_value(&value_tokens(i)?),
                 };
 
                 fields.push(ObjectField {
                     name: word.clone(),
                     setting,
-                    source: Source {
-                        text,
-                        ..Source::default()
-                    },
                 });
             }
         }

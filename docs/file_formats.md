@@ -444,12 +444,22 @@ file with a field of another type than told here.
 - `optional` and `unique` of an `ObjectClassField` are booleans, true
   when the field is `OPTIONAL` or `UNIQUE`. Only a value field can be
   `UNIQUE`. `default` is what `DEFAULT` gives, as a setting of the
-  field is (see below).
+  field is (see below): that of a value field is a value of its type.
 
 - `setting` of an `ObjectField` is told by the kind of the field in
   its class. That of a type field is a type, and `Module.Type` is a
   `ReferencedType` with `Module` in `module_name`. That of a value
-  field is a value. That of an object field is an `Identifier`, the
+  field is a value of the type of the field, as a value of that type
+  is in a `ValueAssignment` or a `default` of a `Member`: `TRUE` of a
+  `BOOLEAN` is `true` and `"TRUE"` the text, an item of an `ENUMERATED`
+  an `Identifier`, an `OBJECT IDENTIFIER` a list of its components, a
+  `SEQUENCE` a `SequenceValue`, and `1.5` a real number whatever the
+  type, never the integer 1. A value field of a class that is not
+  found, or a value the parser does not read with its type, is what
+  it looks like. A setting the parser does not read, as information
+  from objects (`e1.&code`, X.681 15), `INSTANCE OF` or a type nested
+  too deep, in an object that otherwise follows the syntax of its
+  class, is an `UnsupportedValue`. That of an object field is an `Identifier`, the
   name of an object, or an `Object` in place. That of an object-set
   field is an `ObjectSet`, whose `members` are as those of an
   `ObjectSetAssignment`: names of objects or of object sets as text
@@ -469,9 +479,9 @@ file with a field of another type than told here.
   them.
 
 - Names are not followed, defaults of classes are not applied, and a
-  value setting is what it looks like, not a value of the type of its
-  field: `DEFAULT FALSE` is the text `"FALSE"`. The Rust crate
-  `asnkit-compiler` resolves them with `information_objects()` (see
+  value is not checked against its type: `CODE 1.5` for an `INTEGER`
+  is the real number 1.5. The Rust crate `asnkit-compiler` resolves
+  them, and tells what is wrong, with `information_objects()` (see
   [Information objects](plugins.md#information-objects)).
 
 - `pragmas` is a list of [pragmas](#pragmas), each a list of two text

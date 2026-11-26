@@ -128,6 +128,10 @@ impl Classes for Specification {
         self.find(Some(module), name, Kind::ObjectClass)
             .map(|(m, c)| (m, &self.modules[m].object_classes[c]))
     }
+
+    fn builtin_type_name(&self, module: usize, type_name: &str) -> Option<String> {
+        self.find_builtin_type_name(module, type_name)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -145,6 +149,17 @@ fn convert_object_identifier_value(
     data: Data,
     type_name: &str,
 ) -> Data {
+    object_identifier_value(
+        data,
+        specification
+            .find_builtin_type_name(module, type_name)
+            .as_deref(),
+    )
+}
+
+/// `convert_object_identifier_value()`, with the name of the built-in
+/// type that the type of the value is, if it is found.
+pub(crate) fn object_identifier_value(data: Data, builtin: Option<&str>) -> Data {
     let Data::Dict(members) = &data else {
         return data;
     };
@@ -164,7 +179,7 @@ fn convert_object_identifier_value(
         return data;
     }
 
-    let is_object_identifier = match specification.find_builtin_type_name(module, type_name) {
+    let is_object_identifier = match builtin {
         None => matches!(component, Data::Int(_)),
         Some(builtin) => builtin == "OBJECT IDENTIFIER" || builtin == "RELATIVE-OID",
     };
@@ -375,15 +390,19 @@ fn is_object_class_reference(name: &str) -> bool {
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// Reads again with its class the default of each object field and
-/// object-set field, which was read without it.
+/// Reads again the default of each value field with the type of the
+/// field, and of each object field and object-set field with its class,
+/// which were read without them.
 fn read_defaults(i: &mut Input, specification: &mut Specification) {
     let mut defaults = Vec::new();
 
     for (index, module) in specification.modules.iter().enumerate() {
         for (c, class) in module.object_classes.iter().enumerate() {
             for (f, field) in class.fields.iter().enumerate() {
-                if field.class_name.is_none() {
+                if !matches!(
+                    field.kind(),
+                    FieldKind::Value | FieldKind::Object | FieldKind::ObjectSet
+                ) {
                     continue;
                 }
 
@@ -393,6 +412,8 @@ fn read_defaults(i: &mut Input, specification: &mut Specification) {
 
                 let mut reader = Reader::new(specification);
 
+                // A value is read with the type of its field, as a value
+                // setting is.
                 if let Some(default) =
                     read_at(i, offset, |i| read_setting(i, &mut reader, index, field))
                 {

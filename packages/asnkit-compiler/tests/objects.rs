@@ -405,11 +405,11 @@ fn a_service_of_operations_and_errors_parses_and_compiles() {
         shape(field(&tree, r, "OPERATION", "&streaming")),
         (none(), false, false, identifier("unary"))
     );
-    // A value setting is as it was: a word that is not an identifier
-    // is a string.
+    // A value DEFAULT is read with the type of its field, as a DEFAULT of
+    // a member is: FALSE of a BOOLEAN is false, and not a text.
     assert_eq!(
         shape(field(&tree, r, "OPERATION", "&idempotent")),
-        (none(), false, false, json!("FALSE"))
+        (none(), false, false, json!(false))
     );
     assert_eq!(
         shape(field(&tree, r, "SERVICE", "&name")),
@@ -784,4 +784,163 @@ fn nodes_of_objects_are_made_outside_the_crate() {
     assert_eq!(class(), class());
     assert_eq!(object.clone(), object);
     assert_eq!(set.clone(), set);
+}
+
+/// Each type a value is read with, a value of it as written, and the
+/// value in the tree, as a value assignment of the type has it.
+fn typed_values() -> Vec<(&'static str, &'static str, Value)> {
+    vec![
+        ("BOOLEAN", "TRUE", json!(true)),
+        ("BOOLEAN", "FALSE", json!(false)),
+        ("IA5String", "\"FALSE\"", json!("FALSE")),
+        ("INTEGER", "-5", json!(-5)),
+        ("INTEGER { one(1) }", "one", identifier("one")),
+        ("Color", "green", identifier("green")),
+        ("REAL", "1.5", json!(1.5)),
+        (
+            "REAL",
+            "{ mantissa 1, base 10, exponent 2 }",
+            json!({"kind": "SequenceValue", "members": [
+                {"kind": "NamedValue", "name": "mantissa", "value": 1},
+                {"kind": "NamedValue", "name": "base", "value": 10},
+                {"kind": "NamedValue", "name": "exponent", "value": 2},
+            ]}),
+        ),
+        (
+            "OBJECT IDENTIFIER",
+            "{ iso(1) base 3 }",
+            json!([{"kind": "NamedValue", "name": "iso", "value": 1}, identifier("base"), 3]),
+        ),
+        ("Oid", "{ base 4 }", json!([identifier("base"), 4])),
+        (
+            "BIT STRING",
+            "'0101'B",
+            json!({"kind": "BinaryString", "bits": "0101"}),
+        ),
+        (
+            "BIT STRING",
+            "{ a, b }",
+            json!([identifier("a"), identifier("b")]),
+        ),
+        (
+            "OCTET STRING",
+            "'FF'H",
+            json!({"kind": "HexString", "digits": "ff"}),
+        ),
+        (
+            "Pair",
+            "{ a 1, b TRUE }",
+            json!({"kind": "SequenceValue", "members": [
+                {"kind": "NamedValue", "name": "a", "value": 1},
+                {"kind": "NamedValue", "name": "b", "value": true},
+            ]}),
+        ),
+        (
+            "Either",
+            "a : 1",
+            json!({"kind": "NamedValue", "name": "a", "value": 1}),
+        ),
+        ("SEQUENCE OF INTEGER", "{ 1, 2 }", json!([1, 2])),
+        ("NULL", "NULL", json!({"kind": "Null"})),
+    ]
+}
+
+const TYPES: &str = "Color ::= ENUMERATED { red, green }\n\
+                     Oid ::= OBJECT IDENTIFIER\n\
+                     Pair ::= SEQUENCE { a INTEGER, b BOOLEAN }\n\
+                     Either ::= CHOICE { a INTEGER, b BOOLEAN }\n\
+                     base OBJECT IDENTIFIER ::= { 1 2 }\n";
+
+#[test]
+fn a_value_setting_is_a_value_of_the_type_of_its_field() {
+    for (type_, written, expected) in typed_values() {
+        let input = module(&format!(
+            "{TYPES}C ::= CLASS {{ &id INTEGER, &v {type_} OPTIONAL }} WITH SYNTAX {{ ID &id [V &v] }}\n\
+             D ::= CLASS {{ &v {type_} DEFAULT {written} }}\n\
+             v {type_} ::= {written}\n\
+             a C ::= {{ ID 1 V {written} }}\nb C ::= {{ &id 1, &v {written} }}"
+        ));
+        let tree = parse(&input).unwrap();
+        let assignment = &named(&tree["modules"][0]["values"], "v")["value"];
+
+        // As a value assignment of the type has it, in the syntax of the
+        // class and with its fields, and as a DEFAULT.
+        assert_eq!(assignment, &expected, "{type_} {written}: value assignment");
+        assert_eq!(
+            setting(object(&tree, "Foo", "a"), "&v"),
+            &expected,
+            "{type_} {written}: syntax"
+        );
+        assert_eq!(
+            setting(object(&tree, "Foo", "b"), "&v"),
+            &expected,
+            "{type_} {written}: fields"
+        );
+        assert_eq!(
+            field(&tree, "Foo", "D", "&v")["default"],
+            expected,
+            "{type_} {written}: default"
+        );
+    }
+}
+
+#[test]
+fn a_real_number_is_never_an_integer() {
+    // CODE 1.5 is not a value of an INTEGER: it is kept as written, in the
+    // tree, in the view and in what is compiled, and is told.
+    let input = module(
+        "C ::= CLASS { &code INTEGER, &flag BOOLEAN DEFAULT TRUE } WITH SYNTAX { CODE &code [FLAG &flag] }\n\
+         a C ::= { CODE 1.5 }\nb C ::= { &code 1.5, &flag 1 }\n\
+         x INTEGER ::= 1.5\nT ::= SEQUENCE { m INTEGER DEFAULT 1.5 }\nR ::= REAL (1.5)",
+    );
+    let tree = parse(&input).unwrap();
+
+    assert_eq!(setting(object(&tree, "Foo", "a"), "&code"), &json!(1.5));
+    assert_eq!(setting(object(&tree, "Foo", "b"), "&code"), &json!(1.5));
+    assert_eq!(setting(object(&tree, "Foo", "b"), "&flag"), &json!(1));
+    assert_eq!(
+        named(&tree["modules"][0]["values"], "x")["value"],
+        json!(1.5)
+    );
+
+    let warnings: Vec<String> = compile_to_asni_with_warnings(&input, &CompileOptions::default())
+        .unwrap()
+        .warnings
+        .into_iter()
+        .map(|warning| warning.message)
+        .collect();
+
+    assert_eq!(
+        warnings,
+        [
+            "Setting '&code' of object 'a' in module 'Foo' is a real number, which is not a value \
+             of INTEGER, at line 3, column 1.",
+            "Setting '&code' of object 'b' in module 'Foo' is a real number, which is not a value \
+             of INTEGER, at line 4, column 1.",
+            "Setting '&flag' of object 'b' in module 'Foo' is 1, which is not a value of BOOLEAN, \
+             at line 4, column 1.",
+        ]
+    );
+
+    let view = information_objects(&input).unwrap();
+
+    for name in ["a", "b"] {
+        assert!(matches!(
+            view.object("Foo", name).unwrap().setting("&code"),
+            Some(Setting::Unresolved(_))
+        ));
+    }
+
+    // What is compiled has the real numbers as they are written.
+    let compiled = compile(&input).unwrap().to_string();
+
+    assert!(compiled.contains("1.5"), "{compiled}");
+
+    // And a bound that is a real number is an error, not an integer.
+    assert_eq!(
+        compile(&module("x INTEGER ::= 1.5\nT ::= INTEGER (0..x)"))
+            .unwrap_err()
+            .message,
+        "The bound 1.5 of a constraint is not an integer."
+    );
 }

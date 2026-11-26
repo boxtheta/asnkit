@@ -208,9 +208,6 @@ pub struct Source {
     /// The name after a field of a class, if it is a name alone, which
     /// may be that of a class or that of a type.
     pub(crate) reference: Option<String>,
-    /// The text of a value setting, or of the value after `DEFAULT` of a
-    /// value field, as it is written.
-    pub(crate) text: Option<String>,
     /// Whether a class, an object or an object set has dummy parameters
     /// (X.683 8), which the syntax tree does not have.
     pub(crate) parameterized: bool,
@@ -231,18 +228,12 @@ impl PartialEq for Source {
 pub struct ObjectField {
     pub name: String,
     pub setting: Value,
-    /// Where it was found, which is not part of the tree.
-    pub source: Source,
 }
 
 impl ObjectField {
     /// A field of an object and its setting.
     pub fn new(name: String, setting: Value) -> ObjectField {
-        ObjectField {
-            name,
-            setting,
-            source: Source::default(),
-        }
+        ObjectField { name, setting }
     }
 
     pub fn to_tree(&self) -> Json {

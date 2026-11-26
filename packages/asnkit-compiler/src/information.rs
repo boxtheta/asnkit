@@ -50,7 +50,7 @@ use crate::ast::{self, Body, FieldKind, Form, Location, MemberItem, Module, Type
 use crate::compile::{
     Compiler, capitalize, cycles, is_builtin_type_name, is_restricted_string_type,
 };
-use crate::data::{Data, Where, is_identifier, value_from_data};
+
 use crate::grammar::{Classes, DEPTH, Reader, read_object, read_text};
 use crate::lookup::{Found, Lookup, Section};
 use serde_json::Value as Json;
@@ -828,20 +828,8 @@ fn notation(value: &ast::Value) -> String {
     }
 }
 
-/// The data of a value as it was read, before it is converted.
-fn raw_of_data(data: Data, builtin: Option<&str>) -> Raw {
-    match data {
-        Data::Bool(value) => Raw::Bool(value),
-        Data::Int(digits) => Raw::Int(digits.parse().ok()),
-        Data::Float(_) => Raw::Float,
-        Data::CString(text) => Raw::Text(text),
-        Data::Word(word) if word == "NULL" => Raw::Null,
-        Data::Word(word) if is_identifier(&word) => Raw::Word(word),
-        data => Raw::Other(value_from_data(&data, Where::Value, builtin, false)),
-    }
-}
-
-/// A value as the syntax tree has it, of a value assignment.
+/// A value as the syntax tree has it: of a value assignment, or of a
+/// setting, which is read with the type of its field.
 fn raw_of_value(value: &ast::Value) -> Raw {
     match value {
         ast::Value::Bool(value) => Raw::Bool(*value),
@@ -934,6 +922,25 @@ impl Classes for Builder<'_> {
         self.lookup
             .at(module, Section::Class, name)
             .map(|(m, c)| (m, &self.modules[m].object_classes[c]))
+    }
+
+    fn builtin_type_name(&self, module: usize, type_name: &str) -> Option<String> {
+        let (mut module, mut name) = (module, type_name.to_string());
+
+        for _ in 0..REFERENCES {
+            let Some((m, t)) = self.lookup.at(module, Section::Type, &name) else {
+                // A built-in type has no lower case letters, as the
+                // reading of objects tells it.
+                return (name == name.to_uppercase()).then_some(name);
+            };
+
+            match &self.modules[m].types[t].type_.body {
+                Body::Referenced(next) | Body::Builtin(next) => (module, name) = (m, next.clone()),
+                _ => return Some(self.modules[m].types[t].type_.type_name()),
+            }
+        }
+
+        None
     }
 }
 
@@ -1503,10 +1510,9 @@ impl<'a> Builder<'a> {
         let subject = format!("The default of field '{}' of {}", field.name, context.owner);
         static UNSUPPORTED: ast::Value = ast::Value::UnsupportedValue;
         let value = field.default.as_ref().unwrap_or(&UNSUPPORTED);
-        let text = field.source.text.as_deref();
         let mut problems = Vec::new();
         let (setting, meta) = self.telling(Item::Default(m, c, f), |builder| {
-            builder.setting(value, text, (m, c), f, &context, &subject, &mut problems)
+            builder.setting(value, (m, c), f, &context, &subject, &mut problems)
         })?;
         let default = (setting, meta, problems);
 
@@ -1752,15 +1758,8 @@ impl<'a> Builder<'a> {
                 Some(given) => {
                     let subject = format!("Setting '{}' of {}", field.name, context.owner);
                     let mut problems = Vec::new();
-                    let (setting, setting_meta) = self.setting(
-                        &given.setting,
-                        given.source.text.as_deref(),
-                        (m, c),
-                        f,
-                        context,
-                        &subject,
-                        &mut problems,
-                    )?;
+                    let (setting, setting_meta) =
+                        self.setting(&given.setting, (m, c), f, context, &subject, &mut problems)?;
 
                     object.unresolved.extend(problems);
                     object.settings.push(FieldSetting {
@@ -1884,14 +1883,11 @@ impl<'a> Builder<'a> {
         meta.key = Some(self.intern(key));
     }
 
-    /// The setting of field `f` of `class`, as the syntax tree has it,
-    /// with the text of a value as written. What is not resolved is put
-    /// in `problems`.
-    #[allow(clippy::too_many_arguments)]
+    /// The setting of field `f` of `class`, as the syntax tree has it.
+    /// What is not resolved is put in `problems`.
     fn setting(
         &mut self,
         value: &'a ast::Value,
-        text: Option<&str>,
         (m, c): (usize, usize),
         f: usize,
         context: &Context,
@@ -1987,7 +1983,7 @@ impl<'a> Builder<'a> {
                         }
                     }
                     ast::Value::Type(_) => return wrong_kind(self, problems, "a type"),
-                    _ => self.raw(value, text, m, c, f),
+                    _ => raw_of_value(value),
                 };
 
                 match self.value(raw, m, c, f, context.module, 0) {
@@ -2705,27 +2701,6 @@ impl<'a> Builder<'a> {
         }
 
         Simple::Other(None)
-    }
-
-    /// A value as it is written: its text read again, or what the
-    /// syntax tree has.
-    fn raw(&mut self, value: &ast::Value, text: Option<&str>, m: usize, c: usize, f: usize) -> Raw {
-        let simple = self.simple(m, c, f);
-        let builtin = match &*simple {
-            Simple::Other(Some(name)) => Some(name.as_str()),
-            _ => None,
-        };
-        let oid = builtin.filter(|name| matches!(*name, "OBJECT IDENTIFIER" | "RELATIVE-OID"));
-
-        if text == Some("NULL") {
-            return Raw::Null;
-        }
-
-        if let Some(data) = text.and_then(|text| crate::grammar::value_data(text, oid)) {
-            return raw_of_data(data, builtin);
-        }
-
-        raw_of_value(value)
     }
 
     /// A value of the value field `f` of class `c` of module `m`, written

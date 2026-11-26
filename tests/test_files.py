@@ -189,6 +189,70 @@ class FilesTest(unittest.TestCase):
             "&Errors", [field.name for field in classes["EVERY-FIELD"].fields]
         )
 
+    def test_value_settings(self):
+        # A value setting of an object, and a value DEFAULT of a field,
+        # are values of the type of their field, as a value of that type
+        # is in a value assignment: in the syntax of the class and with
+        # its fields.
+        specification = (
+            "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+            "Color ::= ENUMERATED { red, green }\n"
+            "Sq ::= SEQUENCE { a INTEGER, b BOOLEAN }\n"
+            "Ch ::= CHOICE { a INTEGER, b BOOLEAN }\n"
+            "C ::= CLASS { &code INTEGER, &flag BOOLEAN DEFAULT FALSE,\n"
+            "  &name IA5String OPTIONAL, &color Color DEFAULT green,\n"
+            "  &r REAL OPTIONAL, &oid OBJECT IDENTIFIER OPTIONAL,\n"
+            "  &bits BIT STRING OPTIONAL, &octets OCTET STRING OPTIONAL,\n"
+            "  &sq Sq OPTIONAL, &ch Ch OPTIONAL, &null NULL OPTIONAL }\n"
+            "  WITH SYNTAX { CODE &code [FLAG &flag] [NAME &name] [COLOR &color]\n"
+            "  [R &r] [OID &oid] [BITS &bits] [OCTETS &octets] [SQ &sq] [CH &ch]\n"
+            "  [NULL &null] }\n"
+            "base OBJECT IDENTIFIER ::= { 1 2 }\n"
+            'a C ::= { CODE 1 FLAG TRUE NAME "FALSE" COLOR red R 1.5\n'
+            "  OID { base 3 } BITS '0101'B OCTETS 'FF'H SQ { a 1, b TRUE }\n"
+            "  CH a : 1 NULL NULL }\n"
+            "b C ::= { &code 1.5, &flag FALSE, &r { mantissa 1, base 10, exponent 2 } }\n"
+            "END\n"
+        )
+        tree = syntax.from_asnst(fixtures.parse_string_to_asnst(specification))
+        module = tree.modules[0]
+        objects = {item.name: item.object for item in module.objects}
+        a = {field.name: field.setting for field in objects["a"].fields}
+        b = {field.name: field.setting for field in objects["b"].fields}
+
+        self.assertEqual(a["&code"], 1)
+        self.assertIs(a["&flag"], True)
+        self.assertEqual(a["&name"], "FALSE")
+        self.assertEqual(a["&color"], nodes.Identifier(name="red"))
+        self.assertEqual(a["&r"], 1.5)
+        self.assertEqual(a["&oid"], (nodes.Identifier(name="base"), 3))
+        self.assertEqual(a["&bits"], nodes.BinaryString(bits="0101"))
+        self.assertEqual(a["&octets"], nodes.HexString(digits="ff"))
+        self.assertEqual(
+            a["&sq"],
+            nodes.SequenceValue(
+                members=(
+                    nodes.NamedValue(name="a", value=1),
+                    nodes.NamedValue(name="b", value=True),
+                )
+            ),
+        )
+        self.assertEqual(a["&ch"], nodes.NamedValue(name="a", value=1))
+        self.assertEqual(a["&null"], nodes.Null())
+
+        # A real number for an INTEGER is kept as it is written.
+        self.assertEqual(b["&code"], 1.5)
+        self.assertIs(b["&flag"], False)
+        self.assertIsInstance(b["&r"], nodes.SequenceValue)
+
+        defaults = {
+            field.name: field.default for field in module.object_classes[0].fields
+        }
+
+        self.assertIs(defaults["&flag"], False)
+        self.assertEqual(defaults["&color"], nodes.Identifier(name="green"))
+        self.assertEqual(syntax.from_asnst(syntax.to_asnst(tree)), tree)
+
     def test_pragmas(self):
         # The comments --@ key = value before a module, an assignment
         # or a member are pairs of the node in the syntax tree, and are

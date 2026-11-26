@@ -213,6 +213,15 @@ class ObjectField(Node):
     object-set field such as ``&Errors``. An object that could not be
     read with its class is an UnresolvedObject.
 
+    A value is read with the type of its field, as a value of that type
+    is in a ValueAssignment or a default of a Member, and is any of the
+    shapes of a value: ``TRUE`` of a BOOLEAN is True and ``"TRUE"`` of
+    an IA5String the string, ``1.5`` stays a float whatever the type,
+    an item of an ENUMERATED is an Identifier, an OBJECT IDENTIFIER a
+    tuple of its components. A setting the compiler can not read, as
+    ``e1.&code`` (X.681 15), is an UnsupportedValue. If the class is not
+    known, a value is read as it looks, without a type.
+
     """
 
     name: str
@@ -651,8 +660,9 @@ class ObjectClassField(Node):
 
     `default` is what ``DEFAULT`` gives, as a setting of the field is
     (see ObjectField): a type for a type field, a value for a value
-    field, an Identifier or an Object for an object field, and an
-    ObjectSet for an object-set field. None if it has no default.
+    field, read with the type of the field, an Identifier or an Object
+    for an object field, and an ObjectSet for an object-set field. None
+    if it has no default.
 
     A compiled specification has none of `class_name`, `optional`,
     `unique` and `default`.
