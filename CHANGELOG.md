@@ -499,6 +499,24 @@ security fixes.
 
 ### Fixed
 
+- The limit of what `COMPONENTS OF` takes in counted again from zero for
+  each type given actual parameters, so that `COMPONENTS OF` a dummy
+  parameter in the type of a member, as `P{T} ::= SEQUENCE { m SEQUENCE {
+  COMPONENTS OF T }, x NULL }` given to 1500 types each of the one
+  before, ran out of memory; and at the top of a type it counted the
+  members in the types of what it took in, once for each type that took
+  them in, so that 700 types each of `COMPONENTS OF W` and a member, of a
+  `W` of a hundred members each of a type of two, which 2.0.0-rc9
+  compiled, were refused. What is copied is now counted in all the
+  specification, whatever way it is taken in by, in parts of members (a
+  member, each constraint of its type and its default) that track the
+  memory it takes, up to 1 048 576, as is what is taken in of each type,
+  which is held once; and once a name is met twice in the members of a
+  type, which is an error, nothing more is taken in there, so that types
+  that each take in two of the one before them are refused at once. All
+  that 2.0.0-rc9 compiled in 2 GiB compiles, and the rest is an error
+  that names the limit, in less memory than 1.4 GB.
+
 - The compiler held more than at 2.0.0-rc9 at its most, a fourth more of a
   wide specification, so that one of 3400 types of a hundred members no
   longer compiled in 2 GiB: the copy of the syntax tree that the checks

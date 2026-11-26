@@ -655,6 +655,7 @@ fn compile_all_here(
         instantiated: None,
         ends: Default::default(),
         written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
+        taken_in: std::cell::Cell::new(0),
     };
 
     compiler.resolve().map_err(compile_error)?;

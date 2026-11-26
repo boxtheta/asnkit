@@ -638,9 +638,9 @@ fn names_of_members_taken_in_from_another_module_are_looked_up_there() {
 
 /// What COMPONENTS OF takes in is taken in once for each type: twelve
 /// types that each take in two of the one before them, in types of their
-/// members, are compiled, and more meet the limit of the members taken
-/// in, which is an error that names it, where it took time that doubled
-/// with each type, and memory with it once taken in at any depth.
+/// members, are compiled, and more meet the limit of the parts of members
+/// taken in, which is an error that names it, where it took time that
+/// doubled with each type, and memory with it once taken in at any depth.
 #[test]
 fn components_of_in_one_another_is_taken_in_once_and_has_a_limit() {
     let fan = |count: usize| {
@@ -660,13 +660,15 @@ fn components_of_in_one_another_is_taken_in_once_and_has_a_limit() {
 
     assert!(compile(&module(&fan(12))).is_ok());
 
-    for count in [16, 40, 400] {
+    for count in [21, 40, 400] {
         let error = compile(&module(&fan(count))).unwrap_err();
 
         assert!(
             error.message.starts_with(
-                "The types of the specification take in more than 131072 members by COMPONENTS \
-                 OF in the types of their members, which is a limit of the compiler"
+                "The types of the specification take in by COMPONENTS OF more than 1048576 parts \
+                 of members, a member, each constraint of its type and its default, with those \
+                 in its type, each written in each type that takes it in, which is a limit of \
+                 the compiler"
             ),
             "{count}: {error}"
         );
@@ -676,20 +678,21 @@ fn components_of_in_one_another_is_taken_in_once_and_has_a_limit() {
     // is taken in at the top of another, as it is written there too.
     let mut copies = String::new();
 
-    for i in 0..64 {
+    for i in 0..300 {
         copies += &format!("B{i} ::= SEQUENCE {{ COMPONENTS OF A11 }}\n");
     }
 
     assert!(compile(&module(&(fan(12) + &copies))).is_err());
 }
 
-/// `COMPONENTS OF` at the top of types takes in no more than the members
-/// written, each once, however many types take them in: 70 types that
+/// `COMPONENTS OF` at the top of types takes in what it takes in, which is
+/// counted as it is copied, as in the types of members: 70 types that
 /// take in the 1000 members of one, and 363 that each take in the one
 /// before, were refused over 65 536 members in all, which base compiled
-/// (X.680 25.5).
+/// (X.680 25.5), and so were 700 that each take in a hundred members each
+/// with a type of two, over 131 072, where base compiled 2000 of them.
 #[test]
-fn components_of_at_the_top_of_types_has_no_limit_of_members() {
+fn components_of_at_the_top_of_types_is_counted_as_it_is_copied() {
     let members: Vec<String> = (0..1000)
         .map(|i| format!("m{i} INTEGER OPTIONAL"))
         .collect();
@@ -711,4 +714,15 @@ fn components_of_at_the_top_of_types_has_no_limit_of_members() {
     }
 
     assert!(compile(&module(&types)).is_ok());
+
+    let members: Vec<String> = (0..100)
+        .map(|i| format!("m{i} SEQUENCE {{ a INTEGER, b BOOLEAN }} OPTIONAL"))
+        .collect();
+    let mut types = format!("W ::= SEQUENCE {{ {} }}\n", members.join(", "));
+
+    for i in 0..700 {
+        types += &format!("T{i} ::= SEQUENCE {{ COMPONENTS OF W, z{i} NULL }}\n");
+    }
+
+    compile(&module(&types)).unwrap();
 }

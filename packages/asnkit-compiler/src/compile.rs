@@ -216,6 +216,9 @@ pub struct Compiler {
     /// values in defaults, in all the types given actual parameters, or
     /// `None` once more were (`WRITTEN_DEFAULTS`).
     pub written_defaults: std::cell::Cell<Option<usize>>,
+    /// How many members `COMPONENTS OF` has copied into the types that take
+    /// them in, in all the specification (`TAKEN_IN_MEMBERS`).
+    pub taken_in: std::cell::Cell<usize>,
 }
 
 /// How many parts of values, as an integer or a value in braces with
@@ -547,7 +550,7 @@ fn members_ref(type_: &Type) -> Option<&Vec<MemberItem>> {
 /// and are not counted, but those in their types are. What `COMPONENTS
 /// OF` takes in of a type is worked out once, and is counted where it is
 /// taken in.
-pub(crate) const TAKEN_IN_MEMBERS: usize = 1 << 17;
+pub(crate) const TAKEN_IN_MEMBERS: usize = 1 << 20;
 
 /// The root members of a type, with what `COMPONENTS OF` in them takes
 /// in, the module they are written in, and how many members they are,
@@ -573,9 +576,6 @@ pub(crate) struct Taking {
     /// `COMPONENTS OF` is taken in once the type is given its actual
     /// parameters.
     dummies: Vec<String>,
-    /// How many members `COMPONENTS OF` in the types of members has taken
-    /// in, in all the types of the specification.
-    in_members: usize,
 }
 
 impl Compiler {
@@ -592,6 +592,12 @@ impl Compiler {
         taking: &mut Taking,
     ) -> CompileResult<Vec<MemberItem>> {
         let mut expanded = Vec::new();
+        // The names of the members so far: once one is met twice, which is
+        // an error the check of the names of members tells (X.680 25.14),
+        // nothing more is taken in, as two COMPONENTS OF of one type taken
+        // in each by the next would double what is copied with each.
+        let mut names: HashSet<String> = HashSet::new();
+        let mut twice = false;
 
         for item in items {
             match item {
@@ -603,11 +609,18 @@ impl Compiler {
                     taking.in_member -= 1;
 
                     taken?;
+                    twice |= !names.insert(member.name.clone());
                     expanded.push(MemberItem::Member(member));
                 }
-                MemberItem::Group(group) => expanded.push(MemberItem::Group(
-                    self.take_in_items(group, module, taking)?,
-                )),
+                MemberItem::Group(group) => {
+                    let group = MemberItem::Group(self.take_in_items(group, module, taking)?);
+
+                    for name in member_names_at_top(&group) {
+                        twice |= !names.insert(name);
+                    }
+
+                    expanded.push(group);
+                }
                 MemberItem::ExtensionMarker => expanded.push(MemberItem::ExtensionMarker),
                 MemberItem::ComponentsOf(type_)
                     if type_.common.actual_parameters.is_none()
@@ -615,25 +628,19 @@ impl Compiler {
                 {
                     expanded.push(item.clone());
                 }
+                MemberItem::ComponentsOf(_) if twice => {}
                 MemberItem::ComponentsOf(type_) => {
                     let (root, m, size) = self.root_of(type_, module, taking)?;
 
-                    // What is in the types of members, as written in each
-                    // type it is taken in.
-                    taking.in_members += match taking.in_member {
-                        0 => size - members_at_top(&root),
-                        _ => size,
-                    };
+                    // Each member taken in is copied into the type, with
+                    // those in its type, counted in all the specification,
+                    // whatever way it is taken in by.
+                    let copied = self.taken_in.get().saturating_add(size);
 
-                    if taking.in_members > TAKEN_IN_MEMBERS {
-                        return Err(format!(
-                            "The types of the specification take in more than \
-                             {TAKEN_IN_MEMBERS} members by COMPONENTS OF in the types of their \
-                             members, which is a limit of the compiler, at COMPONENTS OF '{}' in \
-                             module '{}'",
-                            type_.type_name(),
-                            self.modules[module].name
-                        ));
+                    self.taken_in.set(copied);
+
+                    if copied > TAKEN_IN_MEMBERS {
+                        return Err(self.taken_in_limit(type_, module));
                     }
 
                     for item in root.iter() {
@@ -645,6 +652,10 @@ impl Compiler {
                             self.of_module(&mut item, m);
                         }
 
+                        for name in member_names_at_top(&item) {
+                            twice |= !names.insert(name);
+                        }
+
                         expanded.push(item);
                     }
                 }
@@ -652,6 +663,19 @@ impl Compiler {
         }
 
         Ok(expanded)
+    }
+
+    /// The error of a specification of which `COMPONENTS OF type_`, in
+    /// `module`, takes in more than `TAKEN_IN_MEMBERS` parts of members.
+    fn taken_in_limit(&self, type_: &Type, module: usize) -> String {
+        format!(
+            "The types of the specification take in by COMPONENTS OF more than \
+             {TAKEN_IN_MEMBERS} parts of members, a member, each constraint of its type and its \
+             default, with those in its type, each written in each type that takes it in, which is \
+             a limit of the compiler, at COMPONENTS OF '{}' in module '{}'",
+            type_.type_name(),
+            self.modules[module].name
+        )
     }
 
     /// Gives a member taken in from module `m`, or the members of a group,
@@ -826,6 +850,16 @@ impl Compiler {
         let taken = Rc::new(taken);
         let size = members_in(&taken);
 
+        // What is taken in of each type is held once, as long as the types
+        // are taken in, and is counted as what is copied is.
+        let held = self.taken_in.get().saturating_add(size);
+
+        self.taken_in.set(held);
+
+        if held > TAKEN_IN_MEMBERS {
+            return Err(self.taken_in_limit(type_, module));
+        }
+
         taking
             .taken
             .insert((m, t), (taken.clone(), written_in, size));
@@ -870,17 +904,10 @@ impl Compiler {
     /// Takes in what each `COMPONENTS OF` of the types of a module takes
     /// in, and of the types of the fields of its classes, at any depth,
     /// as `COMPONENTS OF` is never in what is compiled.
-    fn pre_process_components_of(
-        &mut self,
-        module: usize,
-        in_members: &mut usize,
-    ) -> CompileResult<()> {
+    fn pre_process_components_of(&mut self, module: usize) -> CompileResult<()> {
         // What is taken in of a type is as it is now, which may be before
         // or after its own module is worked on.
-        let mut taking = Taking {
-            in_members: *in_members,
-            ..Taking::default()
-        };
+        let mut taking = Taking::default();
 
         for index in 0..self.modules[module].types.len() {
             let mut type_ = self.modules[module].types[index].type_.clone();
@@ -916,8 +943,6 @@ impl Compiler {
                 }
             }
         }
-
-        *in_members = taking.in_members;
 
         Ok(())
     }
@@ -984,38 +1009,40 @@ fn of_module_named(type_: &mut Type, name: &str) {
     }
 }
 
-/// How many members there are in `items`, with those of groups and those
-/// in their types, at any depth.
+/// How many parts the members `items` are, which tells how much memory a
+/// copy of them takes: one for each member, with those of groups and those
+/// in their types at any depth, one for each constraint of their types and
+/// one for a default. A member of two constraints and a default takes about
+/// three times what one of neither does (A2 of the review of the branch).
 fn members_in(items: &[MemberItem]) -> usize {
     fn in_type(type_: &Type) -> usize {
-        match &type_.body {
-            Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => members_in(items),
-            Body::SequenceOf(element, _) | Body::SetOf(element, _) => in_type(element),
-            _ => 0,
-        }
+        type_.common.constraints.as_ref().map_or(0, Vec::len)
+            + match &type_.body {
+                Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => members_in(items),
+                Body::SequenceOf(element, _) | Body::SetOf(element, _) => in_type(element),
+                _ => 0,
+            }
     }
 
     items
         .iter()
         .map(|item| match item {
-            MemberItem::Member(member) => 1 + in_type(&member.type_),
+            MemberItem::Member(member) => {
+                1 + in_type(&member.type_) + usize::from(member.default.is_some())
+            }
             MemberItem::Group(group) => members_in(group),
             _ => 0,
         })
         .sum()
 }
 
-/// How many members there are in `items`, with those of groups, but not
-/// those in their types.
-fn members_at_top(items: &[MemberItem]) -> usize {
-    items
-        .iter()
-        .map(|item| match item {
-            MemberItem::Member(_) => 1,
-            MemberItem::Group(group) => members_at_top(group),
-            _ => 0,
-        })
-        .sum()
+/// The names of a member, or of the members of a group.
+fn member_names_at_top(item: &MemberItem) -> Vec<String> {
+    match item {
+        MemberItem::Member(member) => vec![member.name.clone()],
+        MemberItem::Group(group) => group.iter().flat_map(member_names_at_top).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Whether an item of members is `COMPONENTS OF`, or has one in its
@@ -2506,10 +2533,9 @@ impl Compiler {
                 .iter()
                 .any(|assignment| has_actual_parameters(&assignment.type_))
         });
-        let mut in_members = 0;
 
         for module in 0..self.modules.len() {
-            self.pre_process_components_of(module, &mut in_members)?;
+            self.pre_process_components_of(module)?;
             self.pre_process_extensibility_implied(module);
             self.pre_process_tags(module)?;
             self.pre_process_defaults(module);
@@ -2741,6 +2767,7 @@ mod tests {
         let mut compiler = Compiler {
             ends: Default::default(),
             written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
+            taken_in: std::cell::Cell::new(0),
             modules: tree.modules,
             files: None,
             dropped_fields: Vec::new(),
@@ -2750,6 +2777,62 @@ mod tests {
         compiler.resolve().unwrap();
 
         compiler.modules
+    }
+
+    /// What COMPONENTS OF has copied of a specification, once resolved.
+    fn taken_in(text: &str) -> usize {
+        let input = crate::Input::String(format!(
+            "M DEFINITIONS IMPLICIT TAGS ::= BEGIN\n{text}\nEND\n"
+        ));
+        let (tree, _) = crate::parse_tree(&input).unwrap();
+        let mut compiler = Compiler {
+            ends: Default::default(),
+            written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
+            taken_in: std::cell::Cell::new(0),
+            modules: tree.modules,
+            files: None,
+            dropped_fields: Vec::new(),
+            instantiated: None,
+        };
+
+        let _ = compiler.resolve();
+
+        compiler.taken_in.get()
+    }
+
+    /// What COMPONENTS OF takes in is counted in all the specification,
+    /// whatever way it comes by: of a dummy parameter, in each type given
+    /// actual parameters, where the count began again with each (A1 of the
+    /// review of the branch).
+    #[test]
+    fn what_is_taken_in_is_counted_over_the_specification() {
+        let members: Vec<String> = (0..100).map(|i| format!("w{i} NULL")).collect();
+        let text = format!(
+            "Q{{T}} ::= SEQUENCE {{ a SEQUENCE {{ COMPONENTS OF T }} }}\n\
+             W ::= SEQUENCE {{ {} }}\nX0 ::= Q{{W}}\nX1 ::= Q{{W}}\nX2 ::= Q{{W}}",
+            members.join(", ")
+        );
+
+        assert!(taken_in(&text) >= 300, "{}", taken_in(&text));
+    }
+
+    /// Once a name is met twice in the members of a type, nothing more is
+    /// taken in there: forty types that each take in two of the one before
+    /// them at the top, which is an error (X.680 25.14), took in a number
+    /// of members that doubled with each, more than there is memory for.
+    #[test]
+    fn nothing_more_is_taken_in_once_a_name_is_met_twice() {
+        let mut text = String::from("A0 ::= SEQUENCE { a NULL }\n");
+
+        for i in 1..40 {
+            text += &format!(
+                "A{i} ::= SEQUENCE {{ COMPONENTS OF A{}, COMPONENTS OF A{} }}\n",
+                i - 1,
+                i - 1
+            );
+        }
+
+        assert!(taken_in(&text) < 200, "{}", taken_in(&text));
     }
 
     /// The compact form made one assignment at a time is that of the whole
@@ -2776,6 +2859,7 @@ mod tests {
             let mut compiler = Compiler {
                 ends: Default::default(),
                 written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
+                taken_in: std::cell::Cell::new(0),
                 modules: tree.modules,
                 files,
                 dropped_fields: Vec::new(),

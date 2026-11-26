@@ -93,18 +93,20 @@ crash:
   constraint exactly, worked out to 2^20 bits at most where it is too
   near a bound to tell otherwise, beyond which it is not checked, which
   is told as a `LimitReached`.
-- `COMPONENTS OF` in the types of members takes in 131 072 members at
-  most, in all the types of a specification, with those in the types
-  of the members it takes in, and so does `COMPONENTS OF` at the top of
-  a type of those in the types of the members it takes in: what is
-  taken in is written in each type that takes it in, and types that take
-  in two of the one before them in their members take in a number that
-  doubles with each type, more than there is memory for. More is an
-  error, `The types of the specification take in more than 131072
-  members by COMPONENTS OF in the types of their members`, with the
-  place of the type. The members `COMPONENTS OF` takes in at the top of
-  a type are of names of its own, no more than are written, and have no
-  limit: what it takes in of a type is worked out once.
+- `COMPONENTS OF` takes in 1 048 576 parts of members at most, in all
+  the types of a specification, however it comes to them: at the top of
+  a type, in the types of its members, and in a type given actual
+  parameters. A part is a member, each constraint of its type and its
+  default, with those of the members in its type, and each is counted in
+  each type it is copied into, as it is written there, and once more as
+  what is taken in of each type is held once: so it tracks the memory the
+  compiler takes, about 1.5 KB a part at most, and types that each take
+  in two of the one before them, or the one before them with a member
+  more, take in a number that grows with each type faster than there is
+  memory for. More is an error, `The types of the specification take in
+  by COMPONENTS OF more than 1048576 parts of members`, with the place of
+  the `COMPONENTS OF`. Once a name is met twice in the members of a type,
+  an error (X.680 25.14), nothing more is taken in there.
 - A value given for a dummy value is written in each default it is in,
   as a compiled specification has it: in all the types given actual
   parameters, 4 194 304 parts of values at most, an integer, a string
