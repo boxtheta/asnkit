@@ -1041,3 +1041,32 @@ fn a_value_that_can_not_be_checked_is_told() {
         )]
     );
 }
+
+/// A real number may have an exponent after its integer part, with no
+/// decimal point (X.680 12.9), as `1e5`: it was a syntax error. It is the
+/// real number it is, and not an integer.
+#[test]
+fn a_real_number_with_an_exponent_and_no_fraction_is_read() {
+    for (exponent, fraction) in [
+        ("x REAL ::= 1e5", "x REAL ::= 100000.0"),
+        ("x REAL ::= 1E-2", "x REAL ::= 0.01"),
+        ("x REAL ::= -1e+3", "x REAL ::= -1000.0"),
+        (
+            "S ::= SEQUENCE { a REAL DEFAULT 2e3 }",
+            "S ::= SEQUENCE { a REAL DEFAULT 2000.0 }",
+        ),
+        ("T ::= REAL (0..1e2)", "T ::= REAL (0..100.0)"),
+    ] {
+        assert_eq!(
+            compile(&module(exponent)).unwrap(),
+            compile(&module(fraction)).unwrap(),
+            "{exponent}"
+        );
+    }
+
+    assert!(
+        error_of("S ::= SEQUENCE { a INTEGER DEFAULT 1e5 }").starts_with(
+            "The default of 'S.a' in module 'M' is 100000.0, which is not a value of INTEGER"
+        )
+    );
+}

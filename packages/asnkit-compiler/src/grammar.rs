@@ -599,7 +599,8 @@ fn real_number(i: &mut Input) -> R<Tok> {
         }
     }
 
-    if text.contains('.') {
+    // A real number has a decimal point, an exponent or both (X.680 12.9).
+    if text.contains(['.', 'e', 'E']) {
         // float() of Python.
         let value: f64 = text.parse().unwrap_or(0.0);
 
@@ -624,8 +625,6 @@ fn real_number(i: &mut Input) -> R<Tok> {
     {
         Ok(Tok::Int(convert_int_text(&number)))
     } else {
-        // An exponent without a fraction is not an integer, which the
-        // Python parser fails to convert.
         i.reset(&checkpoint);
 
         fail(i, offset, "number")

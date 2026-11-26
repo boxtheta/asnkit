@@ -325,6 +325,10 @@ security fixes.
   `P {INTEGER: v} ::= SEQUENCE { a INTEGER DEFAULT v }` with
   `v BOOLEAN ::= TRUE`, was taken for that value in a default, which
   `P {5}` was compiled with as TRUE: it is the parameter.
+- A real number with an exponent and no decimal point, as `1e5` or
+  `2E-3`, which X.680 12.9 permits, was a syntax error wherever it was
+  written. It is read as the real number it is, as `1.0e5` was, and so
+  is not a value of an `INTEGER`.
 - A single value of a CHOICE in a constraint, as `C (a : 1)`, was a
   syntax error. It is read, and not looked into further.
 - The items of an `ENUMERATED` without a number are numbered as X.680
