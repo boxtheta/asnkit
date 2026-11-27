@@ -550,7 +550,7 @@ fn members_ref(type_: &Type) -> Option<&Vec<MemberItem>> {
 /// what it copies, with what the compiler makes of each member, named item
 /// and component of `WITH COMPONENTS` once copied, so that the memory a
 /// specification takes of what `COMPONENTS OF` copies is near this,
-/// whatever the members are (from 0.92 to 1.11 MiB a million bytes, of
+/// whatever the members are (from 0.89 to 1.11 MiB a million bytes, of
 /// members of every kind measured). As `COMPONENTS OF` in a type in a type
 /// takes in what it takes in, a few types may take in more members than
 /// there is memory for, as each of types `A2 ::= SEQUENCE { x SEQUENCE {
@@ -563,8 +563,8 @@ fn members_ref(type_: &Type) -> Option<&Vec<MemberItem>> {
 /// counted where it is copied, and once more as it is held. 2.0.0-rc9
 /// compiled at most about 1 237 000 000 bytes of it in 2 GiB (4100 types of
 /// `COMPONENTS OF` a type of a hundred members each of ten constraints),
-/// which compile in 1.2 GB; the limit, a twelfth more, is met at about 1.5
-/// GB at most.
+/// which compile in 1.1 GB; the limit, a twelfth more, is met at 1.3 GB at
+/// most, and what is under it takes 1.5 GB at most.
 pub(crate) const TAKEN_IN_BYTES: usize = 5 << 28;
 
 /// The root members of a type, with what `COMPONENTS OF` in them takes

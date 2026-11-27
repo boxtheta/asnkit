@@ -109,13 +109,13 @@ crash:
   which were measured. It is counted in each type it is copied into, and
   once more as what is taken in of each type is held once. So the memory
   the compiler takes of what is copied is within a tenth of what it
-  weighs, of members of every kind measured: constraints, defaults small
+  weighs, from 0.89 to 1.11 MiB for each million bytes, of members of every kind measured: constraints, defaults small
   and large, enumerations, named numbers, strings, `WITH COMPONENTS`,
-  `SEQUENCE OF` and types in types. The limit is met at about 1.1 GB, and
-  a specification under it takes 1.5 GB at most. The most that 2.0.0-rc9
+  `SEQUENCE OF` and types in types. The limit is met at 1.3 GB at most,
+  and a specification under it takes 1.5 GB at most. The most that 2.0.0-rc9
   compiled in 2 GiB, 4100 types of `COMPONENTS OF` a type of a hundred
   members of ten constraints each, weighs 1 237 000 000 bytes and
-  compiles in 1.2 GB. Types that each take in two of the one before them,
+  compiles in 1.1 GB. Types that each take in two of the one before them,
   or the one before them with a member more, take in a number that grows
   with each type faster than there is memory for. More is an error, `The
   types of the specification take in by COMPONENTS OF more than
@@ -126,7 +126,7 @@ crash:
   as a compiled specification has it: in all the types given actual
   parameters, 2 097 152 parts of values at most, an integer, a string
   or a value in braces with what is in it each a part, are so written,
-  which take about 620 bytes a part at most, 1.3 GB in all, as values in
+  which take about 410 bytes a part at most, 860 MB in all, as values in
   braces of two integers each do (250 bytes a part of integers). More is an
   error, `The types given actual parameters put more than 2097152 parts
   of values ... in the place of dummy values in defaults`, with the
@@ -177,10 +177,7 @@ It does not read `COMPONENTS OF` of a type written in place, as
 `COMPONENTS OF SEQUENCE { e INTEGER }`, which is valid (X.680 25.5):
 a syntax tree names the type of `COMPONENTS OF`, and so the compiler
 refuses it with an error that says so. Name the type in a type
-assignment of its own. Nor does it read `COMPONENTS OF` a dummy
-parameter in a module of `AUTOMATIC TAGS`, of which the automatic tags
-are given after what it takes in once the type is given its actual
-parameters (X.680 25.4): that is an error that says so too.
+assignment of its own.
 
 What meets a limit is not resolved, with a reason that says so, and the
 compiler warns of it with a `LimitReached`, which tells what is

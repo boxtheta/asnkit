@@ -228,8 +228,8 @@ security fixes.
   a million, more than there is memory for. What is copied is counted
   as the blocks of the heap it takes, with what the compiler makes of a
   member, an item of a list of names and a component of `WITH
-  COMPONENTS` once copied, so that the limit is met at about 1.1 GB, and
-  what is under it takes up to 1.5 GB, whatever the members are.
+  COMPONENTS` once copied, so that the limit is met at 1.3 GB at most,
+  and what is under it takes up to 1.5 GB, whatever the members are.
   `COMPONENTS OF` of a type given actual parameters is taken in 64 levels
   deep at most, and deeper is an error that names it.
 - A value given for a dummy value is written in each default it is in:
@@ -628,8 +628,8 @@ security fixes.
   copied once more for the defaults of the type, so that one of 690 000
   such values, under the limit, ran out of memory and aborted. Values are
   written in the compact form at once, and the value is not copied for
-  the defaults: one of 699 000 such values, at the limit, compiles in 1.3
-  GB, 620 bytes a part, and one of 2 097 000 integers in 532 MB, where it
+  the defaults: one of 699 000 such values, at the limit, compiles in 856
+  MB, 410 bytes a part, and one of 2 097 000 integers in 531 MB, where it
   took 659 MB. The `.asni` file does not change.
 
 - A name in a type given actual parameters was looked up in the module
@@ -851,11 +851,11 @@ security fixes.
   DEFAULT v }`, aborted out of memory. It is counted in the bytes of the
   heap each copy takes, defaults with all that is in them, and what the
   compiler makes of each member once copied, which comes within a tenth
-  of the memory a specification of members of every kind measured takes
+  (0.89 to 1.11 MiB for each million bytes) of the memory a specification of members of every kind measured takes
   of them (see the README of `asnkit-compiler`). Every specification of
   `COMPONENTS OF` of the review of this, and of every shape measured,
   that 2.0.0-rc9 compiled in 2 GiB compiles, the most of it 4100 types of
-  `COMPONENTS OF` a type of a hundred members of ten constraints, in 1.2
+  `COMPONENTS OF` a type of a hundred members of ten constraints, in 1.1
   GB, of which 2.0.0-rc9 took 2024 MB; and the 200 types of the default
   above, which 2.0.0-rc9 compiled only as it did not put the value in the
   default, compile in 1.27 GB, and 2000 of them meet the limit. More is
@@ -874,7 +874,7 @@ security fixes.
   are written, which that does not change, and the values of the types
   given actual parameters are checked in the modules themselves, before
   they are resolved, and told after the errors of the resolver as
-  before: 900 MB and 1386 bytes a member. No `.asni` file, warning or
+  before: 900 MB at most and 1386 bytes a member. No `.asni` file, warning or
   error of the corpus, of `tests/valid` or of 265 sets of published
   modules changes.
 
