@@ -1082,3 +1082,74 @@ fn a_string_over_lines_is_read_the_same_everywhere() {
     assert_eq!(inner(setting(o, "&q")), json!("uvwx"));
     assert!(compile(&input).is_ok());
 }
+
+/// A type written as the setting of a type field of an object, or as the
+/// default of a type field of a class, is checked as the type of a type
+/// assignment is: a value in it that is not of its type, a constraint of
+/// a value of another type and two members of one name are errors, and a
+/// name of a type in it that is not defined or imported is an
+/// `UnknownType`, as that of the setting itself is. Each compiled in
+/// silence, so that the README's "wherever it is written" was not so (A13
+/// of review 7).
+#[test]
+fn types_in_objects_are_checked_as_types_are() {
+    let class = "C ::= CLASS { &T, &id INTEGER }\n";
+
+    for (body, message) in [
+        (
+            "c C ::= { &T SEQUENCE { b INTEGER DEFAULT TRUE }, &id 1 }",
+            "The default of 'c.&T.b' in module 'Foo' is TRUE, which is not a value of INTEGER",
+        ),
+        (
+            "c C ::= { &T INTEGER (0..TRUE), &id 1 }",
+            "Expected an integer in a constraint, but got true, in the setting of 'c.&T' in \
+             module 'Foo'",
+        ),
+        (
+            "S C ::= { { &T SEQUENCE { a INTEGER DEFAULT TRUE }, &id 1 } }",
+            "The default of 'S.&T.a' in module 'Foo' is TRUE, which is not a value of INTEGER",
+        ),
+        (
+            "c C ::= { &T SEQUENCE { a INTEGER, a BOOLEAN }, &id 1 }",
+            "Type 'c.&T' in module 'Foo' has two members named 'a', which a SEQUENCE may not \
+             have (X.680 25.14)",
+        ),
+    ] {
+        let error = compile(&module(&format!("{class}{body}"))).unwrap_err();
+
+        assert!(error.message.starts_with(message), "{body}: {error}");
+    }
+
+    let error = compile(&module(
+        "C ::= CLASS { &T DEFAULT SEQUENCE { a INTEGER DEFAULT TRUE }, &id INTEGER }",
+    ))
+    .unwrap_err();
+
+    assert!(
+        error
+            .message
+            .starts_with("The default of 'C.&T.a' in module 'Foo' is TRUE"),
+        "{error}"
+    );
+
+    for body in [
+        "c C ::= { &T SEQUENCE { b Q }, &id 1 }",
+        "W ::= SEQUENCE { a INTEGER }\n\
+         c C ::= { &T SEQUENCE { b INTEGER, COMPONENTS OF W, COMPONENTS OF Q }, &id 1 }",
+    ] {
+        let warnings = compile_to_asni_with_warnings(
+            &module(&format!("{class}{body}")),
+            &CompileOptions::default(),
+        )
+        .unwrap()
+        .warnings;
+
+        assert!(
+            warnings.iter().any(|warning| warning.kind == "UnknownType"
+                && warning
+                    .message
+                    .contains("names type 'Q', which is not defined or imported")),
+            "{body}: {warnings:?}"
+        );
+    }
+}

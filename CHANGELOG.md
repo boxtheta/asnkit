@@ -645,6 +645,19 @@ security fixes.
   and a type given for a dummy parameter in the module it is given in.
   The `.asni` file of such a specification changes.
 
+- A type written as the setting of a type field of an object, or as the
+  `DEFAULT` of a type field of a class, was not checked (2.0.0-rc9 the
+  same): `&T SEQUENCE { b INTEGER DEFAULT TRUE }`, `&T INTEGER
+  (0..TRUE)` and `&T SEQUENCE { a INTEGER, a BOOLEAN }` compiled in
+  silence, where the type of a type assignment is an error, and so did a
+  name of a type in it that is not defined, as `&T SEQUENCE { b Q }`. It
+  is checked as the type of a type assignment is: a value in it that is
+  not of its type, a constraint of a value of another type and two
+  members of one name are errors, and a name of a type in it that is not
+  defined or imported is an `UnknownType`, as that of the setting itself
+  is. It is resolved so when every name in it is found and none is given
+  actual parameters, which is otherwise told as before.
+
 - A tagged type as an actual parameter, as `P{[2] INTEGER}`, which is a
   type (X.683 9.1, X.680 31.1), was a syntax error (2.0.0-rc9 the same).
   It is read, and its tag is implicit or explicit as the module it is

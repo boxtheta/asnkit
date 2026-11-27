@@ -4856,6 +4856,106 @@ impl<'a> Values<'a> {
         told
     }
 
+    /// Checks a type written as the setting of a type field of an object,
+    /// or as the default of a type field of a class, as the type of a type
+    /// assignment is checked: the values in it, and the names of the
+    /// members of each list in it (X.680 25.14, 27.4, 29.10). `path` names
+    /// it, as `c.&T`, in the assignment `root`, written in `module`.
+    pub(crate) fn check_type_setting(
+        &self,
+        type_: &'a Type,
+        module: usize,
+        root: &str,
+        path: &str,
+        location: Option<ast::Location>,
+        files: Option<&[String]>,
+    ) -> Result<(), String> {
+        let at = At {
+            note: String::new(),
+            root: root.to_string(),
+            path,
+            module,
+            scope: module,
+            location,
+        };
+
+        self.check_type(type_, &at, None, files)?;
+        self.member_names_of(type_, path, module, location, files)
+    }
+
+    /// Fails at the first list of members in `type_`, or in a type in it,
+    /// with two of the same name, of those written in it.
+    fn member_names_of(
+        &self,
+        type_: &Type,
+        path: &str,
+        module: usize,
+        location: Option<ast::Location>,
+        files: Option<&[String]>,
+    ) -> Result<(), String> {
+        let (items, what, clause) = match &type_.body {
+            Body::Sequence(items) => (items, "SEQUENCE", "X.680 25.14"),
+            Body::Set(items) => (items, "SET", "X.680 25.14 and 27.4"),
+            Body::Choice(items) => (items, "CHOICE", "X.680 29.10"),
+            Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
+                return self.member_names_of(
+                    element,
+                    &format!("{path}[]"),
+                    module,
+                    location,
+                    files,
+                );
+            }
+            _ => return Ok(()),
+        };
+        let members: Vec<&ast::Member> = items
+            .iter()
+            .flat_map(|item| match item {
+                MemberItem::Member(member) => vec![member],
+                MemberItem::Group(group) => group
+                    .iter()
+                    .filter_map(|item| match item {
+                        MemberItem::Member(member) => Some(member),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        let mut seen = HashSet::new();
+
+        for member in &members {
+            if !seen.insert(member.name.as_str()) {
+                let named = match what {
+                    "CHOICE" => "alternatives",
+                    _ => "members",
+                };
+
+                return Err(format!(
+                    "Type '{path}' in module '{}' has two {named} named '{}', which a {what} may \
+                     not have ({clause}){}.",
+                    self.modules[module].name,
+                    member.name,
+                    Self::place(files, member.location.or(location))
+                ));
+            }
+        }
+
+        for member in members {
+            let path = format!("{path}.{}", member.name);
+
+            self.member_names_of(
+                &member.type_,
+                &path,
+                module,
+                member.location.or(location),
+                files,
+            )?;
+        }
+
+        Ok(())
+    }
+
     /// Checks a type and the types in it.
     fn check_type(
         &self,

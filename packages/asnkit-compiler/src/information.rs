@@ -806,6 +806,9 @@ enum Item {
 
 struct Builder<'a> {
     modules: &'a [Module],
+    /// The compiler that resolved the modules, which resolves a type of a
+    /// type setting as it does the type of a type assignment.
+    compiler: &'a Compiler,
     files: Option<&'a [String]>,
     /// The check of values, which looks names up.
     values: Values<'a>,
@@ -865,6 +868,7 @@ pub(crate) fn build(
 ) -> Result<(InformationObjects, Vec<Warning>), String> {
     let mut builder = Builder {
         modules,
+        compiler,
         files: compiler.files.as_deref(),
         values: Values::new(modules),
         objects: Vec::new(),
@@ -2729,6 +2733,39 @@ impl<'a> Builder<'a> {
         let result = match field.kind() {
             FieldKind::Type => match value {
                 ast::Value::Type(type_) => {
+                    // As the type of a type assignment is checked, which the
+                    // README says of a value wherever it is written.
+                    let owner = context.owner.split('\'').nth(1).unwrap_or_default();
+                    let path = format!("{owner}.{field_name}");
+
+                    self.values.check_type_setting(
+                        type_,
+                        context.module,
+                        &context.root,
+                        &path,
+                        context.location,
+                        self.files,
+                    )?;
+                    // Its constraints and named numbers, resolved as those
+                    // of a type assignment are, if every name in it is found:
+                    // else it is told, as above or by `type_setting()`.
+                    if !self.unknown_types_in(type_, context, subject)
+                        && self.all_found(type_, context.module)
+                    {
+                        let mut resolved = (**type_).clone();
+
+                        self.compiler
+                            .resolve_setting_type(&mut resolved, context.module)
+                            .map_err(|error| {
+                                format!(
+                                    "{}, in the setting of '{path}' in module '{}'{}.",
+                                    error.trim_end_matches('.'),
+                                    self.modules[context.module].name,
+                                    self.place_text(context.location)
+                                )
+                            })?;
+                    }
+
                     let setting = self.type_setting(type_, context, subject, &mut inner);
 
                     meta.key = self.type_setting_key(&setting, context.module);
@@ -3135,6 +3172,124 @@ impl<'a> Builder<'a> {
 
     // ------------------------------------------------------------------
     // Types
+
+    /// Tells, as an `UnknownType`, each name of a type in `type_`, a type
+    /// setting, that is not defined or imported, as `type_setting()` tells
+    /// that of the setting itself: of its members, its element, what
+    /// `COMPONENTS OF` in it names and the types given as its actual
+    /// parameters, at any depth.
+    /// Whether one is.
+    fn unknown_types_in(&mut self, type_: &Type, context: &Context, subject: &str) -> bool {
+        let mut inner: Vec<&Type> = Vec::new();
+        let mut unknown = false;
+
+        match &type_.body {
+            Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+                for item in items {
+                    match item {
+                        ast::MemberItem::Member(member) => inner.push(&member.type_),
+                        ast::MemberItem::Group(group) => {
+                            for item in group {
+                                if let ast::MemberItem::Member(member) = item {
+                                    inner.push(&member.type_);
+                                }
+                            }
+                        }
+                        ast::MemberItem::ComponentsOf(taken) => inner.push(taken),
+                        ast::MemberItem::ExtensionMarker => {}
+                    }
+                }
+            }
+            Body::SequenceOf(element, _) | Body::SetOf(element, _) => inner.push(element),
+            _ => {}
+        }
+
+        for parameter in type_.common.actual_parameters.iter().flatten() {
+            if let ast::Value::Type(given) = parameter {
+                inner.push(given);
+            }
+        }
+
+        for type_ in inner {
+            if let Body::Referenced(name) = &type_.body
+                && type_.common.module_name.is_none()
+                && !name.contains('.')
+                && !name.contains('&')
+                && !crate::compile::is_x680_type_name(name)
+                && matches!(
+                    self.find(context.module, name, Section::Type),
+                    Found::Nowhere
+                )
+            {
+                self.warn(
+                    UNKNOWN_TYPE,
+                    format!("{subject} names type '{name}', which is not defined or imported"),
+                    context,
+                );
+                unknown = true;
+            }
+
+            unknown |= self.unknown_types_in(type_, context, subject);
+        }
+
+        unknown
+    }
+
+    /// Whether every type `type_` names, itself and those in it, is
+    /// defined or imported from a module that is given, and is a type the
+    /// compiler reads, and none is a field of a class or given actual
+    /// parameters, which the resolved modules do not have as written.
+    fn all_found(&self, type_: &Type, module: usize) -> bool {
+        if type_.common.actual_parameters.is_some() {
+            return false;
+        }
+
+        if let Body::Referenced(name) = &type_.body {
+            if name.contains('.') || name.contains('&') {
+                return false;
+            }
+
+            if crate::compile::is_x680_type_name(name) {
+                if !crate::compile::is_builtin_type_name(name) {
+                    return false;
+                }
+            } else {
+                let module = match &type_.common.module_name {
+                    Some(named) => match self.values.lookup.module(named) {
+                        Some(index) => index,
+                        None => return false,
+                    },
+                    None => module,
+                };
+
+                if !matches!(self.find(module, name, Section::Type), Found::At(..)) {
+                    return false;
+                }
+            }
+        }
+
+        let inner = match &type_.body {
+            Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => items
+                .iter()
+                .flat_map(|item| match item {
+                    ast::MemberItem::Member(member) => vec![&member.type_],
+                    ast::MemberItem::Group(group) => group
+                        .iter()
+                        .filter_map(|item| match item {
+                            ast::MemberItem::Member(member) => Some(&member.type_),
+                            _ => None,
+                        })
+                        .collect(),
+                    ast::MemberItem::ComponentsOf(taken) => vec![&**taken],
+                    ast::MemberItem::ExtensionMarker => Vec::new(),
+                })
+                .collect(),
+            Body::SequenceOf(element, _) | Body::SetOf(element, _) => vec![&**element],
+            _ => Vec::new(),
+        };
+
+        inner.into_iter().all(|inner| self.all_found(inner, module))
+    }
 
     fn type_setting(
         &mut self,

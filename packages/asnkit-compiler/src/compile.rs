@@ -2638,6 +2638,19 @@ impl Compiler {
         Ok(module)
     }
 
+    /// Resolves a type written as a type setting of an object, or a
+    /// default of a type field of a class, in `module`, as the type of a
+    /// type assignment is, with its effective constraints: an error is
+    /// one it would be there.
+    pub(crate) fn resolve_setting_type(
+        &self,
+        type_: &mut Type,
+        module: usize,
+    ) -> CompileResult<()> {
+        self.resolve_type(type_, module)?;
+        self.write_effective(type_, module, &mut effective::Memo::new())
+    }
+
     fn resolve_type(&self, type_: &mut Type, module: usize) -> CompileResult<()> {
         let type_module = self.resolve_module_name(type_, module)?;
 

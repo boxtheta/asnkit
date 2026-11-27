@@ -428,7 +428,10 @@ A value that is not of its type is an error, wherever it is written: a
 `DEFAULT` of a member, a value assignment, the number of a named number,
 a named bit or an item of an enumeration given by reference, a single
 value of a constraint, and a setting of an information object or a
-`DEFAULT` of a field of a class. It is never truncated or converted:
+`DEFAULT` of a field of a class, also in a type written as the setting
+of a type field or its `DEFAULT`, which is checked as the type of a
+type assignment is, with the names of its members. It is never
+truncated or converted:
 `1.5`, `2.0` and `TRUE` are not values of an `INTEGER`, and a value by
 reference is one of the type of the value it names, as `r REAL ::= 2`
 is not an `INTEGER`. A value outside a constraint is an error where
