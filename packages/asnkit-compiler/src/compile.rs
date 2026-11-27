@@ -212,8 +212,8 @@ pub struct Compiler {
     /// values in defaults, in all the types given actual parameters, or
     /// `None` once more were (`WRITTEN_DEFAULTS`).
     pub written_defaults: std::cell::Cell<Option<usize>>,
-    /// How many members `COMPONENTS OF` has copied into the types that take
-    /// them in, in all the specification (`TAKEN_IN_MEMBERS`).
+    /// How many bytes `COMPONENTS OF` has copied into the types that take
+    /// them in, in all the specification (`TAKEN_IN_BYTES`).
     pub taken_in: std::cell::Cell<usize>,
 }
 
@@ -537,21 +537,27 @@ fn members_ref(type_: &Type) -> Option<&Vec<MemberItem>> {
 // ----------------------------------------------------------------------
 // COMPONENTS OF
 
-/// How many members `COMPONENTS OF` in the types of members takes in, in
-/// all the types of a specification, at most. As `COMPONENTS OF` in a type
-/// in a type takes in what it takes in, a few types may take in more
-/// members than there is memory for, as each of types `A2 ::= SEQUENCE {
-/// x SEQUENCE { COMPONENTS OF A1 }, y SEQUENCE { COMPONENTS OF A1 } }`
-/// taking in two of the one before it takes in twice as many, and twenty
-/// of them a million, each written in a compiled specification where it
-/// is taken in. They are counted in all the types and not in each, as
-/// two such ways of types, each within a limit of its own, may need more
-/// memory than there is. The members `COMPONENTS OF` at the top of a
-/// type takes in are of other names, each once, no more than are written,
-/// and are not counted, but those in their types are. What `COMPONENTS
-/// OF` takes in of a type is worked out once, and is counted where it is
-/// taken in.
-pub(crate) const TAKEN_IN_MEMBERS: usize = 1 << 20;
+/// How many bytes `COMPONENTS OF` copies, in all the types of a
+/// specification, at most, as `crate::weight` counts them: the blocks of
+/// what it copies, with what the compiler makes of each member, named item
+/// and component of `WITH COMPONENTS` once copied, so that the memory a
+/// specification takes of what `COMPONENTS OF` copies is near this,
+/// whatever the members are (from 0.92 to 1.11 MiB a million bytes, of
+/// members of every kind measured). As `COMPONENTS OF` in a type in a type
+/// takes in what it takes in, a few types may take in more members than
+/// there is memory for, as each of types `A2 ::= SEQUENCE { x SEQUENCE {
+/// COMPONENTS OF A1 }, y SEQUENCE { COMPONENTS OF A1 } }` taking in two of
+/// the one before it takes in twice as many, and twenty of them a million,
+/// each written in a compiled specification where it is taken in. They are
+/// counted in all the types and not in each, as two such ways of types,
+/// each within a limit of its own, may need more memory than there is.
+/// What `COMPONENTS OF` takes in of a type is worked out once, and is
+/// counted where it is copied, and once more as it is held. 2.0.0-rc9
+/// compiled at most about 1 237 000 000 bytes of it in 2 GiB (4100 types of
+/// `COMPONENTS OF` a type of a hundred members each of ten constraints),
+/// which compile in 1.2 GB; the limit, a twelfth more, is met at about 1.5
+/// GB at most.
+pub(crate) const TAKEN_IN_BYTES: usize = 5 << 28;
 
 /// The root members of a type, with what `COMPONENTS OF` in them takes
 /// in, the module they are written in, and how many members they are,
@@ -662,7 +668,7 @@ impl Compiler {
 
                     self.taken_in.set(copied);
 
-                    if copied > TAKEN_IN_MEMBERS {
+                    if copied > TAKEN_IN_BYTES {
                         return Err(self.taken_in_limit(type_, module));
                     }
 
@@ -692,13 +698,13 @@ impl Compiler {
     }
 
     /// The error of a specification of which `COMPONENTS OF type_`, in
-    /// `module`, takes in more than `TAKEN_IN_MEMBERS` parts of members.
+    /// `module`, copies more than `TAKEN_IN_BYTES`.
     fn taken_in_limit(&self, type_: &Type, module: usize) -> String {
         format!(
             "The types of the specification take in by COMPONENTS OF more than \
-             {TAKEN_IN_MEMBERS} parts of members, a member, each constraint of its type and its \
-             default, with those in its type, each written in each type that takes it in, which is \
-             a limit of the compiler, at COMPONENTS OF '{}' in module '{}'",
+             {TAKEN_IN_BYTES} bytes of members, with their types, constraints and defaults, each \
+             copied into each type that takes it in, which is a limit of the compiler, at \
+             COMPONENTS OF '{}' in module '{}'",
             type_.type_name(),
             self.modules[module].name
         )
@@ -945,7 +951,7 @@ impl Compiler {
 
         self.taken_in.set(held);
 
-        if held > TAKEN_IN_MEMBERS {
+        if held > TAKEN_IN_BYTES {
             return Err(self.taken_in_limit(type_, module));
         }
 
@@ -1098,31 +1104,10 @@ fn of_module_named(type_: &mut Type, name: &str) {
     }
 }
 
-/// How many parts the members `items` are, which tells how much memory a
-/// copy of them takes: one for each member, with those of groups and those
-/// in their types at any depth, one for each constraint of their types and
-/// one for a default. A member of two constraints and a default takes about
-/// three times what one of neither does (A2 of the review of the branch).
+/// How many bytes the members `items` take once copied, with what the
+/// compiler makes of them (`crate::weight`), which `TAKEN_IN_BYTES` counts.
 fn members_in(items: &[MemberItem]) -> usize {
-    fn in_type(type_: &Type) -> usize {
-        type_.common.constraints.as_ref().map_or(0, Vec::len)
-            + match &type_.body {
-                Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => members_in(items),
-                Body::SequenceOf(element, _) | Body::SetOf(element, _) => in_type(element),
-                _ => 0,
-            }
-    }
-
-    items
-        .iter()
-        .map(|item| match item {
-            MemberItem::Member(member) => {
-                1 + in_type(&member.type_) + usize::from(member.default.is_some())
-            }
-            MemberItem::Group(group) => members_in(group),
-            _ => 0,
-        })
-        .sum()
+    crate::weight::of_items(items)
 }
 
 /// What a type that `COMPONENTS OF` takes in is, as a message tells it, or
@@ -3107,7 +3092,54 @@ mod tests {
             members.join(", ")
         );
 
-        assert!(taken_in(&text) >= 300, "{}", taken_in(&text));
+        // Each member weighs 384 bytes and more (`crate::weight`).
+        assert!(taken_in(&text) >= 300 * 384, "{}", taken_in(&text));
+    }
+
+    /// What `COMPONENTS OF` copies is priced at what it takes: of a member
+    /// `INTEGER (0..255) DEFAULT 0`, three parts at the worst case of 1.5
+    /// KB each, so that 3500 types of COMPONENTS OF a type of a hundred of
+    /// them, which 2.0.0-rc9 compiled in 1725 MB and this compiles in
+    /// about 500 MB, were refused; and 4100 of a type of a hundred members
+    /// of ten constraints `(1)`, the most of them that 2.0.0-rc9 compiled
+    /// in 2 GiB, in 2024 MB (A3 of review 7). A hundredth of them, a
+    /// hundred times, is under the limit.
+    #[test]
+    fn what_is_taken_in_is_priced_at_what_it_takes() {
+        for (types, member) in [
+            (35, "INTEGER (0..255) DEFAULT 0"),
+            (41, "INTEGER (1) (1) (1) (1) (1) (1) (1) (1) (1) (1)"),
+        ] {
+            let members: Vec<String> = (0..100).map(|i| format!("f{i} {member}")).collect();
+            let mut text = format!("W ::= SEQUENCE {{ {} }}\n", members.join(", "));
+
+            for i in 0..types {
+                text += &format!("A{i} ::= SEQUENCE {{ COMPONENTS OF W, z BOOLEAN }}\n");
+            }
+
+            let taken = taken_in(&text);
+
+            assert!(taken * 100 < TAKEN_IN_BYTES, "{member}: {taken}");
+        }
+    }
+
+    /// A default copied is priced at its size: one given a value of 10 000
+    /// integers for a dummy value was one part, so that 200 types of
+    /// `COMPONENTS OF` a type of it, of a value of 100 000 integers, met
+    /// no limit and aborted out of memory (A4 of review 7).
+    #[test]
+    fn a_default_taken_in_is_priced_at_its_size() {
+        let items: Vec<String> = (0..10_000).map(|i| i.to_string()).collect();
+        let text = format!(
+            "L ::= SEQUENCE OF INTEGER\nP {{L:v}} ::= SEQUENCE {{ a L DEFAULT v }}\n\
+             W ::= P {{{{{}}}}}\nA0 ::= SEQUENCE {{ COMPONENTS OF W, z NULL }}\n\
+             A1 ::= SEQUENCE {{ COMPONENTS OF W, z NULL }}",
+            items.join(", ")
+        );
+
+        // Each integer is a value and a block of its digits, copied twice
+        // and held once.
+        assert!(taken_in(&text) >= 3 * 10_000 * 32, "{}", taken_in(&text));
     }
 
     /// Once a name is met twice in the members of a type, nothing more is
@@ -3126,7 +3158,8 @@ mod tests {
             );
         }
 
-        assert!(taken_in(&text) < 200, "{}", taken_in(&text));
+        // As 200 members of a kilobyte, each a block of the list it is in.
+        assert!(taken_in(&text) < 200 * 1024, "{}", taken_in(&text));
     }
 
     /// The compact form made one assignment at a time is that of the whole

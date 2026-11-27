@@ -220,17 +220,18 @@ security fixes.
   number that is exactly its double however many digits it has are not
   told. `1e22`, `1e-7`, `5e-324` and `0e0`, syntax errors before, are
   read.
-- `COMPONENTS OF` in the types of members takes in at most 131 072
-  members in all the types of a specification, with those in the types
-  of the members, and so does `COMPONENTS OF` at the top of a type of
-  those in the types of what it takes in: more is an error that names
-  the limit, as each of twenty types that take in two of the one before
-  them in their members take in a million, more than there is memory
-  for. What `COMPONENTS OF` takes in at the top of types is not
-  counted, as it is no more than is written: 70 types that each take in
-  1000 members, which an earlier limit of 65 536 members in all refused,
-  compile. `COMPONENTS OF` of a type given actual parameters is taken
-  in 64 levels deep at most, and deeper is an error that names it.
+- `COMPONENTS OF` copies at most 1 342 177 280 bytes of members in all
+  the types of a specification, however it comes to them, at the top of
+  a type, in the types of its members or in a type given actual
+  parameters: more is an error that names the limit, as each of twenty
+  types that take in two of the one before them in their members take in
+  a million, more than there is memory for. What is copied is counted
+  as the blocks of the heap it takes, with what the compiler makes of a
+  member, an item of a list of names and a component of `WITH
+  COMPONENTS` once copied, so that the limit is met at about 1.1 GB, and
+  what is under it takes up to 1.5 GB, whatever the members are.
+  `COMPONENTS OF` of a type given actual parameters is taken in 64 levels
+  deep at most, and deeper is an error that names it.
 - A value given for a dummy value is written in each default it is in:
   in all the types given actual parameters, 2 097 152 parts of values at
   most, an integer or a value in braces with what is in it each a part,
@@ -696,14 +697,30 @@ security fixes.
   them in, so that 700 types each of `COMPONENTS OF W` and a member, of a
   `W` of a hundred members each of a type of two, which 2.0.0-rc9
   compiled, were refused. What is copied is now counted in all the
-  specification, whatever way it is taken in by, in parts of members (a
-  member, each constraint of its type and its default) that track the
-  memory it takes, up to 1 048 576, as is what is taken in of each type,
-  which is held once; and once a name is met twice in the members of a
-  type, which is an error, nothing more is taken in there, so that types
-  that each take in two of the one before them are refused at once. All
-  that 2.0.0-rc9 compiled in 2 GiB compiles, and the rest is an error
-  that names the limit, in less memory than 1.4 GB.
+  specification, whatever way it is taken in by, as is what is taken in
+  of each type, which is held once; and once a name is met twice in the
+  members of a type, which is an error, nothing more is taken in there,
+  so that types that each take in two of the one before them are refused
+  at once. It was counted in parts of members, a member, each constraint
+  of its type and its default, each priced at 1.5 KB, what the costliest
+  takes, up to 1 048 576 of them, so that 3500 types of `COMPONENTS OF` a
+  type of a hundred members `INTEGER (0..255) DEFAULT 0`, which 2.0.0-rc9
+  compiled in 1725 MB, and 1000 of a type of a hundred members of ten
+  constraints each, were refused; and a default given a value for a dummy
+  value was one part whatever its size, so that 200 types of `COMPONENTS
+  OF W`, of `W ::= P{{0, 1, ..., 99999}}` and `P{L:v} ::= SEQUENCE { a L
+  DEFAULT v }`, aborted out of memory. It is counted in the bytes of the
+  heap each copy takes, defaults with all that is in them, and what the
+  compiler makes of each member once copied, which comes within a tenth
+  of the memory a specification of members of every kind measured takes
+  of them (see the README of `asnkit-compiler`). Every specification of
+  `COMPONENTS OF` of the review of this, and of every shape measured,
+  that 2.0.0-rc9 compiled in 2 GiB compiles, the most of it 4100 types of
+  `COMPONENTS OF` a type of a hundred members of ten constraints, in 1.2
+  GB, of which 2.0.0-rc9 took 2024 MB; and the 200 types of the default
+  above, which 2.0.0-rc9 compiled only as it did not put the value in the
+  default, compile in 1.27 GB, and 2000 of them meet the limit. More is
+  an error that names the limit.
 
 - The compiler held each type twice as the constraints of all the types
   were worked out, all the copies at once, and, of a specification with

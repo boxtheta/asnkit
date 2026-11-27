@@ -636,7 +636,7 @@ fn names_of_members_taken_in_from_another_module_are_looked_up_there() {
 
 /// What COMPONENTS OF takes in is taken in once for each type: twelve
 /// types that each take in two of the one before them, in types of their
-/// members, are compiled, and more meet the limit of the parts of members
+/// members, are compiled, and more meet the limit of the bytes of members
 /// taken in, which is an error that names it, where it took time that
 /// doubled with each type, and memory with it once taken in at any depth.
 #[test]
@@ -658,15 +658,14 @@ fn components_of_in_one_another_is_taken_in_once_and_has_a_limit() {
 
     assert!(compile(&module(&fan(12))).is_ok());
 
-    for count in [21, 40, 400] {
+    for count in [23, 40, 400] {
         let error = compile(&module(&fan(count))).unwrap_err();
 
         assert!(
             error.message.starts_with(
-                "The types of the specification take in by COMPONENTS OF more than 1048576 parts \
-                 of members, a member, each constraint of its type and its default, with those \
-                 in its type, each written in each type that takes it in, which is a limit of \
-                 the compiler"
+                "The types of the specification take in by COMPONENTS OF more than 1342177280 \
+                 bytes of members, with their types, constraints and defaults, each copied into \
+                 each type that takes it in, which is a limit of the compiler"
             ),
             "{count}: {error}"
         );
@@ -676,7 +675,7 @@ fn components_of_in_one_another_is_taken_in_once_and_has_a_limit() {
     // is taken in at the top of another, as it is written there too.
     let mut copies = String::new();
 
-    for i in 0..300 {
+    for i in 0..1500 {
         copies += &format!("B{i} ::= SEQUENCE {{ COMPONENTS OF A11 }}\n");
     }
 

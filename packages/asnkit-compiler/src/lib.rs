@@ -54,6 +54,7 @@ mod pragma;
 pub mod plugin;
 mod source;
 mod values;
+mod weight;
 
 use serde_json::Value;
 use std::fmt;

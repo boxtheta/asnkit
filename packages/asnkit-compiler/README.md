@@ -93,20 +93,29 @@ crash:
   constraint exactly, worked out to 2^20 bits at most where it is too
   near a bound to tell otherwise, beyond which it is not checked, which
   is told as a `LimitReached`.
-- `COMPONENTS OF` takes in 1 048 576 parts of members at most, in all
+- `COMPONENTS OF` copies 1 342 177 280 bytes of members at most, in all
   the types of a specification, however it comes to them: at the top of
   a type, in the types of its members, and in a type given actual
-  parameters. A part is a member, each constraint of its type and its
-  default, with those of the members in its type, and each is counted in
-  each type it is copied into, as it is written there, and once more as
-  what is taken in of each type is held once: so it tracks the memory the
-  compiler takes, about 1.5 KB a part at most, and types that each take
-  in two of the one before them, or the one before them with a member
-  more, take in a number that grows with each type faster than there is
-  memory for. More is an error, `The types of the specification take in
-  by COMPONENTS OF more than 1048576 parts of members`, with the place of
-  the `COMPONENTS OF`. Once a name is met twice in the members of a type,
-  an error (X.680 25.14), nothing more is taken in there.
+  parameters. What a member copied weighs is the blocks of the heap it
+  takes, with those of its type, its constraints and its default, and
+  what the compiler makes of it, of each item of a list of names in it
+  and of each component of `WITH COMPONENTS` in it once it is copied,
+  which were measured. It is counted in each type it is copied into, and
+  once more as what is taken in of each type is held once. So the memory
+  the compiler takes of what is copied is within a tenth of what it
+  weighs, of members of every kind measured: constraints, defaults small
+  and large, enumerations, named numbers, strings, `WITH COMPONENTS`,
+  `SEQUENCE OF` and types in types. The limit is met at about 1.1 GB, and
+  a specification under it takes 1.5 GB at most. The most that 2.0.0-rc9
+  compiled in 2 GiB, 4100 types of `COMPONENTS OF` a type of a hundred
+  members of ten constraints each, weighs 1 237 000 000 bytes and
+  compiles in 1.2 GB. Types that each take in two of the one before them,
+  or the one before them with a member more, take in a number that grows
+  with each type faster than there is memory for. More is an error, `The
+  types of the specification take in by COMPONENTS OF more than
+  1342177280 bytes of members`, with the place of the `COMPONENTS OF`.
+  Once a name is met twice in the members of a type, an error (X.680
+  25.14), nothing more is taken in there.
 - A value given for a dummy value is written in each default it is in,
   as a compiled specification has it: in all the types given actual
   parameters, 2 097 152 parts of values at most, an integer, a string
