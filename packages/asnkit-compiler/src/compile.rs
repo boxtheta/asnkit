@@ -1073,13 +1073,22 @@ fn qualify_components_of(type_: &mut Type, name: &str) {
 
 /// Gives each reference to a type in `type_`, and the type itself, that
 /// names no module, the module `name`, as a type given as an actual
-/// parameter is looked up where it is given.
+/// parameter is looked up where it is given; and so each other type in
+/// it with a name in it, a value in its constraints or a type given
+/// actual parameters, of which the names are looked up there too.
 fn of_module_named(type_: &mut Type, name: &str) {
-    if let Body::Referenced(referenced) = &type_.body
-        && type_.common.module_name.is_none()
-        && !is_builtin_type_name(referenced)
-        && !referenced.contains('&')
-    {
+    let names = match &type_.body {
+        Body::Referenced(referenced) => {
+            !is_builtin_type_name(referenced) && !referenced.contains('&')
+        }
+        _ => {
+            let tree = type_.to_tree().to_string();
+
+            tree.contains("\"ReferencedType\"") || tree.contains("\"Identifier\"")
+        }
+    };
+
+    if names && type_.common.module_name.is_none() {
         type_.common.module_name = Some(name.to_string());
     }
 
@@ -2220,18 +2229,33 @@ impl Compiler {
             ));
         }
 
+        // What is in a type is written in the module it is, which a type
+        // taken in from another module, or given as an actual parameter in
+        // another, has, at any depth (X.680 25.5, 13).
+        let inner = match (&type_.body, &type_.common.module_name) {
+            (
+                Body::Sequence(_)
+                | Body::Set(_)
+                | Body::Choice(_)
+                | Body::SequenceOf(..)
+                | Body::SetOf(..),
+                Some(name),
+            ) => self.module_index(name).unwrap_or(module),
+            _ => module,
+        };
+
         // SEQUENCE, SET and CHOICE. A group of members is left as it is.
         if let Some(members) = members_of(type_) {
             for item in members.iter_mut() {
                 if let MemberItem::Member(member) = item {
-                    self.parameterization_step_1_type(&mut member.type_, type_name, module, depth)?;
+                    self.parameterization_step_1_type(&mut member.type_, type_name, inner, depth)?;
                 }
             }
         }
 
         // SEQUENCE OF and SET OF.
         if let Body::SequenceOf(element, _) | Body::SetOf(element, _) = &mut type_.body {
-            self.parameterization_step_1_type(element, type_name, module, depth)?;
+            self.parameterization_step_1_type(element, type_name, inner, depth)?;
         }
 
         // Just return if the type is not using a parameterized type. The

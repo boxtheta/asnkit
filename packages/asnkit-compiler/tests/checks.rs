@@ -634,6 +634,86 @@ fn names_of_members_taken_in_from_another_module_are_looked_up_there() {
     );
 }
 
+/// A type given actual parameters in the type of a member taken in from
+/// another module, at any depth, as `l SEQUENCE OF P{BOOLEAN}` and `m
+/// SEQUENCE { n P{INTEGER} }`, is looked up in the module it is written
+/// in: it was looked up in the module that takes the member in, which
+/// gave it the `P` of that module in silence, or an error that there is
+/// none (X.680 25.5, 13). And the values in the constraints of a type given
+/// as an actual parameter, as `P{INTEGER (0..v)}`, are those of the module
+/// it is given in, where they were those of the module of `P`.
+#[test]
+fn names_of_types_in_types_are_looked_up_where_they_are_written() {
+    use asnkitrt::container::Checks;
+    use asnkitrt::runtime::{Options, Specification};
+    use asnkitrt::types::Codec;
+    use asnkitrt::value::Value;
+
+    let spec = |text: &str, codec: Codec| {
+        let asni = asnkit_compiler::compile_to_asni(&Input::String(text.to_string()))
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        Specification::from_asni(&asni, &Checks::default(), Options::new(Codec::Der))
+            .and_then(|_| Specification::from_asni(&asni, &Checks::default(), Options::new(codec)))
+            .unwrap()
+    };
+    let map = |members: Vec<(&str, Value<'static>)>| {
+        Value::Map(
+            members
+                .into_iter()
+                .map(|(name, value)| (name.to_string().into(), value))
+                .collect(),
+        )
+    };
+    let m2 = "M2 DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nP{T} ::= SEQUENCE { x T }\n\
+              A ::= SEQUENCE { l SEQUENCE OF P{BOOLEAN}, m SEQUENCE { n P{INTEGER} } }\nEND\n";
+    let value = map(vec![
+        (
+            "l",
+            Value::List(vec![map(vec![("x", Value::Boolean(true))])]),
+        ),
+        ("m", map(vec![("n", map(vec![("x", Value::Integer(1))]))])),
+        ("c", Value::Null),
+    ]);
+
+    // With a P of its own in the module that takes them in, and without.
+    for m1 in [
+        "M1 DEFINITIONS AUTOMATIC TAGS ::= BEGIN IMPORTS A FROM M2;\n\
+         P{T} ::= SEQUENCE { wrong T, other NULL }\nS ::= SEQUENCE { COMPONENTS OF A, c NULL }\nEND\n",
+        "M1 DEFINITIONS AUTOMATIC TAGS ::= BEGIN IMPORTS A FROM M2;\n\
+         S ::= SEQUENCE { COMPONENTS OF A, c NULL }\nEND\n",
+    ] {
+        for text in [format!("{m1}{m2}"), format!("{m2}{m1}")] {
+            let spec = spec(&text, Codec::Der);
+            let encoded = spec.encode_in("M1", "S", &value).unwrap();
+
+            assert_eq!(spec.decode_in("M1", "S", &encoded).unwrap(), value);
+        }
+    }
+
+    // PER of 2 in (0..3), of M1, is two bits; in (0..100), seven.
+    let text = "M1 DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nIMPORTS P FROM M2;\nv INTEGER ::= 3\n\
+                X ::= P{INTEGER (0..v)}\nY ::= P{SEQUENCE { a INTEGER (0..v) }}\nEND\n\
+                M2 DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nP{T} ::= SEQUENCE { x T }\n\
+                v INTEGER ::= 100\nEND\n";
+    let spec = spec(text, Codec::Per);
+
+    assert_eq!(
+        spec.encode_in("M1", "X", &map(vec![("x", Value::Integer(2))]))
+            .unwrap(),
+        [0x80]
+    );
+    assert_eq!(
+        spec.encode_in(
+            "M1",
+            "Y",
+            &map(vec![("x", map(vec![("a", Value::Integer(2))]))])
+        )
+        .unwrap(),
+        [0x80]
+    );
+}
+
 /// What COMPONENTS OF takes in is taken in once for each type: twelve
 /// types that each take in two of the one before them, in types of their
 /// members, are compiled, and more meet the limit of the bytes of members

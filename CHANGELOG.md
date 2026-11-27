@@ -645,6 +645,19 @@ security fixes.
   and a type given for a dummy parameter in the module it is given in.
   The `.asni` file of such a specification changes.
 
+- A type given actual parameters in the type of a member taken in by
+  `COMPONENTS OF` from another module, deeper than the type of the member
+  itself, as `l SEQUENCE OF P{BOOLEAN}` or `m SEQUENCE { n P{INTEGER} }`,
+  was looked up in the module that takes the member in: it was the `P` of
+  that module, in silence, or an error that there is none (2.0.0-rc9 the
+  same). And a value in the constraints of a type given as an actual
+  parameter, as `v` of `P{INTEGER (0..v)}` or `P{SEQUENCE { a INTEGER
+  (0..v) }}`, was the `v` of the module of `P`, or an error that there is
+  none there. Each name is looked up in the module it is written in, at
+  every depth (X.680 25.5, 13). The `.asni` file of such a specification
+  changes; none of the corpus, nor of 265 sets of published modules,
+  does.
+
 - `COMPONENTS OF` a dummy parameter given a type written in place, as
   `P{SEQUENCE { a INTEGER }}`, was a false error, `Type 'SEQUENCE' not
   found`, and given a type of another kind, as `P{INTEGER}`, `Type
