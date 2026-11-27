@@ -1355,6 +1355,15 @@ impl Compiler {
             _ => {}
         }
 
+        // A type given as an actual parameter, written in this module, is
+        // tagged as this module tags, automatically too (X.680 25.3), where
+        // it is written: so it is wherever the parameterized type puts it.
+        for parameter in type_.common.actual_parameters.iter_mut().flatten() {
+            if let Value::Type(given) = parameter {
+                self.pre_process_tags_type(given, module_tags, module, parameters)?;
+            }
+        }
+
         Ok(())
     }
 

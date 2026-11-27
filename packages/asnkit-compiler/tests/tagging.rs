@@ -318,3 +318,77 @@ fn ber_has_the_members_in_the_order_they_are_defined_in() {
         );
     }
 }
+
+/// A type written in place as an actual parameter, in a module of
+/// AUTOMATIC TAGS, has its lists tagged automatically: "When the
+/// ComponentTypeLists production occurs within the definition of a module
+/// for which automatic tagging is selected ..., and none of the
+/// occurrences of NamedType ... is a textually tagged type ..., then the
+/// automatic tagging transformation is selected" (X.680 25.3). Its members
+/// were untagged; they are tagged as the module they are written in has
+/// them, whatever the module of the parameterized type.
+#[test]
+fn a_type_given_in_place_as_an_actual_parameter_is_tagged_where_it_is_written() {
+    let module = |tags: &str, types: &str| {
+        format!("M DEFINITIONS {tags} TAGS ::= BEGIN\nP {{T}} ::= SEQUENCE {{ m T }}\n{types}\nEND")
+    };
+    let e = || map(&[("e", Value::Integer(5))]);
+
+    // m [0] EXPLICIT (a dummy, 31.2.7 c) { e [0] IMPLICIT 5 }.
+    for (types, name, value) in [
+        ("Y ::= P {SEQUENCE { e INTEGER }}", "Y", map(&[("m", e())])),
+        (
+            "Y ::= SEQUENCE { y P {SEQUENCE { e INTEGER }} }",
+            "Y",
+            map(&[("y", map(&[("m", e())]))]),
+        ),
+    ] {
+        let encoded = der(&[&module("AUTOMATIC", types)], "M", name, &value);
+
+        assert!(
+            encoded.ends_with(&[0xa0, 0x05, 0x30, 0x03, 0x80, 0x01, 0x05]),
+            "{types}: {encoded:02x?}"
+        );
+    }
+
+    // Of SEQUENCE OF and CHOICE: m [0] { { e [0] 5 } }, m [0] { e [0] 5 }.
+    assert_eq!(
+        der(
+            &[&module(
+                "AUTOMATIC",
+                "Y ::= P {SEQUENCE OF SEQUENCE { e INTEGER }}"
+            )],
+            "M",
+            "Y",
+            &map(&[("m", Value::List(vec![e()]))])
+        ),
+        [
+            0x30, 0x09, 0xa0, 0x07, 0x30, 0x05, 0x30, 0x03, 0x80, 0x01, 0x05
+        ]
+    );
+    assert_eq!(
+        der(
+            &[&module(
+                "AUTOMATIC",
+                "Y ::= P {CHOICE { e INTEGER, f NULL }}"
+            )],
+            "M",
+            "Y",
+            &map(&[("m", Value::Choice("e".into(), Box::new(Value::Integer(5))))])
+        ),
+        [0x30, 0x05, 0xa0, 0x03, 0x80, 0x01, 0x05]
+    );
+
+    // Given in a module of EXPLICIT TAGS to a type of one of AUTOMATIC
+    // TAGS, it is not tagged: { e 5 }.
+    let m1 = "M1 DEFINITIONS EXPLICIT TAGS ::= BEGIN\nIMPORTS P FROM M2;\n\
+              Y ::= P {SEQUENCE { e INTEGER }}\nEND";
+    let m2 = "M2 DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nP {T} ::= SEQUENCE { m T }\nEND";
+
+    for files in [[m1, m2], [m2, m1]] {
+        assert_eq!(
+            der(&files, "M1", "Y", &map(&[("m", e())])),
+            [0x30, 0x07, 0xa0, 0x05, 0x30, 0x03, 0x02, 0x01, 0x05]
+        );
+    }
+}

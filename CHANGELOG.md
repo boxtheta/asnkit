@@ -645,6 +645,17 @@ security fixes.
   and a type given for a dummy parameter in the module it is given in.
   The `.asni` file of such a specification changes.
 
+- A type written in place as an actual parameter, as `P{SEQUENCE { e
+  INTEGER }}`, `P{SEQUENCE OF SEQUENCE { e INTEGER }}` or `P{CHOICE { e
+  INTEGER, f NULL }}`, in a module of `AUTOMATIC TAGS`, was not tagged
+  automatically, and a tag in it was not given the mode of its module
+  (2.0.0-rc9 the same). Its lists are tagged as those of the module it is
+  written in are: "When the ComponentTypeLists production occurs within
+  the definition of a module for which automatic tagging is selected"
+  (X.680 25.3), whatever the module of the parameterized type. The BER
+  and DER encodings of such a type change, and so does its `.asni` file;
+  none of the corpus, nor of 265 sets of published modules, does.
+
 - BER and DER wrote and read the root members of a `SEQUENCE` after the
   second extension marker before the additions, in the runtimes for
   Rust, Python, the JVM, C and WebAssembly and in the codecs that
