@@ -181,3 +181,44 @@ fn members_taken_in_are_held_once() {
 
     assert!(per_member <= 1_600, "{per_member} bytes a member");
 }
+
+/// A value given for a dummy value that is put in the constraints of many
+/// members, by reference or in braces, which was copied into each of them,
+/// twice, so that one of 100 000 integers in the constraints of 150 or 100
+/// members ran out of memory (A6 of review 7), where 2.0.0-rc9 compiled
+/// them. It is held once.
+#[test]
+fn a_value_given_for_a_dummy_in_constraints_is_held_once() {
+    let _one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let count = 20_000;
+    let members = 50;
+    let items: Vec<String> = (0..count).map(|at| (at % 100).to_string()).collect();
+    let list: Vec<String> = (0..members).map(|m| format!("m{m} L (v)")).collect();
+
+    for given in [
+        format!("big L ::= {{{}}}\nS ::= P {{big}}", items.join(", ")),
+        format!("S ::= P {{{{{}}}}}", items.join(", ")),
+    ] {
+        let input = asnkit_compiler::Input::String(format!(
+            "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nL ::= SEQUENCE OF INTEGER\n\
+             P {{L:v}} ::= SEQUENCE {{ {} }}\n{given}\nEND\n",
+            list.join(", ")
+        ));
+        let before = LIVE.load(Ordering::Relaxed);
+
+        PEAK.store(before, Ordering::Relaxed);
+
+        let compiled = asnkit_compiler::compile_to_asni_with_warnings(
+            &input,
+            &asnkit_compiler::CompileOptions::default(),
+        )
+        .unwrap();
+        let per_item = (PEAK.load(Ordering::Relaxed) - before) / count;
+
+        drop(compiled);
+
+        assert!(per_item <= 400, "{per_item} bytes an integer");
+    }
+}

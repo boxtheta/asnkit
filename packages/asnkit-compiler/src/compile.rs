@@ -215,6 +215,11 @@ pub struct Compiler {
     /// How many bytes `COMPONENTS OF` has copied into the types that take
     /// them in, in all the specification (`TAKEN_IN_BYTES`).
     pub taken_in: std::cell::Cell<usize>,
+    /// The value assignments, by module, of the values in braces given for
+    /// dummy values that are put in constraints, each held once and named
+    /// there by a name no ASN.1 can write (`shared_value()`), which are
+    /// added to their modules once types are given actual parameters.
+    pub shared_values: std::cell::RefCell<Vec<(usize, ValueAssignment)>>,
 }
 
 /// How many parts of values, as an integer or a value in braces with
@@ -2017,6 +2022,7 @@ fn dummy_to_actual_type(
     type_: &mut Type,
     dummy_parameters: &[String],
     actual_parameters: &[Value],
+    in_constraints: &[Value],
     defaults: &[Option<Value>],
     given: &dyn Fn(&Type, &Value) -> Option<Value>,
     left: &std::cell::Cell<Option<usize>>,
@@ -2072,6 +2078,7 @@ fn dummy_to_actual_type(
                 &mut member.type_,
                 dummy_parameters,
                 actual_parameters,
+                in_constraints,
                 defaults,
                 given,
                 left,
@@ -2101,6 +2108,7 @@ fn dummy_to_actual_type(
             element,
             dummy_parameters,
             actual_parameters,
+            in_constraints,
             defaults,
             given,
             left,
@@ -2119,7 +2127,9 @@ fn dummy_to_actual_type(
                 *parameter = dummy_to_actual_parameter(parameter, dummy, actual);
             }
         }
+    }
 
+    for (dummy, actual) in dummy_parameters.iter().zip(in_constraints) {
         if let Some(size) = type_.common.size.as_mut() {
             replace_in_constraint(size, dummy, actual);
         }
@@ -2300,6 +2310,47 @@ impl Compiler {
             .collect()
     }
 
+    /// A reference to a value assignment of `value`, given for the dummy
+    /// value `dummy` of the governor `governor` of a type of module
+    /// `module` in type `type_name`, in `module` with the values of the
+    /// specification, named by what no ASN.1 can write, as a name has no
+    /// space in it: the value is held once, wherever it is put.
+    fn shared_value(
+        &self,
+        module: usize,
+        dummy: &str,
+        governor: &Type,
+        value: &Value,
+        type_name: &str,
+    ) -> Value {
+        let mut shared = self.shared_values.borrow_mut();
+        let name = format!("{dummy} given in {type_name} ({})", shared.len() + 1);
+
+        shared.push((
+            module,
+            ValueAssignment {
+                name: name.clone(),
+                type_: governor.type_name(),
+                value: value.clone(),
+                location: None,
+                pragmas: Vec::new(),
+                source: Source {
+                    type_: Some(Box::new(governor.clone())),
+                    ..Source::default()
+                },
+            },
+        ));
+
+        Value::Identifier(name)
+    }
+
+    /// Adds the value assignments of `shared_value()` to their modules.
+    fn add_shared_values(&mut self) {
+        for (module, assignment) in self.shared_values.take() {
+            self.modules[module].values.push(assignment);
+        }
+    }
+
     fn parameterization_step_1_type(
         &self,
         type_: &mut Type,
@@ -2406,6 +2457,27 @@ impl Compiler {
 
         let mut copy = parameterized.clone();
         let defaults = self.default_values(&actual_parameters, module);
+        // What is put in constraints: a value in braces given for a dummy
+        // value by the name of a value assignment of it, held once, where it
+        // was copied into each constraint it is in, so that one of 100 000
+        // integers in 100 members took 1.9 GB.
+        let in_constraints: Vec<Value> = parameters
+            .iter()
+            .zip(&actual_parameters)
+            .map(|(parameter, actual)| match (&parameter.governor, actual) {
+                (
+                    Some(governor),
+                    Value::List(_) | Value::SequenceValue(_) | Value::NamedValue(..),
+                ) => self.shared_value(
+                    parameterized_module,
+                    &parameter.name,
+                    governor,
+                    actual,
+                    type_name,
+                ),
+                _ => actual.clone(),
+            })
+            .collect();
 
         // A type given for a dummy parameter in another module than that of
         // the parameterized type has the names in it looked up where it is
@@ -2440,6 +2512,7 @@ impl Compiler {
             &mut copy,
             &dummy_parameters,
             &actual_parameters,
+            &in_constraints,
             &defaults,
             &given,
             &self.written_defaults,
@@ -2666,8 +2739,21 @@ impl Compiler {
             })?);
         }
 
+        // The values of the constraints written, which are kept resolved
+        // where there are no effective constraints to replace them, and of
+        // a REAL, which keeps them as they are resolved here: else they are
+        // resolved for what is wrong in them, and not kept, as a value by
+        // reference was so copied into each constraint that names it, and
+        // a value of 100 000 integers in 150 members took 1.2 GB unused.
         if type_.common.restricted_to.is_some() {
+            let keep = type_.common.constraints.is_none() || self.is_real(type_, module);
+            let written = type_.common.restricted_to.clone();
+
             self.resolve_restricted_to(type_, module)?;
+
+            if !keep {
+                type_.common.restricted_to = written;
+            }
         }
 
         match &mut type_.body {
@@ -2714,6 +2800,11 @@ impl Compiler {
         }
 
         Ok(())
+    }
+
+    /// Whether `type_` is a REAL, through its references.
+    fn is_real(&self, type_: &Type, module: usize) -> bool {
+        matches!(self.resolve_type_descriptor(type_, module).body, Body::Builtin(name) if name == "REAL")
     }
 
     fn resolve_restricted_to(&self, type_: &mut Type, module: usize) -> CompileResult<()> {
@@ -2969,11 +3060,14 @@ impl Compiler {
             self.pre_process_defaults(module);
         }
 
+        self.add_shared_values();
         self.check_member_names()?;
 
         for module in 0..self.modules.len() {
             self.parameterization_step_1(module)?;
         }
+
+        self.add_shared_values();
 
         // The types of value assignments given actual parameters, as types
         // are given them, while the parameterized types are there.
@@ -2997,6 +3091,8 @@ impl Compiler {
                 }
             }
         }
+
+        self.add_shared_values();
 
         for module in 0..self.modules.len() {
             self.parameterization_step_2(module);
@@ -3207,6 +3303,7 @@ mod tests {
             ends: Default::default(),
             written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
             taken_in: std::cell::Cell::new(0),
+            shared_values: Default::default(),
             modules: tree.modules,
             files: None,
             dropped_fields: Vec::new(),
@@ -3227,6 +3324,7 @@ mod tests {
             ends: Default::default(),
             written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
             taken_in: std::cell::Cell::new(0),
+            shared_values: Default::default(),
             modules: tree.modules,
             files: None,
             dropped_fields: Vec::new(),
@@ -3345,6 +3443,7 @@ mod tests {
                 ends: Default::default(),
                 written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
                 taken_in: std::cell::Cell::new(0),
+                shared_values: Default::default(),
                 modules: tree.modules,
                 files,
                 dropped_fields: Vec::new(),

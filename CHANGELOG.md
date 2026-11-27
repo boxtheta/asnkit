@@ -645,6 +645,20 @@ security fixes.
   and a type given for a dummy parameter in the module it is given in.
   The `.asni` file of such a specification changes.
 
+- A value given for a dummy value that is put in constraints was copied
+  into each constraint it is in, and a value by reference that a
+  constraint names was copied into it too, as the constraint was resolved
+  and again as its effective constraints were worked out, though no
+  runtime uses a single value of a `SEQUENCE OF`: one value of 100 000
+  integers in the constraints of 150 members, which 2.0.0-rc9 compiled in
+  1845 MB, ran out of memory and aborted, and so did one written in braces
+  in 100 members, which 2.0.0-rc9 compiled in 228 MB. A value in braces
+  given so is held once, in a value assignment that the constraints name,
+  of a name no ASN.1 can write, and the values of a constraint by
+  reference are resolved for what is wrong in them and not kept, but
+  those of a `REAL`, which keeps them: each compiles in 40 MB, with 1000
+  members too. The `.asni` file does not change.
+
 - A type written as the setting of a type field of an object, or as the
   `DEFAULT` of a type field of a class, was not checked (2.0.0-rc9 the
   same): `&T SEQUENCE { b INTEGER DEFAULT TRUE }`, `&T INTEGER

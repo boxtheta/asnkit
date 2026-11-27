@@ -656,6 +656,7 @@ fn compile_all_here(
         ends: Default::default(),
         written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
         taken_in: std::cell::Cell::new(0),
+        shared_values: Default::default(),
     };
 
     // What is written is checked: a value that is not of its type; and

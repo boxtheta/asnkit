@@ -130,6 +130,11 @@ crash:
   is written as a default of a value the runtimes do not know, which may
   be left out and is then not in the value decoded, and told as a
   `LimitReached`.
+- A value given for a dummy value that is put in constraints is held
+  once, however many constraints it is in: a value in braces is held in
+  a value assignment of its own, of a name no ASN.1 can write, which the
+  constraints name, and a value by reference is not copied into them.
+  It meets no limit, and takes no more memory than it does written once.
 - `COMPONENTS OF` a type given actual parameters, in the members of one
   given actual parameters, and so on, is taken in 64 levels deep at
   most. Deeper is an error, `Type 'T' in module 'M' is taken in by
