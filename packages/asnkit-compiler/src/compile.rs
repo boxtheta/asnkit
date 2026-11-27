@@ -1064,6 +1064,51 @@ impl Compiler {
     }
 }
 
+/// Whether a constraint of `type_`, or of a type in it, names `name`, as
+/// a value: of a dummy value that no constraint names, the value given is
+/// not held a second time for constraints.
+fn names_in_constraints(type_: &Type, name: &str) -> bool {
+    let named = Json::String(name.to_string());
+    let names = |constraints: &[Constraint]| {
+        fn has(tree: &Json, named: &Json) -> bool {
+            match tree {
+                Json::Object(map) => {
+                    (map.get("kind").and_then(Json::as_str) == Some("Identifier")
+                        && map.get("name") == Some(named))
+                        || map.values().any(|value| has(value, named))
+                }
+                Json::Array(items) => items.iter().any(|item| has(item, named)),
+                _ => false,
+            }
+        }
+
+        constraints
+            .iter()
+            .any(|constraint| has(&constraint.to_tree(), &named))
+    };
+
+    if names(type_.common.constraints.as_deref().unwrap_or_default()) {
+        return true;
+    }
+
+    match &type_.body {
+        Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+            items.iter().any(|item| match item {
+                MemberItem::Member(member) => names_in_constraints(&member.type_, name),
+                MemberItem::Group(group) => group.iter().any(|inner| match inner {
+                    MemberItem::Member(member) => names_in_constraints(&member.type_, name),
+                    _ => false,
+                }),
+                _ => false,
+            })
+        }
+        Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
+            names_in_constraints(element, name)
+        }
+        _ => false,
+    }
+}
+
 /// Whether `type_`, or a type in it, is the dummy parameter `dummy` with a
 /// tag, written or given by automatic tagging.
 fn has_tagged_dummy(type_: &Type, dummy: &str) -> bool {
@@ -2054,7 +2099,7 @@ fn dummy_to_actual_type(
     type_: &mut Type,
     dummy_parameters: &[String],
     actual_parameters: &[Value],
-    in_constraints: &[Value],
+    in_constraints: &[Option<Value>],
     defaults: &[Option<Value>],
     given: &dyn Fn(&Type, &Value) -> Option<Value>,
     left: &std::cell::Cell<Option<usize>>,
@@ -2163,7 +2208,14 @@ fn dummy_to_actual_type(
         }
     }
 
-    for (dummy, actual) in dummy_parameters.iter().zip(in_constraints) {
+    for ((dummy, shared), actual) in dummy_parameters
+        .iter()
+        .zip(in_constraints)
+        .zip(actual_parameters)
+    {
+        // The value assignment of a value in braces, or the parameter.
+        let actual = shared.as_ref().unwrap_or(actual);
+
         if let Some(size) = type_.common.size.as_mut() {
             replace_in_constraint(size, dummy, actual);
         }
@@ -2492,24 +2544,27 @@ impl Compiler {
         let mut copy = parameterized.clone();
         let defaults = self.default_values(&actual_parameters, module);
         // What is put in constraints: a value in braces given for a dummy
-        // value by the name of a value assignment of it, held once, where it
-        // was copied into each constraint it is in, so that one of 100 000
-        // integers in 100 members took 1.9 GB.
-        let in_constraints: Vec<Value> = parameters
+        // value that a constraint names, by the name of a value assignment
+        // of it, held once, where it was copied into each constraint it is
+        // in, so that one of 100 000 integers in 100 members took 1.9 GB;
+        // `None` where it is the actual parameter itself.
+        let in_constraints: Vec<Option<Value>> = parameters
             .iter()
             .zip(&actual_parameters)
             .map(|(parameter, actual)| match (&parameter.governor, actual) {
                 (
                     Some(governor),
                     Value::List(_) | Value::SequenceValue(_) | Value::NamedValue(..),
-                ) => self.shared_value(
-                    parameterized_module,
-                    &parameter.name,
-                    governor,
-                    actual,
-                    type_name,
-                ),
-                _ => actual.clone(),
+                ) if names_in_constraints(parameterized, &parameter.name) => {
+                    Some(self.shared_value(
+                        parameterized_module,
+                        &parameter.name,
+                        governor,
+                        actual,
+                        type_name,
+                    ))
+                }
+                _ => None,
             })
             .collect();
 
@@ -3400,6 +3455,48 @@ mod tests {
         let result = compiler.resolve();
 
         (result, compiler.taken_in.get())
+    }
+
+    /// A value in braces given for a dummy value is held in a value
+    /// assignment of its own only where a constraint names the dummy: one
+    /// that only a default names was held a second time so, and the value
+    /// given was copied once more for the constraints, so that one value of
+    /// 2 097 000 integers took 659 MB, where it takes 544 MB.
+    #[test]
+    fn a_value_given_for_a_dummy_is_shared_only_for_constraints() {
+        let shared = |types: &str| {
+            let input = crate::Input::String(format!(
+                "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nL ::= SEQUENCE OF INTEGER\n{types}\nEND\n"
+            ));
+            let (tree, _) = crate::parse_tree(&input).unwrap();
+            let mut compiler = Compiler {
+                ends: Default::default(),
+                written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
+                taken_in: std::cell::Cell::new(0),
+                copy_limit: TAKEN_IN_BYTES,
+                shared_values: Default::default(),
+                modules: tree.modules,
+                files: None,
+                dropped_fields: Vec::new(),
+            };
+
+            compiler.resolve().unwrap();
+
+            compiler.modules[0]
+                .values
+                .iter()
+                .filter(|value| value.name.contains(' '))
+                .count()
+        };
+
+        assert_eq!(
+            shared("P {L:d} ::= SEQUENCE { a L DEFAULT d }\nS ::= P {{1, 2}}"),
+            0
+        );
+        assert_eq!(
+            shared("P {L:d} ::= SEQUENCE { a L (d) DEFAULT d }\nS ::= P {{1, 2}}"),
+            1
+        );
     }
 
     /// Types that each take in two of the one before them, in types of their

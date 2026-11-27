@@ -682,7 +682,9 @@ security fixes.
   of a name no ASN.1 can write, and the values of a constraint by
   reference are resolved for what is wrong in them and not kept, but
   those of a `REAL`, which keeps them: each compiles in 40 MB, with 1000
-  members too. The `.asni` file does not change.
+  members too. A value given for a dummy that no constraint names is not
+  held so, nor copied for the constraints: one of 2 097 000 integers in a
+  default takes 544 MB. The `.asni` file does not change.
 
 - A type written as the setting of a type field of an object, or as the
   `DEFAULT` of a type field of a class, was not checked (2.0.0-rc9 the
