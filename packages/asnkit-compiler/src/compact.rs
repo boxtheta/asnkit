@@ -140,10 +140,76 @@ fn is_default(field: &Field, value: &Json) -> bool {
     }
 }
 
+/// The kind of a node in the readable form that holds a value already in
+/// the compact form (`ast::with_compact_values()`), which no kind of the
+/// table has.
+const COMPACTED: &str = "\u{0}compacted";
+
+/// A value already in the compact form, as a node in the readable form
+/// that `to_compact()` takes as it is.
+pub(crate) fn compacted(compact: Json) -> Json {
+    let mut map = Map::new();
+
+    map.insert("kind".into(), Json::String(COMPACTED.into()));
+    map.insert("node".into(), compact);
+
+    Json::Object(map)
+}
+
+/// Whether a field in the compact form is its default, as `is_default()`
+/// tells of it in the readable form: an empty list is `[0]` there.
+fn is_default_compact(field: &Field, value: &Json) -> bool {
+    if value.is_null() {
+        return true;
+    }
+
+    match &field.default {
+        None => false,
+        Some(Json::Array(empty)) if empty.is_empty() => {
+            matches!(value, Json::Array(items) if items.len() == 1 && items[0] == 0)
+        }
+        Some(default) => value == default,
+    }
+}
+
+/// A node of the kind `name` in the compact form, of its fields in the
+/// compact form, as `to_compact()` makes of the node in the readable form.
+pub(crate) fn compact_node(name: &str, fields: Vec<(&str, Option<Json>)>) -> Json {
+    let kind = kinds()
+        .get(name)
+        .unwrap_or_else(|| panic!("no kind of node {name}"));
+    let mut fields: Vec<(&str, Json)> = fields
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| (name, value)))
+        .collect();
+    let mut compact = vec![Json::from(kind.number)];
+
+    for field in &kind.fields {
+        match fields.iter().position(|(name, _)| *name == field.name) {
+            Some(at) => {
+                let (_, value) = fields.swap_remove(at);
+
+                match is_default_compact(field, &value) {
+                    true => compact.push(Json::Null),
+                    false => compact.push(value),
+                }
+            }
+            None => compact.push(Json::Null),
+        }
+    }
+
+    while compact.last() == Some(&Json::Null) {
+        compact.pop();
+    }
+
+    Json::Array(compact)
+}
+
 /// A node, in the readable form, in the compact form.
 pub fn to_compact(node: &Json) -> Json {
     match node {
         Json::Object(map) => match map.get("kind").and_then(Json::as_str) {
+            Some(COMPACTED) => map.get("node").cloned().unwrap_or(Json::Null),
             Some(name) => {
                 let kind = kinds()
                     .get(name)

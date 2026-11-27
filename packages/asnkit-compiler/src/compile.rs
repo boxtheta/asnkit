@@ -1913,14 +1913,15 @@ fn replace_in_constraint(items: &mut [Value], dummy: &str, actual: &Value) {
 
 /// Puts the actual parameters in the place of the dummy ones in a type
 /// and the types in it; of a default, `defaults`, the actual values as a
-/// default of a member is (`Compiler::default_values()`), which `given`
+/// default of a member is, where they are other than the actual parameters
+/// (`Compiler::default_values()`), which `given`
 /// makes what a default of the type of its member is made, as a default
 /// written so is (`Compiler::pre_process_default()`).
 fn dummy_to_actual_type(
     type_: &mut Type,
     dummy_parameters: &[String],
     actual_parameters: &[Value],
-    defaults: &[Value],
+    defaults: &[Option<Value>],
     given: &dyn Fn(&Type, &Value) -> Option<Value>,
     left: &std::cell::Cell<Option<usize>>,
 ) {
@@ -1983,7 +1984,11 @@ fn dummy_to_actual_type(
             if let Some(default) = member.default.as_mut() {
                 let mut replaced = false;
 
-                for (dummy, actual) in dummy_parameters.iter().zip(defaults) {
+                for ((dummy, made), actual) in
+                    dummy_parameters.iter().zip(defaults).zip(actual_parameters)
+                {
+                    let actual = made.as_ref().unwrap_or(actual);
+
                     // A dummy value is written in lower case (X.683 8.3).
                     if dummy.starts_with(|c: char| c.is_ascii_lowercase()) {
                         replaced |= replace_in_value(default, dummy, actual, left);
@@ -2166,30 +2171,35 @@ fn replace_in_tree(constraint: &mut Constraint, dummy: &str, actual: &Value) {
 
 impl Compiler {
     /// The actual parameters as values of a default of a member, given in
-    /// `module`: `TRUE`, `FALSE` and `NULL`, which are read as types, are
-    /// values, and a value by reference is the boolean, the number or the
-    /// text it is, as a default by reference is (`pre_process_default()`).
-    fn default_values(&self, actual_parameters: &[Value], module: usize) -> Vec<Value> {
+    /// `module`, of those that are other values there: `TRUE`, `FALSE` and
+    /// `NULL`, which are read as types, are values, and a value by reference
+    /// is the boolean, the number or the text it is, as a default by
+    /// reference is (`pre_process_default()`). Any other is `None`, as it is
+    /// the actual parameter itself, of which no copy is made, as a value
+    /// given may be large.
+    fn default_values(&self, actual_parameters: &[Value], module: usize) -> Vec<Option<Value>> {
         actual_parameters
             .iter()
             .map(|actual| match actual {
                 Value::Type(type_) if type_.common == Common::default() => match &type_.body {
                     Body::Referenced(name) | Body::Builtin(name) => match name.as_str() {
-                        "TRUE" => Value::Bool(true),
-                        "FALSE" => Value::Bool(false),
-                        "NULL" => Value::Null,
-                        "PLUS-INFINITY" => Value::PlusInfinity,
-                        "MINUS-INFINITY" => Value::MinusInfinity,
-                        "NOT-A-NUMBER" => Value::NotANumber,
-                        _ => actual.clone(),
+                        "TRUE" => Some(Value::Bool(true)),
+                        "FALSE" => Some(Value::Bool(false)),
+                        "NULL" => Some(Value::Null),
+                        "PLUS-INFINITY" => Some(Value::PlusInfinity),
+                        "MINUS-INFINITY" => Some(Value::MinusInfinity),
+                        "NOT-A-NUMBER" => Some(Value::NotANumber),
+                        _ => None,
                     },
-                    _ => actual.clone(),
+                    _ => None,
                 },
                 Value::Identifier(name) => match self.lookup_value(name, module) {
-                    Ok((value @ (Value::Bool(_) | Value::Number(_) | Value::Str(_)), _)) => value,
-                    _ => actual.clone(),
+                    Ok((value @ (Value::Bool(_) | Value::Number(_) | Value::Str(_)), _)) => {
+                        Some(value)
+                    }
+                    _ => None,
                 },
-                _ => actual.clone(),
+                _ => None,
             })
             .collect()
     }
@@ -2938,64 +2948,66 @@ pub fn compiled_compact(modules: Vec<Module>) -> Json {
     use crate::compact::to_compact;
 
     with_form(Form::Compiled, || {
-        let mut compiled = vec![Json::from(0)];
+        crate::ast::with_compact_values(|| {
+            let mut compiled = vec![Json::from(0)];
 
-        for mut module in modules {
-            strip_for_compiled(&mut module);
+            for mut module in modules {
+                strip_for_compiled(&mut module);
 
-            let mut types = vec![Json::from(0)];
-            let mut classes = vec![Json::from(0)];
-            let (has_types, has_classes) =
-                (!module.types.is_empty(), !module.object_classes.is_empty());
+                let mut types = vec![Json::from(0)];
+                let mut classes = vec![Json::from(0)];
+                let (has_types, has_classes) =
+                    (!module.types.is_empty(), !module.object_classes.is_empty());
 
-            for assignment in std::mem::take(&mut module.types) {
-                types.push(to_compact(&assignment.to_tree()));
-            }
-
-            for class in std::mem::take(&mut module.object_classes) {
-                classes.push(to_compact(&class.to_tree()));
-            }
-
-            // The node with lists that are not empty where these are not,
-            // in the compact form, of which the lists are then these.
-            let placeholder = |has: bool| match has {
-                true => Json::Array(vec![Json::Null]),
-                false => Json::Array(Vec::new()),
-            };
-            let mut node = serde_json::Map::new();
-
-            node.insert("kind".into(), Json::String("CompiledModule".into()));
-            node.insert("name".into(), Json::String(module.name.clone()));
-            node.insert("types".into(), placeholder(has_types));
-            node.insert("object_classes".into(), placeholder(has_classes));
-
-            let mut node = to_compact(&Json::Object(node));
-
-            if let Json::Array(fields) = &mut node {
-                if has_types {
-                    fields[2] = Json::Array(std::mem::take(&mut types));
+                for assignment in std::mem::take(&mut module.types) {
+                    types.push(to_compact(&assignment.to_tree()));
                 }
 
-                if has_classes {
-                    fields[3] = Json::Array(std::mem::take(&mut classes));
+                for class in std::mem::take(&mut module.object_classes) {
+                    classes.push(to_compact(&class.to_tree()));
                 }
+
+                // The node with lists that are not empty where these are not,
+                // in the compact form, of which the lists are then these.
+                let placeholder = |has: bool| match has {
+                    true => Json::Array(vec![Json::Null]),
+                    false => Json::Array(Vec::new()),
+                };
+                let mut node = serde_json::Map::new();
+
+                node.insert("kind".into(), Json::String("CompiledModule".into()));
+                node.insert("name".into(), Json::String(module.name.clone()));
+                node.insert("types".into(), placeholder(has_types));
+                node.insert("object_classes".into(), placeholder(has_classes));
+
+                let mut node = to_compact(&Json::Object(node));
+
+                if let Json::Array(fields) = &mut node {
+                    if has_types {
+                        fields[2] = Json::Array(std::mem::take(&mut types));
+                    }
+
+                    if has_classes {
+                        fields[3] = Json::Array(std::mem::take(&mut classes));
+                    }
+                }
+
+                compiled.push(node);
             }
 
-            compiled.push(node);
-        }
+            let mut specification = serde_json::Map::new();
 
-        let mut specification = serde_json::Map::new();
+            specification.insert("kind".into(), Json::String("CompiledSpecification".into()));
+            specification.insert("modules".into(), Json::Array(Vec::new()));
 
-        specification.insert("kind".into(), Json::String("CompiledSpecification".into()));
-        specification.insert("modules".into(), Json::Array(Vec::new()));
+            let mut specification = to_compact(&Json::Object(specification));
 
-        let mut specification = to_compact(&Json::Object(specification));
+            if let Json::Array(fields) = &mut specification {
+                fields[1] = Json::Array(compiled);
+            }
 
-        if let Json::Array(fields) = &mut specification {
-            fields[1] = Json::Array(compiled);
-        }
-
-        specification
+            specification
+        })
     })
 }
 

@@ -37,6 +37,24 @@ fn form() -> Form {
     FORM.with(Cell::get)
 }
 
+thread_local! {
+    static COMPACT_VALUES: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Writes each value in a tree, but a number, a boolean, a string and an
+/// empty list, in the compact form while `write` runs, as a node that
+/// `compact::to_compact()` takes as it is: the readable form of a large
+/// value, a map for each value in braces, took several times what the
+/// compact form does, and was held whole until it was made compact.
+pub fn with_compact_values<T>(write: impl FnOnce() -> T) -> T {
+    let before = COMPACT_VALUES.with(|cell| cell.replace(true));
+    let result = write();
+
+    COMPACT_VALUES.with(|cell| cell.set(before));
+
+    result
+}
+
 /// The index of the file, the line and the column, counted from 0 for the
 /// file and from 1 for the others.
 pub type Location = (usize, usize, usize);
@@ -141,6 +159,13 @@ impl Value {
     }
 
     pub fn to_tree(&self) -> Json {
+        let simple = matches!(self, Value::Number(_) | Value::Bool(_) | Value::Str(_))
+            || matches!(self, Value::List(items) if items.is_empty());
+
+        if !simple && COMPACT_VALUES.with(Cell::get) {
+            return crate::compact::compacted(self.to_compact());
+        }
+
         match self {
             Value::Number(number) => Json::Number(number.clone()),
             Value::Bool(value) => Json::Bool(*value),
@@ -202,6 +227,106 @@ impl Value {
             Value::ObjectSet(members) => node(
                 "ObjectSet",
                 vec![("members", list(members, Value::to_tree))],
+            ),
+        }
+    }
+}
+
+impl Value {
+    /// The value in the compact form, as `compact::to_compact()` makes of
+    /// `to_tree()`, without the readable form of what is in it.
+    pub(crate) fn to_compact(&self) -> Json {
+        use crate::compact::{compact_node, to_compact};
+
+        let text = |value: &str| Some(Json::String(value.to_string()));
+        let list = |items: Vec<Json>| {
+            let mut compact = Vec::with_capacity(items.len() + 1);
+
+            compact.push(Json::from(0));
+            compact.extend(items);
+
+            Some(Json::Array(compact))
+        };
+
+        match self {
+            Value::Number(number) => Json::Number(number.clone()),
+            Value::Bool(value) => Json::Bool(*value),
+            Value::Str(value) => Json::String(value.clone()),
+            Value::List(items) => list(items.iter().map(Value::to_compact).collect()).unwrap(),
+            Value::Identifier(name) => compact_node("Identifier", vec![("name", text(name))]),
+            Value::BinaryString(bits) => compact_node("BinaryString", vec![("bits", text(bits))]),
+            Value::HexString(digits) => compact_node("HexString", vec![("digits", text(digits))]),
+            Value::Null => compact_node("Null", vec![]),
+            Value::PlusInfinity => compact_node("PlusInfinity", vec![]),
+            Value::MinusInfinity => compact_node("MinusInfinity", vec![]),
+            Value::NotANumber => compact_node("NotANumber", vec![]),
+            Value::UnsupportedValue => compact_node("UnsupportedValue", vec![]),
+            Value::Min => compact_node("Min", vec![]),
+            Value::Max => compact_node("Max", vec![]),
+            Value::ExtensionMarker => compact_node("ExtensionMarker", vec![]),
+            Value::NamedValue(name, value) => compact_node(
+                "NamedValue",
+                vec![("name", text(name)), ("value", Some(value.to_compact()))],
+            ),
+            Value::TypedValue(typed) => compact_node(
+                "NamedValue",
+                vec![
+                    ("name", text(&typed.0)),
+                    ("value", Some(typed.2.to_compact())),
+                    ("type", Some(to_compact(&typed.1.to_tree()))),
+                ],
+            ),
+            Value::SequenceValue(members) => compact_node(
+                "SequenceValue",
+                vec![(
+                    "members",
+                    list(
+                        members
+                            .iter()
+                            .map(|(name, value)| {
+                                compact_node(
+                                    "NamedValue",
+                                    vec![("name", text(name)), ("value", Some(value.to_compact()))],
+                                )
+                            })
+                            .collect(),
+                    ),
+                )],
+            ),
+            Value::Excluded(value) => {
+                compact_node("Excluded", vec![("value", Some(value.to_compact()))])
+            }
+            Value::Range(lower, upper) => compact_node(
+                "Range",
+                vec![
+                    ("lower", Some(lower.to_compact())),
+                    ("upper", Some(upper.to_compact())),
+                ],
+            ),
+            Value::Type(type_) => to_compact(&type_.to_tree()),
+            Value::Component(component) => to_compact(&component.to_tree()),
+            Value::Element(element) => to_compact(&element.to_tree()),
+            Value::Object(fields) => compact_node(
+                "Object",
+                vec![(
+                    "fields",
+                    list(
+                        fields
+                            .iter()
+                            .map(|field| to_compact(&field.to_tree()))
+                            .collect(),
+                    ),
+                )],
+            ),
+            Value::UnresolvedObject(source) => {
+                compact_node("UnresolvedObject", vec![("source", text(source))])
+            }
+            Value::ObjectSet(members) => compact_node(
+                "ObjectSet",
+                vec![(
+                    "members",
+                    list(members.iter().map(Value::to_compact).collect()),
+                )],
             ),
         }
     }

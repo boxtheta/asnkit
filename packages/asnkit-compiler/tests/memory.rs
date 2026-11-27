@@ -108,6 +108,39 @@ fn a_large_value_given_for_a_dummy_is_held_in_few_copies() {
     assert!(per_item <= 210, "{per_item} bytes an integer");
 }
 
+/// One value in braces of many values in braces given once for a dummy
+/// value, `{ { a 0, b 0 }, ... }`, three parts each: the default it is put
+/// in took 1.2 KB a part, as the readable form of the compiled
+/// specification, of a map for each value in braces, was held whole
+/// before it was made compact, and the value was copied once more for the
+/// defaults of the type, so that one of 690 000 such values, under the
+/// limit of 2 097 152 parts, aborted out of memory (A5 of review 7).
+#[test]
+fn a_value_in_braces_given_for_a_dummy_is_held_in_few_copies() {
+    let _one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let count = 100_000;
+    let items: Vec<String> = (0..count)
+        .map(|at| format!("{{ a {at}, b {at} }}"))
+        .collect();
+    let input = asnkit_compiler::Input::String(format!(
+        "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nE ::= SEQUENCE {{ a INTEGER, b INTEGER }}\n\
+         L ::= SEQUENCE OF E\nP {{L:v}} ::= SEQUENCE {{ m L DEFAULT v }}\nX ::= P {{{{{}}}}}\nEND\n",
+        items.join(", ")
+    ));
+    let before = LIVE.load(Ordering::Relaxed);
+
+    PEAK.store(before, Ordering::Relaxed);
+
+    let compiled = asnkit_compiler::compile_to_asni(&input).unwrap();
+    let per_part = (PEAK.load(Ordering::Relaxed) - before) / (3 * count);
+
+    drop(compiled);
+
+    assert!(per_part <= 420, "{per_part} bytes a part");
+}
+
 /// Members taken in by `COMPONENTS OF`, in a specification with a type
 /// given actual parameters, of which all the modules were copied once
 /// parameterized types were what they are with them, so that the values

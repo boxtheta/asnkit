@@ -120,7 +120,8 @@ crash:
   as a compiled specification has it: in all the types given actual
   parameters, 2 097 152 parts of values at most, an integer, a string
   or a value in braces with what is in it each a part, are so written,
-  which take about 330 bytes a part at most, 660 MB in all. More is an
+  which take about 620 bytes a part at most, 1.3 GB in all, as values in
+  braces of two integers each do (250 bytes a part of integers). More is an
   error, `The types given actual parameters put more than 2097152 parts
   of values ... in the place of dummy values in defaults`, with the
   place of the type, as 6000 members `DEFAULT d` given 6000 integers for

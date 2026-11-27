@@ -621,7 +621,16 @@ security fixes.
   type was given its actual parameters and its defaults were written, so
   that one value of 4 194 303 integers, under the limit of what is put in
   defaults then, took 1.8 GB. The avoidable copies are not made, and the
-  limit is 2 097 152 parts of values, met at 660 MB at most.
+  limit is 2 097 152 parts of values. And a value in braces of values in
+  braces given so, as `{ { a 0, b 0 }, ... }`, took 1.2 KB a part, as the
+  readable form of the compiled specification, a map for each value in
+  braces, was held whole before it was made compact, and the value was
+  copied once more for the defaults of the type, so that one of 690 000
+  such values, under the limit, ran out of memory and aborted. Values are
+  written in the compact form at once, and the value is not copied for
+  the defaults: one of 699 000 such values, at the limit, compiles in 1.3
+  GB, 620 bytes a part, and one of 2 097 000 integers in 532 MB, where it
+  took 659 MB. The `.asni` file does not change.
 
 - A name in a type given actual parameters was looked up in the module
   of the parameterized type, and not where it is written, in silence:
