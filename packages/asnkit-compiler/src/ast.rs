@@ -232,8 +232,9 @@ pub struct Source {
     /// automatic tagging from the list it is taken into (X.680 25.4 NOTE).
     pub(crate) taken_in: bool,
     /// Of a member, whether its tag was given it by automatic tagging, and
-    /// not written, which a copy of it taken in does not have (25.10 NOTE
-    /// 3).
+    /// not written, which a copy of it taken in keeps (25.10 NOTE 2, NOTE
+    /// 3), but where automatic tagging of the list it is taken into gives
+    /// it another (25.8).
     pub(crate) automatic: bool,
     /// Of a member, whether its type was written as a dummy parameter, of
     /// which a tag is explicit (X.680 31.2.7 c) once the type is given its

@@ -652,15 +652,30 @@ security fixes.
   explicitly; and of a module of `AUTOMATIC TAGS` taking in the members
   of a type of another, those members, given automatic tags in their own
   type if that module came first, were taken for members written with
-  tags, so that the list was given none. A member taken in is the member
-  as it is written (X.680 25.10 NOTE 3), its tag is explicit or implicit
-  as the module it is written in has it (31.2.7), only a tag written in
-  the list keeps automatic tagging from it (25.3, 25.4 NOTE), and a tag
-  automatic tagging gives is implicit but of a choice type, an open type
-  or a dummy type (25.10 NOTE 1), whatever the order of the files. And
-  so `COMPONENTS OF` a dummy parameter in a module of `AUTOMATIC TAGS`,
-  which was an error in every case, compiles, and is tagged as if what
-  it takes in were written out.
+  tags, so that the list was given none. And the automatic tags of the
+  members of a type of a module of `AUTOMATIC TAGS` were lost where a
+  list that is not tagged automatically took them in, in a module of
+  `EXPLICIT` or `IMPLICIT TAGS`, or in one of `AUTOMATIC TAGS` with a tag
+  written in the list, as `W ::= SEQUENCE { x [5] NULL, COMPONENTS OF T
+  }`: the members were untagged, in one order of the files or in both,
+  so that `T ::= SEQUENCE { a INTEGER OPTIONAL, b INTEGER }` taken in so
+  had two members of one tag, and an encoding that left out `a` did not
+  decode. A member taken in has the tags it has in the type it is taken
+  from, those automatic tagging gave it there too, as "Once 25.8 is
+  satisfied, the tags of the components are completely determined"
+  (X.680 25.10 NOTE 2) and they "need not be the same" only "if W has
+  been defined in an automatic tagging environment", W being the type
+  that takes them in (25.10 NOTE 3); its tag is explicit or implicit as
+  the module it is written in has it (31.2.7); only a tag written in the
+  list keeps automatic tagging from it (25.3, 25.4 NOTE), which replaces
+  the tags of what is taken in (25.8); and a tag automatic tagging gives
+  is implicit but of a choice type, an open type or a dummy type (25.10
+  NOTE 1), whatever the order of the files. And so `COMPONENTS OF` a
+  dummy parameter in a module of `AUTOMATIC TAGS`, which was an error in
+  every case, compiles, and is tagged as if what it takes in were
+  written out. The BER and DER encodings of such a type change, and so
+  does its `.asni` file; none of the repository's corpus, nor of 265
+  sets of published modules, changes.
 
 - `COMPONENTS OF` took in what X.680 does not let it: an `INTEGER`, a
   `CHOICE` or a `SET` into a `SEQUENCE`, a `SEQUENCE` into a `SET`, also
