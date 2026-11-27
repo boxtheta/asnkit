@@ -12,8 +12,8 @@ from operator import attrgetter
 from typing import Any
 
 
-from ..errors import CompileError
-from ..constants import EXTENSION_MARKER, CString, ValueRange
+from ..errors import CompileError, Error
+from ..constants import EXTENSION_MARKER, CString, TypedValue, ValueRange
 
 
 def flatten(dlist):
@@ -348,7 +348,26 @@ class CompiledOpenTypes(CompiledType):
         return self._type.decode(data)
 
 
+def has_typed_value(value):
+    """Whether a default has a value of an open type in it."""
+
+    if isinstance(value, TypedValue):
+        return True
+    elif isinstance(value, dict):
+        return any(has_typed_value(inner) for inner in value.values())
+    elif isinstance(value, (list, tuple)):
+        return any(has_typed_value(inner) for inner in value)
+
+    return False
+
+
 class Compiler(object):
+    # Whether the codec has a value of an open type as the bytes of its
+    # encoding, as BER, DER, PER, UPER and OER have. JER, XER and GSER have
+    # none (X.697 41, X.693 8.5), and a default with one in it is then one
+    # of a value not known.
+    ENCODES_OPEN_TYPES = False
+
     def __init__(self, specification, numeric_enums=False):
         self._specification = specification
         self._numeric_enums = numeric_enums
@@ -356,6 +375,9 @@ class Compiler(object):
         self.recursive_types = []
         self.compiled = {}
         self.current_type_descriptor: Any = None
+        # The members of a default with a value of an open type in it, its
+        # value and its module, which are made once the types are.
+        self.open_defaults = []
 
     def types_backtrace_push(self, type_name):
         self._types_backtrace.append(type_name)
@@ -403,7 +425,79 @@ class Compiler(object):
             inner_type = compiled_module[recursive_type.type_name].type
             recursive_type.set_inner_type(inner_type)
 
+        if self.open_defaults:
+            recursive_types = len(self.recursive_types)
+            self.fill_open_defaults()
+
+            for recursive_type in self.recursive_types[recursive_types:]:
+                compiled_module = compiled[recursive_type.module_name]
+                inner_type = compiled_module[recursive_type.type_name].type
+                recursive_type.set_inner_type(inner_type)
+
         return compiled
+
+    def complete_encoding(self, encoded):
+        """The complete encoding of a value in an open type."""
+
+        return encoded
+
+    def value_of_open_default(self, value, module_name):
+        """A default with the values of open types in it as the bytes of
+        the encodings of the values of their types (X.681 14.6, X.690 8.15,
+        X.691 11.2, X.696 30).
+
+        """
+
+        if isinstance(value, TypedValue):
+            module_name = value.type_descriptor.get("module-name", module_name)
+            inner = self.value_of_open_default(value.value, module_name)
+            compiled = self.process_type("", value.type_descriptor, module_name)
+
+            return self.complete_encoding(bytes(compiled.encode(inner)))
+        elif isinstance(value, dict):
+            return {
+                name: self.value_of_open_default(inner, module_name)
+                for name, inner in value.items()
+            }
+        elif isinstance(value, tuple):
+            return tuple(
+                self.value_of_open_default(inner, module_name) for inner in value
+            )
+        elif isinstance(value, list):
+            return [self.value_of_open_default(inner, module_name) for inner in value]
+
+        return value
+
+    def fill_open_defaults(self):
+        """The defaults with a value of an open type in them. An encoding of
+        a value in one may leave out a member equal to another, so they are
+        made again until none changes, as many times at most as there are of
+        them.
+
+        """
+
+        made: list[Any] = [None] * len(self.open_defaults)
+
+        for _ in range(len(self.open_defaults) + 1):
+            changed = False
+
+            for index, (member, default, module_name) in enumerate(self.open_defaults):
+                try:
+                    value = (self.value_of_open_default(default, module_name),)
+                except Error:
+                    value = None
+
+                if value != made[index]:
+                    changed = True
+                    made[index] = value
+
+                    if value is None:
+                        member.set_unknown_default()
+                    else:
+                        member.set_default(value[0])
+
+            if not changed:
+                break
 
     def pre_process(self):
         for module_name, module in self._specification.items():
@@ -657,6 +751,16 @@ class Compiler(object):
 
         """
 
+        if isinstance(default, TypedValue):
+            module_name = default.type_descriptor.get("module-name", module_name)
+            inner = self.resolve_type_descriptor(default.type_descriptor, module_name)
+
+            return TypedValue(
+                default.name,
+                default.type_descriptor,
+                self.object_identifiers_of_default(default.value, inner, module_name),
+            )
+
         type_name = resolved["type"]
 
         def of(value, member):
@@ -706,6 +810,16 @@ class Compiler(object):
         item is one of its own type.
 
         """
+
+        if isinstance(default, TypedValue):
+            module_name = default.type_descriptor.get("module-name", module_name)
+            inner = self.resolve_type_descriptor(default.type_descriptor, module_name)
+
+            return TypedValue(
+                default.name,
+                default.type_descriptor,
+                self.numeric_enums_of_default(default.value, inner, module_name),
+            )
 
         type_name = resolved["type"]
 
@@ -1090,6 +1204,9 @@ class Compiler(object):
                     member_type, module_name = self.lookup_object_class_type(
                         type_name, module_name
                     )
+                    # The type of the field, as `ALGORITHM.&id` is an
+                    # OBJECT IDENTIFIER.
+                    type_descriptor = member_type
                     type_name = member_type["type"]
                 else:
                     type_descriptor, module_name = self.lookup_type_descriptor(
@@ -1245,7 +1362,16 @@ class Compiler(object):
         # A default of None is one of a value not known, an UnsupportedValue,
         # but of a NULL, of which it is the one value, as NULL DEFAULT NULL
         # has it.
-        if "default" in member and (
+        if "default" in member and has_typed_value(member["default"]):
+            # Made once the types are, as the bytes of an encoding.
+            compiled_member = self.copy(compiled_member)
+            compiled_member.set_unknown_default()
+
+            if self.ENCODES_OPEN_TYPES:
+                self.open_defaults.append(
+                    (compiled_member, member["default"], module_name)
+                )
+        elif "default" in member and (
             member["default"] is not None
             or self.resolve_type_descriptor(member, module_name)["type"] == "NULL"
         ):

@@ -994,15 +994,58 @@ impl<'a> Lowering<'a> {
     fn lower_member(&mut self, member: &Member, module: usize) -> Result<MemberInfo> {
         // A SIZE given with the member itself is that of its own type.
         let ty = self.lower_type(&member.ty, module)?;
+        let mut default = member.default.clone();
+
+        if let Some(default) = default.as_mut() {
+            self.lower_typed(default, module)?;
+        }
 
         Ok(MemberInfo {
             name: member.name.clone(),
             ty,
             optional: member.optional,
             default: None,
-            default_const: member.default.clone().map(Box::new),
+            default_const: default.map(Box::new),
             unknown_default: false,
         })
+    }
+
+    /// Lowers the types of the values of open types in a default, as
+    /// `T : v`, each of which is then known by its id.
+    fn lower_typed(&mut self, constant: &mut Const, module: usize) -> Result<()> {
+        match constant {
+            Const::Typed { ty, id, value } => {
+                *id = Some(self.lower_type(ty, module)?);
+                self.lower_typed(value, module)
+            }
+            Const::Named(_, value) => self.lower_typed(value, module),
+            Const::Sequence(members) => members
+                .iter_mut()
+                .try_for_each(|(_, value)| self.lower_typed(value, module)),
+            Const::List(items) => items
+                .iter_mut()
+                .try_for_each(|item| self.lower_typed(item, module)),
+            _ => Ok(()),
+        }
+    }
+
+    /// How many nodes [`Lowering::lower_typed`] adds for a default.
+    fn count_typed(&self, constant: &Const, module: usize, depth: usize) -> usize {
+        match constant {
+            Const::Typed { ty, value, .. } => {
+                self.count_type(ty, module, depth) + self.count_typed(value, module, depth)
+            }
+            Const::Named(_, value) => self.count_typed(value, module, depth),
+            Const::Sequence(members) => members
+                .iter()
+                .map(|(_, value)| self.count_typed(value, module, depth))
+                .sum(),
+            Const::List(items) => items
+                .iter()
+                .map(|item| self.count_typed(item, module, depth))
+                .sum(),
+            _ => 0,
+        }
     }
 
     /// How many nodes [`Lowering::lower_type`] adds for `ty`, as it
@@ -1029,17 +1072,22 @@ impl<'a> Lowering<'a> {
 
         let depth = depth + 1;
         let module = self.module_of(ty, module);
+        let member = |member: &Member| -> usize {
+            self.count_type(&member.ty, module, depth)
+                + member
+                    .default
+                    .as_ref()
+                    .map_or(0, |default| self.count_typed(default, module, depth))
+        };
         let members = |items: &[MemberItem]| -> usize {
             items
                 .iter()
                 .map(|item| match item {
-                    MemberItem::Member(member) => self.count_type(&member.ty, module, depth),
+                    MemberItem::Member(item) => member(item),
                     MemberItem::Group(group) => group
                         .iter()
                         .map(|item| match item {
-                            MemberItem::Member(member) => {
-                                self.count_type(&member.ty, module, depth)
-                            }
+                            MemberItem::Member(item) => member(item),
                             _ => 0,
                         })
                         .sum(),
@@ -1726,6 +1774,145 @@ fn finish(types: &mut Types, sorted: &mut Vec<u32>) -> Result<()> {
         }
     }
 
+    fill_open_defaults(types)
+}
+
+/// The member at `index` in the order of [`Members::all`].
+fn member_at(members: &mut Members, index: usize) -> Option<&mut MemberInfo> {
+    if index < members.root.len() {
+        return members.root.get_mut(index);
+    }
+
+    let mut at = members.root.len();
+
+    for addition in members.additions.iter_mut().flatten() {
+        match addition {
+            Addition::Member(member) => {
+                if at == index {
+                    return Some(member);
+                }
+
+                at += 1;
+            }
+            Addition::Group(group) => {
+                if index < at + group.len() {
+                    return group.get_mut(index - at);
+                }
+
+                at += group.len();
+            }
+        }
+    }
+
+    None
+}
+
+fn members_of_node(kind: &Kind) -> Option<&Members> {
+    match kind {
+        Kind::Sequence(members)
+        | Kind::Set(members)
+        | Kind::External(members)
+        | Kind::CharacterString(members) => Some(members),
+        _ => None,
+    }
+}
+
+fn members_of_node_mut(kind: &mut Kind) -> Option<&mut Members> {
+    match kind {
+        Kind::Sequence(members)
+        | Kind::Set(members)
+        | Kind::External(members)
+        | Kind::CharacterString(members) => Some(members),
+        _ => None,
+    }
+}
+
+/// Encodes a value of a type in the codec of the types, for a value of an
+/// open type: BER, DER, PER, UPER and OER have it as the bytes of the
+/// encoding, as an open type, or an ANY in BER and DER, is decoded. JER, XER and GSER have no bytes for one (X.697 41, X.693
+/// 8.5), and such a default is one of a value not known.
+fn encoding_of(types: &Types, ty: TypeId, value: &Value<'static>) -> Option<Vec<u8>> {
+    match types.codec {
+        Codec::Ber | Codec::Der => crate::ber::encode(types, ty, value).ok(),
+        // The complete encoding, which is one octet 0 where it is empty,
+        // as of a NULL (X.691 11.2.1, 11.1.3.1, 11.1.4). OER has no such
+        // octet (X.696 30, 8.5.2).
+        Codec::Per | Codec::Uper => crate::per::encode(types, ty, value).ok().map(|bytes| {
+            if bytes.is_empty() {
+                alloc::vec![0]
+            } else {
+                bytes
+            }
+        }),
+        Codec::Oer => crate::oer::encode(types, ty, value).ok(),
+        _ => None,
+    }
+}
+
+/// The defaults with a value of an open type in them, of which that value
+/// is the bytes of the encoding of the value of its type (X.681 14.6), in
+/// the codec of the types, as [`encoding_of`] makes it.
+///
+/// An encoding of a value in a default may leave out a member equal to
+/// another default of this kind, so they are made again until none
+/// changes, as many times at most as there are of them.
+fn fill_open_defaults(types: &mut Types) -> Result<()> {
+    let mut pending = Vec::new();
+
+    for (id, node) in types.nodes.iter().enumerate() {
+        if let Some(members) = members_of_node(&node.kind) {
+            for (index, member) in members.all().enumerate() {
+                if member.default_const.is_some() {
+                    pending.push((id, index));
+                }
+            }
+        }
+    }
+
+    for _ in 0..=pending.len() {
+        let mut made = Vec::with_capacity(pending.len());
+
+        for (id, index) in &pending {
+            let types: &Types = types;
+            let member = members_of_node(&types.nodes[*id].kind)
+                .and_then(|members| members.all().nth(*index));
+            let value = match member
+                .and_then(|member| Some((member.ty, member.default_const.as_deref()?)))
+            {
+                Some((ty, constant)) => default_value(types, ty, constant, &|ty, value| {
+                    encoding_of(types, ty, value)
+                })?,
+                None => None,
+            };
+
+            made.push(value.map(Box::new));
+        }
+
+        let mut changed = false;
+
+        for ((id, index), value) in pending.iter().zip(made) {
+            if let Some(member) = members_of_node_mut(&mut types.nodes[*id].kind)
+                .and_then(|members| member_at(members, *index))
+            {
+                changed |= member.default != value;
+                member.unknown_default = value.is_none();
+                member.default = value;
+            }
+        }
+
+        if !changed {
+            break;
+        }
+    }
+
+    for (id, index) in &pending {
+        if let Some(member) = members_of_node_mut(&mut types.nodes[*id].kind)
+            .and_then(|members| member_at(members, *index))
+        {
+            member.default_const = None;
+        }
+    }
+
     Ok(())
 }
 
@@ -2071,8 +2258,18 @@ fn compute_beginnings(types: &mut Types) -> Result<()> {
 
 fn fill_defaults(types: &Types, members: &mut Members) -> Result<()> {
     let fill = |member: &mut MemberInfo| -> Result<()> {
+        // One with a value of an open type in it is made once the types
+        // are, by `fill_open_defaults()`, as that value is the bytes of the
+        // encoding of another, and is until then of a value not known.
+        if member.default_const.as_deref().is_some_and(has_typed) {
+            member.unknown_default = true;
+
+            return Ok(());
+        }
+
         if let Some(constant) = member.default_const.take() {
-            member.default = default_value(types, member.ty, &constant)?.map(Box::new);
+            member.default =
+                default_value(types, member.ty, &constant, &|_, _| None)?.map(Box::new);
             // A `Null` of another type than NULL is no default.
             member.unknown_default = member.default.is_none() && !matches!(*constant, Const::Null);
         }
@@ -2151,21 +2348,62 @@ pub(crate) fn twos_complement_of(negative: bool, magnitude: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// Encodes a value of a type, as a value of an open type is the bytes of
+/// the encoding of the value of its type: `None` if it can not be.
+type Encoder<'e> = dyn Fn(TypeId, &Value<'static>) -> Option<Vec<u8>> + 'e;
+
+/// Whether a default has a value of an open type in it.
+fn has_typed(constant: &Const) -> bool {
+    match constant {
+        Const::Typed { .. } => true,
+        Const::Named(_, value) => has_typed(value),
+        Const::Sequence(members) => members.iter().any(|(_, value)| has_typed(value)),
+        Const::List(items) => items.iter().any(has_typed),
+        _ => false,
+    }
+}
+
 /// What a `DEFAULT` is as a value of a type: none if it is `Null`, but
 /// of a NULL, of which it is the value, as `NULL DEFAULT NULL` has it.
-fn default_value(types: &Types, ty: TypeId, constant: &Const) -> Result<Option<Value<'static>>> {
+fn default_value(
+    types: &Types,
+    ty: TypeId,
+    constant: &Const,
+    encode: &Encoder<'_>,
+) -> Result<Option<Value<'static>>> {
     match constant {
         Const::Null if !matches!(types.kind(ty), Kind::Null) => Ok(None),
-        _ => value_of_default(types, ty, constant),
+        _ => value_of_default(types, ty, constant, encode),
     }
 }
 
 /// What a value in a `DEFAULT` is as a value of a type, as the default
 /// is or as an alternative, a member or an item in it.
-fn value_of_default(types: &Types, ty: TypeId, constant: &Const) -> Result<Option<Value<'static>>> {
+fn value_of_default(
+    types: &Types,
+    ty: TypeId,
+    constant: &Const,
+    encode: &Encoder<'_>,
+) -> Result<Option<Value<'static>>> {
     let kind = types.kind(ty);
 
     Ok(match (kind, constant) {
+        // A value of an open type is the bytes of the encoding of the
+        // value of its type, in the codec the types are for (X.681 14.6,
+        // X.690 8.15, X.691 11.2, X.696 30).
+        // BER and DER have an open type as an ANY.
+        (
+            Kind::OpenType | Kind::Any,
+            Const::Typed {
+                id: Some(id),
+                value,
+                ..
+            },
+        ) => match value_of_default(types, *id, value, encode)? {
+            Some(value) => encode(*id, &value).map(|bytes| Value::Bytes(Cow::Owned(bytes))),
+            None => None,
+        },
+        (_, Const::Typed { .. }) => None,
         // The one value of a NULL, whatever it is written as.
         (Kind::Null, _) => Some(Value::Null),
         (_, Const::Null) => None,
@@ -2231,7 +2469,7 @@ fn value_of_default(types: &Types, ty: TypeId, constant: &Const) -> Result<Optio
         // own type.
         (Kind::Choice(members), Const::Named(name, value)) => {
             match members.all().find(|member| &member.name == name) {
-                Some(member) => value_of_default(types, member.ty, value)?
+                Some(member) => value_of_default(types, member.ty, value, encode)?
                     .map(|value| Value::Choice(Cow::Owned(name.clone()), Box::new(value))),
                 None => None,
             }
@@ -2250,7 +2488,7 @@ fn value_of_default(types: &Types, ty: TypeId, constant: &Const) -> Result<Optio
                     return Ok(None);
                 };
 
-                match value_of_default(types, member.ty, value)? {
+                match value_of_default(types, member.ty, value, encode)? {
                     Some(value) => converted.push((Cow::Owned(name.clone()), value)),
                     None => return Ok(None),
                 }
@@ -2262,7 +2500,7 @@ fn value_of_default(types: &Types, ty: TypeId, constant: &Const) -> Result<Optio
             let mut converted = Vec::new();
 
             for item in items {
-                match value_of_default(types, *element, item)? {
+                match value_of_default(types, *element, item, encode)? {
                     Some(value) => converted.push(value),
                     None => return Ok(None),
                 }

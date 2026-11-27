@@ -165,7 +165,11 @@ tells what each codec reads.
   keeps the wire form of a `DEFAULT` member, with its presence bit in
   PER, UPER and OER, and may be left out; a value decoded without it
   does not have it, as with an absent `OPTIONAL` member, and a value
-  given for it is always written, also in DER.
+  given for it is always written, also in DER. A default with a value of
+  an open type in it, as `sha1` of RFC 3447, is the bytes of that value
+  encoded in the codec, in BER, DER, PER, UPER and OER, and is so a
+  default of a value not known in JER, XER and GSER, which have no bytes
+  for an open type.
 
 - The Rust runtime needs its feature `bigint` for bounds of
   constraints of more than 128 bits, which is on by default and needs

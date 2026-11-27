@@ -44,7 +44,7 @@ internal val KINDS: List<KindOfNode> =
         KindOfNode(26, "PlusInfinity", ""),
         KindOfNode(27, "MinusInfinity", ""),
         KindOfNode(28, "NotANumber", ""),
-        KindOfNode(29, "NamedValue", "name, value"),
+        KindOfNode(29, "NamedValue", "name, value, type = null"),
         KindOfNode(30, "SequenceValue", "members"),
         KindOfNode(31, "UnsupportedValue", ""),
         KindOfNode(32, "Excluded", "value"),

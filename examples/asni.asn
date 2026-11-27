@@ -266,7 +266,8 @@ UnsupportedValue ::= SEQUENCE {}
 
 NamedValue ::= SEQUENCE {
     name   UTF8String,
-    value  Value
+    value  Value,
+    type   Type OPTIONAL
 }
 
 SequenceValue ::= SEQUENCE {

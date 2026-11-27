@@ -129,10 +129,15 @@ class NamedValue(Node):
     member of a sequence or a set in ``{name value, ...}``, or a
     component of an object identifier in ``{name(value) ...}``.
 
+    ``type`` is that of a value of an open type, ``T : v``, of which
+    ``name`` is the type as it is written: the type, as it is found, which
+    only the compiler writes, in a default of a compiled specification.
+
     """
 
     name: str
     value: Any
+    type: Any = None
 
 
 @dataclass(frozen=True, kw_only=True)

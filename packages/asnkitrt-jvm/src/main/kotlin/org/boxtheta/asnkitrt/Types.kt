@@ -734,7 +734,20 @@ private class Lowering(
     fun lowerMember(
         member: Member,
         module: Int,
-    ): MemberInfo = MemberInfo(member.name, lowerType(member.type, module), member.optional, member.default)
+    ): MemberInfo = MemberInfo(member.name, lowerType(member.type, module), member.optional, member.default?.let { lowerTyped(it, module) })
+
+    /** Lowers the types of the values of open types in a default, as `T : v`, each of which is then known by its id. */
+    private fun lowerTyped(
+        constant: Const,
+        module: Int,
+    ): Const =
+        when (constant) {
+            is Const.Typed -> Const.Typed(constant.type, lowerType(constant.type, module), lowerTyped(constant.value, module))
+            is Const.Named -> Const.Named(constant.name, lowerTyped(constant.value, module))
+            is Const.Sequence -> Const.Sequence(constant.members.map { (name, value) -> name to lowerTyped(value, module) })
+            is Const.Items -> Const.Items(constant.items.map { lowerTyped(it, module) })
+            else -> constant
+        }
 
     /** The id of a type that is found where it is used. A reference with nothing of its own is the type it refers to. */
     fun lowerType(
@@ -1153,7 +1166,50 @@ private fun finish(types: Types) {
 
         if (kind is Kind.Set) kind.members.order = canonicalOrder(types, kind.members.root)
     }
+
+    fillOpenDefaults(types)
 }
+
+/**
+ * The defaults with a value of an open type in them, of which that value is the bytes of the encoding of the value of
+ * its type (X.681 14.6, X.690 8.15), in BER and DER, as an ANY is decoded there. JER and XER have no bytes for an open
+ * type (X.697 41, X.693 8.5), and such a default is one of a value not known. An encoding of a value in a default may
+ * leave out a member equal to another default of this kind, so they are made again until none changes, as many times
+ * at most as there are of them.
+ */
+private fun fillOpenDefaults(types: Types) {
+    val pending = types.nodes.flatMap { node -> node.kind.mapMembers?.all?.filter { it.defaultConst != null } ?: emptyList() }
+
+    if (types.codec == Codec.BER || types.codec == Codec.DER) {
+        val encode = { id: Int, value: Value -> runCatching { Ber.encode(types, id, value) }.getOrNull() }
+
+        for (pass in 0..pending.size) {
+            val made = pending.map { member -> defaultValue(types, member.type, member.defaultConst!!, encode) }
+            var changed = false
+
+            for ((member, value) in pending.zip(made)) {
+                if (member.default != value) changed = true
+
+                member.default = value
+                member.unknownDefault = value == null
+            }
+
+            if (!changed) break
+        }
+    }
+
+    for (member in pending) member.defaultConst = null
+}
+
+/** Whether a default has a value of an open type in it. */
+private fun hasTyped(constant: Const): Boolean =
+    when (constant) {
+        is Const.Typed -> true
+        is Const.Named -> hasTyped(constant.value)
+        is Const.Sequence -> constant.members.any { hasTyped(it.second) }
+        is Const.Items -> constant.items.any(::hasTyped)
+        else -> false
+    }
 
 /**
  * The choices of an ANY DEFINED BY that is defined by an OBJECT IDENTIFIER
@@ -1417,7 +1473,15 @@ private fun fillDefaults(
 ) {
     for (member in members.all) {
         member.defaultConst?.let {
-            member.default = defaultValue(types, member.type, it)
+            // One with a value of an open type in it is made once the types are, by `fillOpenDefaults()`, as that
+            // value is the bytes of the encoding of another, and is until then of a value not known.
+            if (hasTyped(it)) {
+                member.unknownDefault = true
+
+                return@let
+            }
+
+            member.default = defaultValue(types, member.type, it, noEncoder)
             // A `Null` of another type than NULL is no default.
             member.unknownDefault = member.default == null && it !is Const.Null
             member.defaultConst = null
@@ -1450,17 +1514,31 @@ private fun defaultValue(
     types: Types,
     type: Int,
     constant: Const,
-): Value? = if (constant is Const.Null && types.kind(type) !is Kind.Null) null else valueOfDefault(types, type, constant)
+    encode: Encoder,
+): Value? = if (constant is Const.Null && types.kind(type) !is Kind.Null) null else valueOfDefault(types, type, constant, encode)
+
+/** Encodes a value of a type, as a value of an open type is the bytes of the encoding of the value of its type: `null` if it can not be. */
+private typealias Encoder = (Int, Value) -> ByteArray?
+
+private val noEncoder: Encoder = { _, _ -> null }
 
 /** What a value in a `DEFAULT` is as a value of a type, as the default is or as an alternative, a member or an item in it. */
 private fun valueOfDefault(
     types: Types,
     type: Int,
     constant: Const,
+    encode: Encoder,
 ): Value? {
     val kind = types.kind(type)
 
     return when {
+        // A value of an open type, an ANY in BER and DER, is the bytes of the encoding of the value of its type.
+        constant is Const.Typed ->
+            if ((kind is Kind.OpenType || kind is Kind.Any) && constant.id != null) {
+                valueOfDefault(types, constant.id, constant.value, encode)?.let { value -> encode(constant.id, value)?.let(Value::Bytes) }
+            } else {
+                null
+            }
         // The one value of a NULL, whatever it is written as.
         kind is Kind.Null -> Value.Null
         constant is Const.Null -> null
@@ -1506,7 +1584,7 @@ private fun valueOfDefault(
         // The value of an alternative, a member or an item is one of its own type.
         kind is Kind.Choice && constant is Const.Named ->
             kind.members.named(constant.name)?.let { member ->
-                valueOfDefault(types, member.type, constant.value)?.let { Value.Choice(constant.name, it) }
+                valueOfDefault(types, member.type, constant.value, encode)?.let { Value.Choice(constant.name, it) }
             }
         kind.mapMembers != null && constant is Const.Sequence -> {
             val members = kind.mapMembers!!
@@ -1515,7 +1593,7 @@ private fun valueOfDefault(
             for ((name, value) in constant.members) {
                 val member = members.named(name) ?: return null
 
-                converted[name] = valueOfDefault(types, member.type, value) ?: return null
+                converted[name] = valueOfDefault(types, member.type, value, encode) ?: return null
             }
 
             Value.Map(converted)
@@ -1523,7 +1601,7 @@ private fun valueOfDefault(
         (kind is Kind.SequenceOf || kind is Kind.SetOf) && constant is Const.Items -> {
             val element = (kind as? Kind.SequenceOf)?.element ?: (kind as Kind.SetOf).element
 
-            Value.List(constant.items.map { valueOfDefault(types, element, it) ?: return null })
+            Value.List(constant.items.map { valueOfDefault(types, element, it, encode) ?: return null })
         }
         else -> null
     }

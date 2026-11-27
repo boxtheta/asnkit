@@ -185,6 +185,35 @@ class ReferencesTest(unittest.TestCase):
         )
 
 
+class OpenTypesTest(unittest.TestCase):
+    """The defaults of RFC 3447 have values of open types in them, as
+    ``parameters SHA1Parameters : NULL`` (X.681 14.6), which are the bytes
+    of the encodings of those values: DER 30 00, the usual parameters of
+    RSASSA-PSS, decodes to them, and they are left out (X.690 11.5)."""
+
+    def test_der_of_no_member_is_the_defaults(self):
+        spec = fixtures.compile_files("tests/files/ietf/rfc3447.asn", "der")
+        # sha1 is { id-sha1, SHA1Parameters : NULL }: 1.3.14.3.2.26 and the
+        # DER of NULL, 05 00. mgf1SHA1 is { id-mgf1, HashAlgorithm : sha1 }:
+        # 1.2.840.113549.1.1.8 and the DER of sha1, 30 09 { 06 05 2B 0E 03
+        # 02 1A, 05 00 } (X.690 8.19, 8.9).
+        expected = {
+            "hashAlgorithm": {
+                "algorithm": "1.3.14.3.2.26",
+                "parameters": bytes.fromhex("0500"),
+            },
+            "maskGenAlgorithm": {
+                "algorithm": "1.2.840.113549.1.1.8",
+                "parameters": bytes.fromhex("300906052b0e03021a0500"),
+            },
+            "saltLength": 20,
+            "trailerField": 1,
+        }
+
+        self.assertEqual(spec.decode("RSASSA-PSS-params", b"\x30\x00"), expected)
+        self.assertEqual(spec.encode("RSASSA-PSS-params", expected), b"\x30\x00")
+
+
 def read(name):
     with open(os.path.join(FILES, name), "rb") as fin:
         return fin.read()

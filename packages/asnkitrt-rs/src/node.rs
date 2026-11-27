@@ -158,6 +158,13 @@ pub enum Const {
     Min,
     Max,
     Named(String, Box<Const>),
+    /// A value of an open type, `T : v`, of the type `T`, which the
+    /// lowering of the types gives its id, as a runtime finds it.
+    Typed {
+        ty: Box<Type>,
+        id: Option<usize>,
+        value: Box<Const>,
+    },
     Sequence(Vec<(String, Const)>),
     List(Vec<Const>),
     Unsupported,
@@ -201,9 +208,14 @@ fn read_const(item: &Cbor) -> Result<Const> {
                 PLUS_INFINITY => Const::PlusInfinity,
                 MINUS_INFINITY => Const::MinusInfinity,
                 NOT_A_NUMBER => Const::NotANumber,
-                NAMED_VALUE => {
-                    Const::Named(node.text(0)?, Box::new(read_const(node.required(1)?)?))
-                }
+                NAMED_VALUE => match node.get(2) {
+                    Some(ty) => Const::Typed {
+                        ty: Box::new(read_type(ty)?),
+                        id: None,
+                        value: Box::new(read_const(node.required(1)?)?),
+                    },
+                    None => Const::Named(node.text(0)?, Box::new(read_const(node.required(1)?)?)),
+                },
                 SEQUENCE_VALUE => Const::Sequence(map_list(node.get(0), |member| {
                     let member = Node::of(member)?;
 

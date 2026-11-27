@@ -6,7 +6,7 @@ writing them without this package, in C, Rust or anything else.
 
 > **Note:** This document, with its code blocks, is licensed under the Apache License 2.0. See `LICENSE-COMPILER` in the root of the repository.
 
-> **Note:** This describes version 2.0 of `.asni` and version 1.2 of `.asnst`. [Not yet specified](#not-yet-specified) lists what is missing.
+> **Note:** This describes version 2.1 of `.asni` and version 1.2 of `.asnst`. [Not yet specified](#not-yet-specified) lists what is missing.
 
 ## The two files
 
@@ -48,14 +48,14 @@ whose `format` is `asnst`.
 
 ## Layout
 
-This is the layout of a version 2.0 `.asni` file. All numbers of more
+This is the layout of a version 2.1 `.asni` file. All numbers of more
 than one byte have the most significant byte first.
 
 | Offset | Bytes | What |
 |---|---|---|
 | 0 | 4 | `ASNI` in ASCII. |
 | 4 | 1 | Major version, currently 2. |
-| 5 | 1 | Minor version, currently 0. |
+| 5 | 1 | Minor version, currently 1: 0 for a file that has nothing of 2.1 (see [Versions](#versions)). |
 | 6 | 4 | The [CRC-32](#crc-32) of every byte from offset 10 to the end. |
 | 10 | variable | The [metadata](#metadata), as one CBOR map. |
 | after metadata | variable | The [nodes](#nodes), as one CBOR item. |
@@ -324,7 +324,7 @@ all `null` by default: `tag`, `size`, `restricted_to`,
 | 26 | PlusInfinity | -- |
 | 27 | MinusInfinity | -- |
 | 28 | NotANumber | -- |
-| 29 | NamedValue | name, value |
+| 29 | NamedValue | name, value, type = null |
 | 30 | SequenceValue | members |
 | 31 | UnsupportedValue | -- |
 | 32 | Excluded | value |
@@ -570,7 +570,11 @@ A value, as the default of a member or a bound of a range, is one of:
 
 - `Null`, `PlusInfinity`, `MinusInfinity` and `NotANumber`.
 
-- `NamedValue`, as the value of a choice.
+- `NamedValue`, as the value of a choice. In a default of a compiled
+  specification, one with a `type` is a value of an open type, `T : v`
+  (X.681 14.6): `name` is `T` as it is written, `type` the type `T`,
+  found as any other type is (see [Finding a type](#finding-a-type)),
+  and `value` the value of that type. A syntax tree has no `type`.
 
 - `SequenceValue`, for a value in braces with every item named.
 
@@ -1012,6 +1016,7 @@ is always written, as no value is known to be equal to the default.
 | `OBJECT IDENTIFIER` | a list of integers | The object identifier of those arcs. |
 | character strings | a text string | The text. |
 | `CHOICE` | `NamedValue` | The alternative with its name, with the value as this table says. |
+| open type | `NamedValue` with a `type` | The bytes of the encoding, in the codec, of `value` as a value of `type` (X.681 14.6), as a value of the open type is decoded: in BER and DER the encoding (X.690 8.15), in PER and UPER its complete encoding, one byte 0 if it is empty (X.691 11.2.1, 11.1), in OER the encoding (X.696 30). JER, XER and GSER have no bytes for it (X.697 41, X.693 8.5), and it is then a default of a value not known. |
 | `SEQUENCE`, `SET` | `SequenceValue` | The members it names, with their values as this table says. |
 | `SEQUENCE OF`, `SET OF` | a list | The items, with their values as this table says. |
 | any other | `Identifier` | The name, as text. |
@@ -1023,9 +1028,17 @@ identifier is the list of the numbers of its arcs, with the names X.660
 gives arcs, the numbers of `name(number)` and the arcs of a value of an
 OBJECT IDENTIFIER that comes first (X.680 32.3, 32.7, 32.8), a named bit
 and a named number are what they name, and a character string in braces
-is its text (X.680 41.8). One it can not resolve so, as a name imported
-from a module that is not given or a value of an open type, is an
-`UnsupportedValue`, and is told as a `NotRead`.
+is its text (X.680 41.8). A value of an open type, `T : v`, is a
+`NamedValue` with the type `T`, a `ReferencedType` with the name of its
+module, or a `BuiltinType`, and the value `v` written as a value of `T`
+is. One it can not resolve so, as a name imported from a module that
+is not given, or a value of an open type of which it does not find the
+type, is an `UnsupportedValue`, and is told as a `NotRead`.
+
+A runtime makes the value of an open type in a default once the types
+are lowered, by encoding `value` with the codec it is loaded for. An
+encoding may leave out a member equal to another such default, so the
+runtimes here make them again until none changes.
 
 The last row is that of a default given as a reference to a value
 that an earlier compiler did not resolve, as an `OBJECT IDENTIFIER`
@@ -1481,7 +1494,12 @@ the comment of the schemas `asnkitcc schema` writes of its types.
 The minor version is incremented when a field is added to a kind of
 node, which is always last in its fields, or a key to the metadata. A
 reader of an earlier minor version reads such a file by ignoring what
-it does not know of.
+it does not know of. A file is written with the lowest minor version
+that has all it holds.
+
+- 2.1 added `type` to `NamedValue`, for a value of an open type in a
+  default. A reader of 2.0 takes such a default for one it does not
+  read, a default of a value not known.
 
 The major version is incremented on any other change, as a new kind
 of node, a field that is removed or a field that changes meaning. A

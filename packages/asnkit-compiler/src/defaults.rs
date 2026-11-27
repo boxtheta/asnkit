@@ -182,6 +182,19 @@ impl Compiler {
         }
 
         match &resolved.body {
+            // A value of an open type, `T : v` (X.681 14.6), which the
+            // parser reads as a value of a CHOICE of an alternative named
+            // as a type: the value of `T`, which a runtime encodes to have
+            // the value of the open type, the bytes of that encoding.
+            Body::Builtin(name) if name == "OpenType" => match value {
+                Value::NamedValue(written, inner) if is_type_name(written) => {
+                    let (type_, m) = self.type_of_open_value(written, module)?;
+                    let inner = self.write_value(inner, &type_, m, module, budget, depth + 1)?;
+
+                    Ok(Value::TypedValue(Box::new((written.clone(), type_, inner))))
+                }
+                _ => as_it_is(value),
+            },
             Body::Builtin(name) if name == "OBJECT IDENTIFIER" || name == "RELATIVE-OID" => {
                 // Two components, a name and a number or a value, are read
                 // as a value of a SEQUENCE of one member, as the checks of
@@ -308,6 +321,36 @@ impl Compiler {
             // but a name in it, which may be a reference to a value.
             _ => as_it_is(value),
         }
+    }
+
+    /// The type `T` of a value of an open type, `T : v`, written in
+    /// `module`, as a runtime finds it, and the module its name is found
+    /// in: a type assignment, with the name of its module, or a built-in
+    /// type of no constraint.
+    fn type_of_open_value(&self, name: &str, module: usize) -> Result<(Type, usize), Unwritten> {
+        if let Some(body) = builtin_body(name) {
+            return Ok((Type::new(body), module));
+        }
+
+        let Ok((m, t)) = self.lookup_type(name, module) else {
+            return not_read(format!(
+                "it has a value of an open type of the type '{name}', which the compiler does \
+                 not find"
+            ));
+        };
+        let assignment = &self.modules[m].types[t];
+
+        if assignment.type_.common.parameters.is_some() {
+            return not_read(format!(
+                "it has a value of an open type of the type '{name}', which is parameterized"
+            ));
+        }
+
+        let mut type_ = Type::new(Body::Referenced(assignment.name.clone()));
+
+        type_.common.module_name = Some(self.modules[m].name.clone());
+
+        Ok((type_, m))
     }
 
     /// The text of a restricted character string given in braces (X.680
@@ -535,6 +578,28 @@ fn member_named<'t>(items: &'t [MemberItem], name: &str) -> Option<&'t Member> {
         MemberItem::Group(group) => member_named(group, name),
         _ => None,
     })
+}
+
+/// Whether a name before a colon is that of a type, which begins with an
+/// upper-case letter, and not that of an alternative (X.680 12.2, 12.3).
+fn is_type_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+}
+
+/// The body of a built-in type of that name, of no constraint, which a
+/// value of an open type may be of.
+fn builtin_body(name: &str) -> Option<Body> {
+    match name {
+        "INTEGER" => Some(Body::Integer(None)),
+        "BIT STRING" => Some(Body::BitString(None)),
+        "BOOLEAN" | "NULL" | "REAL" | "OCTET STRING" | "OBJECT IDENTIFIER" | "RELATIVE-OID" => {
+            Some(Body::Builtin(name.to_string()))
+        }
+        _ if is_restricted_string_type(name) || is_time_type(name) => {
+            Some(Body::Builtin(name.to_string()))
+        }
+        _ => None,
+    }
 }
 
 fn is_time_type(name: &str) -> bool {

@@ -2356,6 +2356,13 @@ class CompiledType(compiler.CompiledType):
 
 
 class Compiler(compiler.Compiler):
+    ENCODES_OPEN_TYPES = True
+
+    def complete_encoding(self, encoded):
+        # One octet 0 where it is empty, as of a NULL (X.691 11.2.1,
+        # 11.1.3.1, 11.1.4).
+        return encoded or b"\x00"
+
     def process_type(self, type_name, type_descriptor, module_name):
         compiled_type = self.compile_type(type_name, type_descriptor, module_name)
 

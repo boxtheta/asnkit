@@ -181,6 +181,13 @@ internal sealed class Const {
         val value: Const,
     ) : Const()
 
+    /** A value of an open type, `T : v`, of the type `T`, which the lowering gives its id, as the runtime finds it. */
+    data class Typed(
+        val type: Type,
+        val id: Int?,
+        val value: Const,
+    ) : Const()
+
     data class Sequence(
         val members: List<Pair<String, Const>>,
     ) : Const()
@@ -214,7 +221,9 @@ private fun readConst(item: Cbor): Const =
                     PLUS_INFINITY -> Const.PlusInfinity
                     MINUS_INFINITY -> Const.MinusInfinity
                     NOT_A_NUMBER -> Const.NotANumber
-                    NAMED_VALUE -> Const.Named(node.text(0), readConst(node.required(1)))
+                    NAMED_VALUE ->
+                        node.get(2)?.let { Const.Typed(readType(it), null, readConst(node.required(1))) }
+                            ?: Const.Named(node.text(0), readConst(node.required(1)))
                     SEQUENCE_VALUE ->
                         Const.Sequence(
                             mapList(node.get(0)) { member ->

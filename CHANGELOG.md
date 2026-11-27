@@ -132,6 +132,33 @@ security fixes.
 
 ### Changed
 
+- A default with a value of an open type in it, `T : v` (X.681 14.6),
+  as `hashAlgorithm DEFAULT sha1`, `maskGenAlgorithm DEFAULT mgf1SHA1`
+  and `pSourceAlgorithm DEFAULT pSpecifiedEmpty` of RFC 3447 and RFC
+  4055 have, was compiled as a default of a value not known, told as a
+  `NotRead`. The compiler writes it as the value it is: the value of the
+  open type is a `NamedValue` with the type `T`, a field added to
+  `NamedValue`, and the value `v` of that type, resolved as any other.
+  `.asni` is at version 2.1, which a file is written with only if it has
+  such a value, and is at 2.0 otherwise. The runtimes for Rust, Python
+  and the JVM make the value of the open type the bytes of the encoding
+  of `v` in their codec, as a value of an open type is decoded: in BER
+  and DER its encoding (X.690 8.15), in PER and UPER its complete
+  encoding, one byte 0 for an empty one (X.691 11.2.1, 11.1), and in OER
+  its encoding (X.696 30). So DER `3000` of `RSASSA-PSS-params` decodes
+  to its four defaults, as the explicit encoding of each does, and a
+  value equal to a default is left out. JER, XER and GSER have no bytes
+  for an open type (X.697 41, X.693 8.5), and there such a default is
+  still one of a value not known. A type of a value of an open type that
+  the compiler does not find, or that is parameterized, leaves the
+  default one of a value not known, told as a `NotRead`. The `.asni`
+  file of `tests/files/ietf/rfc3447.asn` changes.
+- The runtime for Python took a member of the type of a field of a
+  class, as `ALGORITHM.&id`, for one of the type of the class field's
+  name in a default, and so wrote an `OBJECT IDENTIFIER` in one, as
+  `{ algorithm { 1 2 } }`, as a list of its arcs: it is an object
+  identifier, as in the other runtimes.
+
 - A default that is an `UnsupportedValue`, which the compiler writes
   for one it can not resolve, as a name imported from a module that is
   not given, was taken by the runtimes for Rust, Python and the JVM as

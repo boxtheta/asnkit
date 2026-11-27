@@ -14,7 +14,7 @@ import contextvars
 import re
 from typing import Any, Dict, List
 
-from ..constants import CString, Located, ValueRange
+from ..constants import CString, Located, TypedValue, ValueRange
 from ..errors import Error
 from .nodes import (
     AnyDefinedByChoice,
@@ -260,6 +260,12 @@ def _value_from_data(
         return data
     elif isinstance(data, list):
         return tuple(_value_from_data(item, where, None, True) for item in data)
+    elif isinstance(data, TypedValue):
+        return NamedValue(
+            name=data.name,
+            value=_value_from_data(data.value, where, None, True),
+            type=_type_from_dict(data.type_descriptor),
+        )
     elif isinstance(data, tuple) and len(data) == 2:
         return NamedValue(
             name=data[0], value=_value_from_data(data[1], where, None, True)
@@ -307,6 +313,10 @@ def _value_to_data(value: Any, where: str = VALUE) -> Any:
             return value
     elif isinstance(value, tuple):
         return [_value_to_data(item, where) for item in value]
+    elif isinstance(value, NamedValue) and value.type is not None:
+        return TypedValue(
+            value.name, _type_to_dict(value.type), _value_to_data(value.value, where)
+        )
     elif isinstance(value, NamedValue):
         return (value.name, _value_to_data(value.value, where))
     elif isinstance(value, SequenceValue):

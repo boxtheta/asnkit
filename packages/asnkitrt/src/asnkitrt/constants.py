@@ -55,3 +55,29 @@ class Located(dict):
     """
 
     location: tuple[int, int, int] | None = None
+
+
+class TypedValue(object):
+    """A value of an open type, ``T : v`` (X.681 14.6), of which the type
+    is known, in a default of a specification dictionary: the type as it
+    is written, its type descriptor and the value of that type.
+
+    """
+
+    def __init__(self, name: str, type_descriptor: dict, value: object) -> None:
+        self.name = name
+        self.type_descriptor = type_descriptor
+        self.value = value
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, TypedValue)
+            and self.name == other.name
+            and self.type_descriptor == other.type_descriptor
+            and self.value == other.value
+        )
+
+    def __repr__(self) -> str:
+        return "TypedValue({!r}, {!r}, {!r})".format(
+            self.name, self.type_descriptor, self.value
+        )

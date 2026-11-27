@@ -763,6 +763,7 @@ fn is_compiled_value(value: &Value) -> bool {
         | Value::Max => true,
         Value::List(items) => items.iter().all(is_compiled_value),
         Value::NamedValue(_, inner) => is_compiled_value(inner),
+        Value::TypedValue(typed) => is_compiled_value(&typed.2),
         Value::SequenceValue(members) => members.iter().all(|(_, inner)| is_compiled_value(inner)),
         _ => false,
     }

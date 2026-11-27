@@ -119,6 +119,11 @@ pub enum Value {
     Max,
     ExtensionMarker,
     NamedValue(String, Box<Value>),
+    /// A value of an open type, `T : v` (X.681 14.6), of which the type
+    /// is known: the type as it is written, the type, as a runtime finds
+    /// it, and the value. Only the compiler makes it, in a default. Boxed
+    /// whole, so that a value is no larger for it.
+    TypedValue(Box<(String, Type, Value)>),
     SequenceValue(Vec<(String, Value)>),
     Excluded(Box<Value>),
     Range(Box<Value>, Box<Value>),
@@ -155,6 +160,14 @@ impl Value {
             Value::NamedValue(name, value) => node(
                 "NamedValue",
                 vec![("name", text(name)), ("value", Some(value.to_tree()))],
+            ),
+            Value::TypedValue(typed) => node(
+                "NamedValue",
+                vec![
+                    ("name", text(&typed.0)),
+                    ("value", Some(typed.2.to_tree())),
+                    ("type", Some(typed.1.to_tree())),
+                ],
             ),
             Value::SequenceValue(members) => node(
                 "SequenceValue",

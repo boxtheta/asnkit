@@ -50,8 +50,14 @@ MAGIC_ASNI = b"ASNI"
 FORMAT_ASNST = "asnst"
 
 # The version of an .asni file, of its header and its nodes, as (major,
-# minor). That of an .asnst file is SCHEMA_VERSION.
-ASNI_VERSION = (2, 0)
+# minor). That of an .asnst file is SCHEMA_VERSION. A file is written with
+# the lowest minor version that has all its nodes hold: 1 if a NamedValue
+# has a type, which 2.0 does not have, and 0 otherwise.
+ASNI_VERSION = (2, 1)
+
+# The kind of a NamedValue, of which the third field, type, is that of
+# version 2.1.
+_NAMED_VALUE = 29
 
 # The magic, the version and the CRC-32 of the rest of the file.
 HEADER_SIZE = 10
@@ -156,10 +162,35 @@ def _write_asni(metadata: Metadata | None, nodes: Any) -> bytes:
         metadata = Metadata()
 
     rest = cbor.dumps(_metadata_to_primitive(metadata)) + cbor.dumps(nodes)
+    version = (ASNI_VERSION[0], ASNI_VERSION[1] if _has_typed_value(nodes) else 0)
 
     return b"".join(
-        [MAGIC_ASNI, bytes(ASNI_VERSION), zlib.crc32(rest).to_bytes(4, "big"), rest]
+        [MAGIC_ASNI, bytes(version), zlib.crc32(rest).to_bytes(4, "big"), rest]
     )
+
+
+def _has_typed_value(nodes: Any) -> bool:
+    """Whether nodes in the compact form have a NamedValue with a type."""
+
+    pending = [nodes]
+
+    while pending:
+        node = pending.pop()
+
+        if isinstance(node, (list, tuple)):
+            if (
+                len(node) > 3
+                and node[0] == _NAMED_VALUE
+                and not isinstance(node[0], bool)
+                and node[3] is not None
+            ):
+                return True
+
+            pending.extend(node)
+        elif isinstance(node, dict):
+            pending.extend(node.values())
+
+    return False
 
 
 def _check_version(version: Tuple[int, int], expected: Tuple[int, int]) -> None:

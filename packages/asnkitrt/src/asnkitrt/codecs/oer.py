@@ -1647,6 +1647,8 @@ class CompiledType(compiler.CompiledType):
 
 
 class Compiler(compiler.Compiler):
+    ENCODES_OPEN_TYPES = True
+
     def process_type(self, type_name, type_descriptor, module_name):
         compiled_type = self.compile_type(type_name, type_descriptor, module_name)
 

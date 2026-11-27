@@ -2007,6 +2007,8 @@ class CompiledType(compiler.CompiledType):
 
 
 class Compiler(compiler.Compiler):
+    ENCODES_OPEN_TYPES = True
+
     # What is wrapped around a type with an explicit tag.
     explicit_tag_class = ExplicitTag
 

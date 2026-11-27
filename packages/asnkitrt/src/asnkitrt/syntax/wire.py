@@ -352,7 +352,7 @@ COMPACT_FIELD_NAMES = {
     "PlusInfinity": [],
     "MinusInfinity": [],
     "NotANumber": [],
-    "NamedValue": ["name", "value"],
+    "NamedValue": ["name", "value", "type"],
     "SequenceValue": ["members"],
     "UnsupportedValue": [],
     "Excluded": ["value"],

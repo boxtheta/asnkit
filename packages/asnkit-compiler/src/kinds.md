@@ -34,7 +34,7 @@ compact.rs keeps the two the same. -->
 | 26 | PlusInfinity | -- |
 | 27 | MinusInfinity | -- |
 | 28 | NotANumber | -- |
-| 29 | NamedValue | name, value |
+| 29 | NamedValue | name, value, type = null |
 | 30 | SequenceValue | members |
 | 31 | UnsupportedValue | -- |
 | 32 | Excluded | value |

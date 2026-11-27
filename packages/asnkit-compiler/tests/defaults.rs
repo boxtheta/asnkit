@@ -180,3 +180,75 @@ fn a_default_that_can_not_be_resolved_is_told_and_not_used() {
         );
     }
 }
+
+/// The defaults of RFC 3447 have values of open types in them, as
+/// `parameters SHA1Parameters : NULL` (X.681 14.6), which are the bytes of
+/// the encodings of those values: DER `30 00`, the usual parameters of
+/// RSASSA-PSS, decodes to them, and they are left out (X.690 11.5).
+#[test]
+fn defaults_of_values_of_open_types_are_used() {
+    use asnkitrt::container::Checks;
+    use asnkitrt::runtime::{Options, Specification};
+    use asnkitrt::types::Codec;
+    use asnkitrt::value::Value;
+
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/files/ietf/rfc3447.asn"
+    );
+    let compiled = compile_to_asni_with_warnings(
+        &Input::Files {
+            paths: vec![path.into()],
+            encoding: "utf-8".to_string(),
+        },
+        &CompileOptions::default(),
+    )
+    .unwrap();
+
+    assert!(
+        !compiled
+            .warnings
+            .iter()
+            .any(|warning| warning.message.starts_with("The default of")),
+        "{:?}",
+        compiled.warnings
+    );
+
+    let spec =
+        Specification::from_asni(&compiled.asni, &Checks::default(), Options::new(Codec::Der))
+            .unwrap();
+    let oid = |text: &str| Value::ObjectIdentifier(text.parse().unwrap());
+    // sha1 is { id-sha1, SHA1Parameters : NULL }: 1.3.14.3.2.26 and the
+    // DER of NULL, 05 00. mgf1SHA1 is { id-mgf1, HashAlgorithm : sha1 }:
+    // 1.2.840.113549.1.1.8 and the DER of sha1, 30 09 { 06 05 2B 0E 03 02
+    // 1A, 05 00 } (X.690 8.19, 8.9).
+    let sha1 = Value::Map(vec![
+        ("algorithm".into(), oid("1.3.14.3.2.26")),
+        ("parameters".into(), Value::Bytes(vec![0x05, 0x00].into())),
+    ]);
+    let mgf1_sha1 = Value::Map(vec![
+        ("algorithm".into(), oid("1.2.840.113549.1.1.8")),
+        (
+            "parameters".into(),
+            Value::Bytes(
+                vec![
+                    0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00,
+                ]
+                .into(),
+            ),
+        ),
+    ]);
+    let expected = Value::Map(vec![
+        ("hashAlgorithm".into(), sha1),
+        ("maskGenAlgorithm".into(), mgf1_sha1),
+        ("saltLength".into(), Value::Integer(20)),
+        ("trailerField".into(), Value::Integer(1)),
+    ]);
+    let decoded = spec.decode("RSASSA-PSS-params", &[0x30, 0x00]).unwrap();
+
+    assert_eq!(decoded.clone().into_owned(), expected);
+    assert_eq!(
+        spec.encode("RSASSA-PSS-params", &expected).unwrap(),
+        [0x30, 0x00]
+    );
+}

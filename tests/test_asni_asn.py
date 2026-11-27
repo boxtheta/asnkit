@@ -106,7 +106,7 @@ FIELDS: dict[str, Any] = {
     "SetOfType": {"element": "T"},
     "AnyDefinedByType": {"choices": ["AnyDefinedByChoice"]},
     "AnyDefinedByChoice": {"value": "V", "type": "T"},
-    "NamedValue": {"value": "V"},
+    "NamedValue": {"value": "V", "type": "T"},
     "SequenceValue": {"members": ["NamedValue"]},
     "Excluded": {"value": "V"},
     "ElementConstraint": CONSTRAINT_FIELDS,

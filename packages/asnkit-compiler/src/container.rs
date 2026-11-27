@@ -23,8 +23,14 @@ const MAJOR_SIMPLE: u8 = 7;
 const TAG_POSITIVE_BIGNUM: u64 = 2;
 const TAG_NEGATIVE_BIGNUM: u64 = 3;
 
-/// The version of an `.asni` file, of its header and its nodes.
-const ASNI_VERSION: (u8, u8) = (2, 0);
+/// The version of an `.asni` file, of its header and its nodes. A file is
+/// written with the lowest minor version that has all its nodes hold: 1 if
+/// a `NamedValue` has a `type`, which 2.0 does not have, and 0 otherwise.
+const ASNI_VERSION: (u8, u8) = (2, 1);
+
+/// The kind of a `NamedValue`, of which the third field, `type`, is that of
+/// version 2.1.
+const NAMED_VALUE: u64 = 29;
 /// The version of an `.asnst` file, of its map and its nodes.
 const ASNST_VERSION: (u8, u8) = (1, 2);
 /// Where the metadata of an `.asni` file begins: after the magic, the
@@ -213,7 +219,11 @@ fn encode_metadata(metadata: &Metadata, out: &mut Vec<u8>) {
 pub fn write_asni(metadata: &Metadata, nodes: &Json) -> Vec<u8> {
     let mut out = b"ASNI".to_vec();
     out.push(ASNI_VERSION.0);
-    out.push(ASNI_VERSION.1);
+    out.push(if has_typed_value(nodes) {
+        ASNI_VERSION.1
+    } else {
+        0
+    });
     // The CRC-32, once the rest is written.
     out.extend_from_slice(&[0; 4]);
     encode_metadata(metadata, &mut out);
@@ -223,6 +233,25 @@ pub fn write_asni(metadata: &Metadata, nodes: &Json) -> Vec<u8> {
     out[6..ASNI_HEADER_SIZE].copy_from_slice(&crc.to_be_bytes());
 
     out
+}
+
+/// Whether nodes in the compact form have a `NamedValue` with a `type`.
+fn has_typed_value(nodes: &Json) -> bool {
+    let mut pending = vec![nodes];
+
+    while let Some(node) = pending.pop() {
+        if let Json::Array(items) = node {
+            if items.len() > 3 && items[0].as_u64() == Some(NAMED_VALUE) && !items[3].is_null() {
+                return true;
+            }
+
+            pending.extend(items);
+        } else if let Json::Object(map) = node {
+            pending.extend(map.values());
+        }
+    }
+
+    false
 }
 
 /// The contents of an `.asnst` file.
