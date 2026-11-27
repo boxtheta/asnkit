@@ -27,10 +27,20 @@ class BaseType(object):
         self.default: Any = None
         # Whether it has a default, which is None of a NULL.
         self.defaulted = False
+        # Whether the value of its default is known, which it is not of an
+        # UnsupportedValue: the member is still a DEFAULT member on the
+        # wire, but may be left out, and is then not in the value decoded.
+        self.default_known = True
 
     def set_default(self, value: Any) -> None:
         self.default = value
         self.defaulted = True
+        self.default_known = True
+
+    def set_unknown_default(self) -> None:
+        self.default = None
+        self.defaulted = True
+        self.default_known = False
 
     def get_default(self) -> Any:
         return self.default
@@ -38,8 +48,11 @@ class BaseType(object):
     def has_default(self) -> bool:
         return self.defaulted
 
+    def has_known_default(self) -> bool:
+        return self.defaulted and self.default_known
+
     def is_default(self, value: Any) -> bool:
-        return value == self.default
+        return self.has_known_default() and value == self.default
 
     def encode(self, *args: Any, **kwargs: Any) -> Any:
         raise NotImplementedError("To be implemented by subclasses.")
@@ -119,7 +132,10 @@ class NamedNumbersMixin(object):
             )
 
     def is_default(self, value: Any) -> bool:
-        return self.to_number(value) == self.default  # type: ignore[attr-defined]
+        return (
+            self.has_known_default()  # type: ignore[attr-defined]
+            and self.to_number(value) == self.default  # type: ignore[attr-defined]
+        )
 
 
 class DecodeError(ErrorWithLocation, _DecodeError):

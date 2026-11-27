@@ -1627,7 +1627,7 @@ private class Coder(
         }
 
         for ((index, member) in members.withIndex()) {
-            if (decoded[index] || member.optional) continue
+            if (decoded[index] || member.mayBeAbsent) continue
 
             val default = member.default
 

@@ -611,7 +611,7 @@ class MembersType(Type):
                     raise e
 
                 values[member.name] = value
-            elif member.has_default():
+            elif member.has_known_default():
                 values[member.name] = member.default
 
         return values

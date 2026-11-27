@@ -11,7 +11,9 @@
 //! `name(number)` and the arcs of a value of an OBJECT IDENTIFIER that
 //! comes first (X.680 32.3, 32.7, 32.8); a named bit and a named number
 //! are what they name. What the compiler can not resolve so is written
-//! as an `UnsupportedValue`, which the runtimes take as no default.
+//! as an `UnsupportedValue`, which the runtimes take as a default of a
+//! value they do not know: the member may be left out, and is then not in
+//! the value decoded.
 
 use super::{CHARACTER_STRING, Compiler, Section, binary_string_node, bit_string_default};
 use super::{is_restricted_string_type, octet_string_default};

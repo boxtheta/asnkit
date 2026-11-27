@@ -617,7 +617,7 @@ impl<'a> Coder<'a> {
         member: &'a MemberInfo,
         map: &mut Vec<(Cow<'a, str>, Value<'a>)>,
     ) -> Result<()> {
-        if member.optional {
+        if member.may_be_absent() {
             Ok(())
         } else if let Some(default) = &member.default {
             map.push((Cow::Borrowed(member.name.as_str()), default.reborrow()));

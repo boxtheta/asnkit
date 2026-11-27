@@ -117,7 +117,8 @@ crash:
   place of the type, as 6000 members `DEFAULT d` given 6000 integers for
   `d` would need more memory than there is. The defaults written as
   their values are so of 2 097 152 parts in all at most, past which each
-  is written as one the runtimes do not use, and told as a
+  is written as a default of a value the runtimes do not know, which may
+  be left out and is then not in the value decoded, and told as a
   `LimitReached`.
 - `COMPONENTS OF` a type given actual parameters, in the members of one
   given actual parameters, and so on, is taken in 64 levels deep at

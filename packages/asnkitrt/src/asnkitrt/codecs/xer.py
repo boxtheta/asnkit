@@ -242,8 +242,11 @@ class MembersType(Type):
                 values[name] = value
             elif member.optional:
                 pass
-            elif member.has_default():
+            elif member.has_known_default():
                 values[name] = member.get_default()
+            elif member.has_default():
+                # Of a value not known, it is not in the value.
+                pass
             else:
                 raise DecodeError(
                     "{} member '{}' not found in the element.".format(

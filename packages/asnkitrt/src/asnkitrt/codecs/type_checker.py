@@ -42,6 +42,9 @@ class Type(object):
     def set_default(self, value):
         pass
 
+    def set_unknown_default(self):
+        pass
+
     def encode(self, data):
         if not isinstance(data, self.TYPE):
             raise EncodeError(

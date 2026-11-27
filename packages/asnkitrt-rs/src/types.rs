@@ -175,15 +175,29 @@ pub struct MemberInfo {
     pub name: String,
     pub ty: TypeId,
     pub optional: bool,
-    /// Few members have one, so it is not kept in the member.
+    /// The value of its default, if it has one the runtime can use. Few
+    /// members have one, so it is not kept in the member.
     pub default: Option<Box<Value<'static>>>,
     /// The default as the compiler gives it, until it is made a value.
     default_const: Option<Box<Const>>,
+    /// Whether it has a default of which the runtime does not know the
+    /// value, as an `UnsupportedValue`: it is still a `DEFAULT` on the
+    /// wire, with a presence bit in PER and OER (X.691 19.2, X.696 16.2),
+    /// and may be left out, which is decoded as an absent `OPTIONAL` is.
+    unknown_default: bool,
 }
 
 impl MemberInfo {
+    /// Whether it is a `DEFAULT` member, of which the value is
+    /// [`MemberInfo::default`] if the runtime knows it.
     pub fn has_default(&self) -> bool {
-        self.default.is_some()
+        self.default.is_some() || self.unknown_default
+    }
+
+    /// Whether it may be left out of a value: it is `OPTIONAL`, or has a
+    /// default of which the runtime does not know the value.
+    pub fn may_be_absent(&self) -> bool {
+        self.optional || self.unknown_default
     }
 }
 
@@ -987,6 +1001,7 @@ impl<'a> Lowering<'a> {
             optional: member.optional,
             default: None,
             default_const: member.default.clone().map(Box::new),
+            unknown_default: false,
         })
     }
 
@@ -1312,6 +1327,7 @@ impl<'a> Lowering<'a> {
             optional,
             default: None,
             default_const: None,
+            unknown_default: false,
         };
         let encoding = add(
             Kind::Choice(Box::new(Members {
@@ -1366,6 +1382,7 @@ impl<'a> Lowering<'a> {
             optional: false,
             default: None,
             default_const: None,
+            unknown_default: false,
         };
         let members = |root: Vec<MemberInfo>| {
             Box::new(Members {
@@ -2056,6 +2073,8 @@ fn fill_defaults(types: &Types, members: &mut Members) -> Result<()> {
     let fill = |member: &mut MemberInfo| -> Result<()> {
         if let Some(constant) = member.default_const.take() {
             member.default = default_value(types, member.ty, &constant)?.map(Box::new);
+            // A `Null` of another type than NULL is no default.
+            member.unknown_default = member.default.is_none() && !matches!(*constant, Const::Null);
         }
 
         Ok(())
@@ -2147,7 +2166,8 @@ fn value_of_default(types: &Types, ty: TypeId, constant: &Const) -> Result<Optio
     let kind = types.kind(ty);
 
     Ok(match (kind, constant) {
-        (Kind::Null, Const::Null) => Some(Value::Null),
+        // The one value of a NULL, whatever it is written as.
+        (Kind::Null, _) => Some(Value::Null),
         (_, Const::Null) => None,
         (Kind::Boolean, Const::Bool(value)) => Some(Value::Boolean(*value)),
         (Kind::Real, Const::Real(value)) => Some(Value::Real(*value)),

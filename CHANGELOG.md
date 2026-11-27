@@ -132,6 +132,25 @@ security fixes.
 
 ### Changed
 
+- A default that is an `UnsupportedValue`, which the compiler writes
+  for one it can not resolve, as a name imported from a module that is
+  not given, was taken by the runtimes for Rust, Python and the JVM as
+  no default at all: the member was mandatory, so PER, UPER and OER lost
+  its presence bit (X.691 19.2, X.696 16.2), and an encoding that left
+  it out, as DER `3000` of `RSASSA-PSS-params` did, was refused, in
+  silence but for a `NotRead`. Such a member is now a `DEFAULT` member
+  of which the runtimes do not know the value: it keeps its presence bit
+  in PER, UPER and OER, every codec takes an encoding that leaves it
+  out, a value decoded from one does not have it, as with an absent
+  `OPTIONAL` member, and a value given for it is always written, also in
+  DER, as it is not known to be the default. The bytes of PER, UPER and
+  OER of such a type change, and so do the decodings in every codec.
+  The runtime for Python also took a default of a `BIT STRING` or an
+  `OCTET STRING` written so for a malformed file, and refused to load
+  it. A default of a `NULL` is `NULL` in every runtime, whatever it is
+  written as, as it has no other value. The message of the `NotRead`
+  says so.
+
 - A single value of a choice in a constraint, as `(syntax : { 1 2 3 })`,
   which the parser does not read, is a `NamedValue` of the name of its
   alternative and an `UnsupportedValue` in an `.asnst` file, where it
@@ -620,7 +639,8 @@ security fixes.
   it can not resolve, as a name imported from a module that is not
   given, a value of an open type or a form the parser does not read, as
   `{ oid x(arc) }`, which was left out in silence, is written as a
-  default the runtimes do not use and told as a `NotRead`. The `.asni`
+  default of a value the runtimes do not know (see Changed) and told as
+  a `NotRead`. The `.asni`
   file of a specification with such a default changes, and so do the
   encodings and decodings of such a member in every codec and runtime:
   it is left out where it is equal to its default, and decoded as it

@@ -771,8 +771,10 @@ fn is_compiled_value(value: &Value) -> bool {
 impl Compiler {
     /// Makes each default of a member that is not a value a compiled
     /// specification may hold, as an object or a value in braces left as
-    /// its text, an `UnsupportedValue`, which the runtimes load and take
-    /// as no default, and tells each as a `NotRead`: no node that only a
+    /// its text, an `UnsupportedValue`, which the runtimes load as a
+    /// default of a value they do not know: the member keeps the presence
+    /// of a `DEFAULT` member and may be left out, and is then not in the
+    /// value decoded. Each is told as a `NotRead`: no node that only a
     /// syntax tree may hold is written into an `.asni` file.
     ///
     /// Before that, each default is written as the value it is, with the
@@ -886,8 +888,9 @@ impl Compiler {
                                     kind: crate::NOT_READ.to_string(),
                                     message: format!(
                                         "The default of '{path}' in module '{module_name}' is not \
-                                         read: {why}; it is compiled as a default the runtimes do \
-                                         not use, as if the member had none{place}."
+                                         read: {why}; it is compiled as a default of a value the \
+                                         runtimes do not know, which may be left out and is then \
+                                         not in the value decoded{place}."
                                     ),
                                 });
                             }
@@ -898,7 +901,8 @@ impl Compiler {
                                     message: format!(
                                         "The default of '{path}' in module '{module_name}' meets a \
                                          limit of the compiler: {why}; it is compiled as a default \
-                                         the runtimes do not use, as if the member had none{place}."
+                                         of a value the runtimes do not know, which may be left \
+                                         out and is then not in the value decoded{place}."
                                     ),
                                 });
                             }
@@ -913,8 +917,9 @@ impl Compiler {
                             kind: crate::NOT_READ.to_string(),
                             message: format!(
                                 "The default of '{path}' in module '{}' is not read: it is not a \
-                                 value the compiler reads, and it is compiled as a default the \
-                                 runtimes do not use, as if the member had none{}.",
+                                 value the compiler reads, and it is compiled as a default of a \
+                                 value the runtimes do not know, which may be left out and is \
+                                 then not in the value decoded{}.",
                                 self.modules[module].name,
                                 self.place(member.location)
                             ),

@@ -976,7 +976,9 @@ members as the additions they are, one by one.
 out when encoding by BER, DER, PER, UPER and OER (but in PER, UPER and
 OER if it is an extension addition), and DER rejects it when decoding.
 JER and XER write every member the value has. When decoding, a member
-that is not there has its default, if it has one.
+that is not there has its default, if it has one of a value the
+runtime knows, and is not in the value if its default is one it does
+not know.
 
 A value to encode may be one of an earlier version of its type, made
 before some additions were. BER, DER, PER, UPER and OER write the
@@ -989,8 +991,13 @@ not `OPTIONAL` and has no default, also an addition.
 ### Defaults
 
 A `default` is the value of the type of its member as this table
-says. One that is not in it, as an `UnsupportedValue`, is no default,
-and the member then has to be there.
+says. One that is not in it, as an `UnsupportedValue`, is a default of
+a value the runtime does not know. The member is still a `DEFAULT`
+member on the wire: PER, UPER and OER give it a presence bit (X.691
+19.2, X.696 16.2), and every codec takes an encoding that leaves it
+out. A value that does not have it is decoded from such an encoding,
+as one without an absent `OPTIONAL` member is. A value given for it
+is always written, as no value is known to be equal to the default.
 
 | Type of the member | `default` | Value |
 |---|---|---|

@@ -7,8 +7,9 @@
 //! for a runtime to take as its text: a value by reference is followed to
 //! its end, through imports and at every depth in braces, and an object
 //! identifier is its numbers (X.680 32.3, 32.7, 32.8). One the compiler
-//! can not resolve is written as a default the runtimes do not use, and
-//! told as a `NotRead`.
+//! can not resolve is written as a default of a value the runtimes do not
+//! know, which keeps the presence of a `DEFAULT` member, and told as a
+//! `NotRead`.
 
 use asnkit_compiler::{CompileOptions, Input, NOT_READ, compile, compile_to_asni_with_warnings};
 
@@ -170,7 +171,8 @@ fn a_default_that_can_not_be_resolved_is_told_and_not_used() {
             told.contains(
                 &format!(
                     "The default of 'S.a' in module 'M' is not read: {why}; it is compiled as a \
-                 default the runtimes do not use, as if the member had none, at line 3, column 29."
+                 default of a value the runtimes do not know, which may be left out and is then \
+                 not in the value decoded, at line 3, column 29."
                 )
                 .as_str()
             ),

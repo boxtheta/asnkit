@@ -573,7 +573,7 @@ impl<'a> Coder<'a> {
 
                             map.push((Cow::Borrowed(member.name.as_str()), value));
                         }
-                        None if member.optional => {}
+                        None if member.may_be_absent() => {}
                         None => match &member.default {
                             Some(default) => {
                                 map.push((Cow::Borrowed(member.name.as_str()), default.reborrow()))

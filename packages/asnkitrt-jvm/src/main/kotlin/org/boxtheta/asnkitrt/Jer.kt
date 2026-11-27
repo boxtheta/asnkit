@@ -624,7 +624,7 @@ internal class Jer(
                 val type = memberType(member, map) ?: error("Bad AnyDefinedBy choice.")
 
                 map[member.name] = inMember(member.name) { decode(type, inner, depth + 1) }
-            } else if (member.optional) {
+            } else if (member.mayBeAbsent) {
                 continue
             } else {
                 map[member.name] = member.default ?: error("A member is not found in the object.")

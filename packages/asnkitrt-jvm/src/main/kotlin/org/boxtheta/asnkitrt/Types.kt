@@ -145,9 +145,20 @@ internal class MemberInfo(
     /** The default as the compiler gives it, until it is made a value. */
     var defaultConst: Const?,
 ) {
+    /** The value of its default, if it has one the runtime can use. */
     var default: Value? = null
 
-    val hasDefault: Boolean get() = default != null
+    /**
+     * Whether it has a default of which the runtime does not know the value, as an `UnsupportedValue`: it is still a
+     * `DEFAULT` member, and may be left out, which is decoded as an absent `OPTIONAL` is.
+     */
+    var unknownDefault: Boolean = false
+
+    /** Whether it is a `DEFAULT` member, of which the value is [default] if the runtime knows it. */
+    val hasDefault: Boolean get() = default != null || unknownDefault
+
+    /** Whether it may be left out of a value: it is `OPTIONAL`, or has a default of a value not known. */
+    val mayBeAbsent: Boolean get() = optional || unknownDefault
 }
 
 internal sealed class Addition {
@@ -1407,6 +1418,8 @@ private fun fillDefaults(
     for (member in members.all) {
         member.defaultConst?.let {
             member.default = defaultValue(types, member.type, it)
+            // A `Null` of another type than NULL is no default.
+            member.unknownDefault = member.default == null && it !is Const.Null
             member.defaultConst = null
         }
     }
@@ -1448,7 +1461,8 @@ private fun valueOfDefault(
     val kind = types.kind(type)
 
     return when {
-        kind is Kind.Null && constant is Const.Null -> Value.Null
+        // The one value of a NULL, whatever it is written as.
+        kind is Kind.Null -> Value.Null
         constant is Const.Null -> null
         kind is Kind.Boolean && constant is Const.Bool -> Value.Boolean(constant.value)
         kind is Kind.Real && constant is Const.Real -> Value.Real(constant.value)

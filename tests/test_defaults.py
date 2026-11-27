@@ -11,9 +11,15 @@ worked out of the standards.
 
 """
 
+import json
+import os
 import unittest
 
+import asnkitrt
 from tests import compiled as fixtures
+from tests.vectors.values import from_json
+
+FILES = os.path.join(os.path.dirname(__file__), "files")
 
 SPECIFICATION = """
 D DEFINITIONS AUTOMATIC TAGS ::= BEGIN
@@ -177,6 +183,90 @@ class ReferencesTest(unittest.TestCase):
         self.assertEqual(
             spec.encode("S", {"m": 1, "a3": "1.2.4"}).hex(), "300780010183022a04"
         )
+
+
+def read(name):
+    with open(os.path.join(FILES, name), "rb") as fin:
+        return fin.read()
+
+
+def encoding_of(codec, written):
+    if codec in ["jer", "xer"]:
+        return written.encode("utf-8")
+
+    return bytes.fromhex(written)
+
+
+class FileTest(unittest.TestCase):
+    """The types of tests/files/defaults.asn, held to what
+    tests/files/defaults.json says each codec makes of them, which was
+    worked out of the standards and not taken from a runtime."""
+
+    maxDiff = None
+    CODECS = ["ber", "der", "oer", "per", "uper", "jer", "xer"]
+
+    def setUp(self):
+        self.cases = json.loads(read("defaults.json"))
+
+    def load(self, codec):
+        return asnkitrt.runtime.load(read("defaults.asni"), codec)
+
+    def test_the_file_is_what_the_compiler_makes(self):
+        compiled = asnkitrt.syntax.from_asni(
+            fixtures.compile_files_to_asni("tests/files/defaults.asn")
+        )
+
+        self.assertEqual(
+            asnkitrt.syntax.from_asni(read("defaults.asni")).modules,
+            compiled.modules,
+        )
+
+    def test_values_are_encoded_and_decoded_as_the_standards_say(self):
+        tried = 0
+
+        for codec in self.CODECS:
+            spec = self.load(codec)
+
+            for case in self.cases["cases"]:
+                if codec not in case:
+                    continue
+
+                type_name = case["type"]
+                expected = encoding_of(codec, case[codec])
+
+                with self.subTest(codec=codec, type=type_name, value=case["value"]):
+                    self.assertEqual(
+                        spec.encode(type_name, from_json(case["value"])), expected
+                    )
+                    self.assertEqual(
+                        spec.decode(type_name, expected),
+                        from_json(case.get("decoded", case["value"])),
+                    )
+                    tried += 1
+
+        self.assertGreater(tried, 0)
+
+    def test_encodings_of_others_are_decoded(self):
+        for case in self.cases.get("decodes", []):
+            with self.subTest(case=case):
+                spec = self.load(case["codec"])
+
+                self.assertEqual(
+                    spec.decode(
+                        case["type"], encoding_of(case["codec"], case["encoded"])
+                    ),
+                    from_json(case["value"]),
+                )
+
+    def test_what_is_wrong_is_an_error(self):
+        for case in self.cases.get("errors", []):
+            with self.subTest(case=case):
+                spec = self.load(case["codec"])
+
+                with self.assertRaises(asnkitrt.DecodeError):
+                    spec.decode(
+                        case["type"], encoding_of(case["codec"], case["encoded"])
+                    )
 
 
 if __name__ == "__main__":

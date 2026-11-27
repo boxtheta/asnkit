@@ -228,6 +228,9 @@ class Type(object):
     def set_default(self, value):
         pass
 
+    def set_unknown_default(self):
+        pass
+
     def has_lower_bound(self):
         return self.minimum != "MIN"
 

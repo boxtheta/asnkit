@@ -625,7 +625,9 @@ class Compiler(object):
                 if member == EXTENSION_MARKER:
                     continue
 
-                if "default" not in member:
+                # None is a default of a value not known, or the NULL of a
+                # NULL, which is what it is.
+                if not isinstance(member, dict) or member.get("default") is None:
                     continue
 
                 resolved_member = self.resolve_type_descriptor(member, module_name)
@@ -1240,14 +1242,18 @@ class Compiler(object):
             compiled_member = self.copy(compiled_member)
             compiled_member.optional = member["optional"]
 
-        # A default of None is none, but of a NULL, of which it is the
-        # value, as NULL DEFAULT NULL has it.
+        # A default of None is one of a value not known, an UnsupportedValue,
+        # but of a NULL, of which it is the one value, as NULL DEFAULT NULL
+        # has it.
         if "default" in member and (
             member["default"] is not None
             or self.resolve_type_descriptor(member, module_name)["type"] == "NULL"
         ):
             compiled_member = self.copy(compiled_member)
             compiled_member.set_default(member["default"])
+        elif "default" in member:
+            compiled_member = self.copy(compiled_member)
+            compiled_member.set_unknown_default()
 
         if "size" in member:
             compiled_member = self.copy(compiled_member)

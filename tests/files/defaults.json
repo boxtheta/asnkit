@@ -1,0 +1,45 @@
+{
+ "comment": [
+  "Values of the types of tests/files/defaults.asn, compiled to tests/files/defaults.asni,",
+  "and what each codec makes of them, worked out by hand of the standards, as 'why' tells,",
+  "and not taken from a runtime. JSON values are written as in tests/vectors",
+  "(tests/vectors/values.py). 'decoded' is the value decoded, where it is not 'value'.",
+  "Licensed under the Apache License 2.0, see LICENSE-COMPILER."
+ ],
+ "cases": [
+  {
+   "type": "Unknown",
+   "value": {
+    "m": 1
+   },
+   "decoded": {
+    "m": 1,
+    "n": 20
+   },
+   "why": "{ m 1 }, a and n left out. BER and DER: [0] IMPLICIT INTEGER 1 alone, 30 03 { 80 01 01 } (X.690 8.3, 8.9, 11.5). a is still a DEFAULT member: PER, UPER and OER give it a presence bit (X.691 19.2, X.696 16.2), and its value decoded is left out, as of an absent OPTIONAL. UPER: the bits 00, then m unconstrained, a length octet and its octet (X.691 12.2.6, 11.9): 00 00000001 00000001 and 6 bits of padding, 00000000 01000000 01000000. PER: 00 and 6 bits of padding, then 01 01. OER: the two bits in an octet, the rest 0 (X.696 16.2.3), then 01 01 (10.4).",
+   "ber": "3003800101",
+   "der": "3003800101",
+   "uper": "004040",
+   "per": "000101",
+   "oer": "000101",
+   "jer": "{\"m\":1}",
+   "xer": "<Unknown><m>1</m></Unknown>"
+  },
+  {
+   "type": "Unknown",
+   "value": {
+    "m": 1,
+    "a": "1.2.3",
+    "n": 5
+   },
+   "why": "{ m 1, a 1.2.3, n 5 }: a value given for a is written, as it is not known to be the default. BER and DER: 30 0A { 80 01 01, 81 02 2A 03, 82 01 05 } (X.690 8.19: 1.2 is 1*40+2 = 2A). UPER: 11, then 00000001 00000001, 00000010 00101010 00000011, 00000001 00000101 and 6 bits of padding. PER: 11 and 6 bits of padding, then 01 01, 02 2A 03, 01 05. OER: 11000000, then 01 01, 02 2A 03, 01 05.",
+   "ber": "300a80010181022a03820105",
+   "der": "300a80010181022a03820105",
+   "uper": "c040408a80c04140",
+   "per": "c00101022a030105",
+   "oer": "c00101022a030105",
+   "jer": "{\"m\":1,\"a\":\"1.2.3\",\"n\":5}",
+   "xer": "<Unknown><m>1</m><a>1.2.3</a><n>5</n></Unknown>"
+  }
+ ]
+}

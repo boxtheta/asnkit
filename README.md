@@ -159,6 +159,14 @@ tells what each codec reads.
   `(syntax : { 1 2 3 })`, leaves PER and OER writing it, and is not
   checked, which is told as a `NotRead`.
 
+- A `DEFAULT` that the compiler can not resolve to a value, as one
+  imported from a module that is not given, is compiled as a default of
+  a value the runtimes do not know, and told as a `NotRead`. The member
+  keeps the wire form of a `DEFAULT` member, with its presence bit in
+  PER, UPER and OER, and may be left out; a value decoded without it
+  does not have it, as with an absent `OPTIONAL` member, and a value
+  given for it is always written, also in DER.
+
 - The Rust runtime needs its feature `bigint` for bounds of
   constraints of more than 128 bits, which is on by default and needs
   `std`. Anything unsupported returns an error;

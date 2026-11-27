@@ -2068,7 +2068,7 @@ impl<'a> Coder<'a> {
         }
 
         for (index, member) in members.enumerate() {
-            if decoded.has(index) || member.optional {
+            if decoded.has(index) || member.may_be_absent() {
                 continue;
             }
 

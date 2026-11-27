@@ -1221,8 +1221,11 @@ class MembersType(StandardEncodeMixin, StandardDecodeMixin, Type):
             if member.optional:
                 continue
 
-            if member.has_default():
+            if member.has_known_default():
                 values[member.name] = member.get_default()
+            elif member.has_default():
+                # Of a value not known, it is not in the value.
+                pass
             elif index >= additions_from:
                 break
             elif out_of_data:
@@ -1338,7 +1341,7 @@ class Null(StandardDecodeMixin, Type):
 
     # Its one value is its default, if it has one.
     def is_default(self, value):
-        return self.has_default()
+        return self.has_known_default()
 
     def encode(self, _, encoded, values=None):
         encoded.extend(self.tag)
@@ -1360,7 +1363,7 @@ class BitString(StandardEncodeMixin, PrimitiveOrConstructedType):
         self.has_named_bits = has_named_bits
 
     def is_default(self, value):
-        if not self.has_default():
+        if not self.has_known_default():
             return False
 
         clean_value = clean_bit_string_value(value, self.has_named_bits)
@@ -1875,6 +1878,9 @@ class ExplicitTag(StandardEncodeMixin, StandardDecodeMixin, Type):
     def set_default(self, value):
         self.inner.set_default(value)
 
+    def set_unknown_default(self):
+        self.inner.set_unknown_default()
+
     def get_default(self):
         return self.inner.get_default()
 
@@ -1883,6 +1889,9 @@ class ExplicitTag(StandardEncodeMixin, StandardDecodeMixin, Type):
 
     def has_default(self):
         return self.inner.has_default()
+
+    def has_known_default(self):
+        return self.inner.has_known_default()
 
     def set_tag(self, number, flags):
         super(ExplicitTag, self).set_tag(number, flags | Encoding.CONSTRUCTED)

@@ -931,7 +931,7 @@ impl<'a, 't> Decoder<'a, 't> {
     ) -> Result<()> {
         if let Some(default) = &member.default {
             map.push((Cow::Borrowed(member.name.as_str()), default.reborrow()));
-        } else if !member.optional && !addition {
+        } else if !member.may_be_absent() && !addition {
             return Err(
                 Error::decode("A required member is missing.", self.pos).in_member(&member.name)
             );

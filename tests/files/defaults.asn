@@ -1,0 +1,17 @@
+-- Defaults of members, of which tests/files/defaults.json tells what
+-- each codec makes, worked out by hand of the standards. Licensed under
+-- the Apache License 2.0, see LICENSE-COMPILER.
+
+Defaults DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+
+IMPORTS gone FROM Elsewhere;
+
+-- a has a default the compiler can not resolve, a name imported from a
+-- module that is not given: one of a value the runtimes do not know.
+Unknown ::= SEQUENCE {
+    m INTEGER,
+    a OBJECT IDENTIFIER DEFAULT gone,
+    n INTEGER DEFAULT 20
+}
+
+END

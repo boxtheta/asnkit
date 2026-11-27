@@ -1070,7 +1070,7 @@ class MembersType(Type):
                     e.add_location(member)
                     raise e
                 values[member.name] = value
-            elif member.has_default():
+            elif member.has_known_default():
                 values[member.name] = member.default
 
         return values
@@ -1382,6 +1382,9 @@ class BitString(Sized, Type):
             self.number_of_bits = integer_as_number_of_bits(self.maximum - self.minimum)
 
     def is_default(self, value):
+        if not self.has_known_default():
+            return False
+
         clean_value = clean_bit_string_value(value, self.has_named_bits)
         clean_default = clean_bit_string_value(self.default, self.has_named_bits)
 
