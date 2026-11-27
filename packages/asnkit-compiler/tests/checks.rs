@@ -958,3 +958,28 @@ fn extensibility_implied_is_of_the_module_a_type_is_written_in() {
         [0x01, 0x40]
     );
 }
+
+/// The errors of `COMPONENTS OF` a dummy parameter name the dummy as the
+/// type is written, and what it is given, with the type and its place, as
+/// other errors do: they named the kind of a type written in place as if
+/// it were the name of a type, `COMPONENTS OF 'CHOICE'`, or the type given,
+/// and gave no place (A14 of review 7).
+#[test]
+fn errors_of_components_of_a_dummy_name_it_and_have_a_place() {
+    for (types, expected) in [
+        (
+            "P{T} ::= SEQUENCE { COMPONENTS OF T, z NULL }\nE ::= P{CHOICE { a INTEGER }}",
+            "COMPONENTS OF 'T' in module 'Foo' (given a CHOICE) takes in a CHOICE, where \
+             COMPONENTS OF in a SEQUENCE takes in a sequence type (X.680 25.5), in type 'E', \
+             at line 3, column 1.",
+        ),
+        (
+            "W ::= CHOICE { a INTEGER }\nP{T} ::= SEQUENCE { COMPONENTS OF T, z NULL }\nE ::= P{W}",
+            "COMPONENTS OF 'T' in module 'Foo' (given 'W') takes in a CHOICE, where COMPONENTS \
+             OF in a SEQUENCE takes in a sequence type (X.680 25.5), in type 'E', at line 4, \
+             column 1.",
+        ),
+    ] {
+        assert_eq!(error_of(types), expected, "{types}");
+    }
+}

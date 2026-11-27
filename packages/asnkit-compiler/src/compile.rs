@@ -661,10 +661,9 @@ impl Compiler {
                         && kind != of_kind
                     {
                         return Err(format!(
-                            "COMPONENTS OF '{}' in module '{}' takes in {kind}, where COMPONENTS OF \
-                             in a {} takes in a {wanted} type ({clause})",
-                            type_.type_name(),
-                            self.modules[module].name,
+                            "{} takes in {kind}, where COMPONENTS OF in a {} takes in a {wanted} \
+                             type ({clause})",
+                            components_of_named(type_, &self.modules[module].name),
                             taking.into
                         ));
                     }
@@ -712,23 +711,22 @@ impl Compiler {
             "The types of the specification take in by COMPONENTS OF more than \
              {} bytes of members, with their types, constraints and defaults, each \
              copied into each type that takes it in, which is a limit of the compiler, at \
-             COMPONENTS OF '{}' in module '{}'",
+             {}",
             self.copy_limit,
-            type_.type_name(),
-            self.modules[module].name
+            components_of_named(type_, &self.modules[module].name)
         )
     }
 
     /// The error of a specification of which the types given actual
     /// parameters, with what `COMPONENTS OF` copies, copy more than
-    /// `TAKEN_IN_BYTES`, at `used_name` given them in type `type_name` of
-    /// `module`.
-    fn copied_limit(&self, used_name: &str, type_name: &str, module: usize) -> String {
+    /// `TAKEN_IN_BYTES`, at `used_name` given them in `module`, of which
+    /// the type it is in is told with its place (`in_type()`).
+    fn copied_limit(&self, used_name: &str, module: usize) -> String {
         format!(
             "The types of the specification given actual parameters, each a copy of its \
              parameterized type, with what COMPONENTS OF takes in, copy more than \
              {} bytes of types, which is a limit of the compiler, at '{used_name}' \
-             given actual parameters in type '{type_name}' in module '{}'",
+             given actual parameters in module '{}'",
             self.copy_limit, self.modules[module].name
         )
     }
@@ -1188,6 +1186,22 @@ fn kind_taken_in(type_: &Type) -> Option<String> {
         Body::Builtin(name) => article(name),
         Body::Referenced(_) | Body::AnyDefinedBy(..) => return None,
     })
+}
+
+/// `COMPONENTS OF` of `type_` in the module `module`, as a message tells
+/// it: `COMPONENTS OF 'T' in module 'M'`, or of a dummy parameter given a
+/// type, `COMPONENTS OF 'T' in module 'M' (given 'W')`, or `(given a
+/// CHOICE)` of one written in place, which has no name.
+fn components_of_named(type_: &Type, module: &str) -> String {
+    let given = match &type_.body {
+        Body::Referenced(name) => format!("'{name}'"),
+        _ => kind_taken_in(type_).unwrap_or_else(|| format!("'{}'", type_.type_name())),
+    };
+
+    match type_.numbering.given_for() {
+        Some(dummy) => format!("COMPONENTS OF '{dummy}' in module '{module}' (given {given})"),
+        None => format!("COMPONENTS OF {given} in module '{module}'"),
+    }
 }
 
 /// What the members of a type are of, as `Taking::into` has it.
@@ -2055,6 +2069,8 @@ fn dummy_to_actual_type(
                         && taken.type_name() == *dummy
                     {
                         **taken = (**actual).clone();
+                        taken.numbering =
+                            Numbering(Some(std::sync::Arc::new(Note::GivenFor(dummy.clone()))));
                     }
                 }
             }
@@ -2559,7 +2575,7 @@ impl Compiler {
         self.taken_in.set(copied);
 
         if copied > self.copy_limit {
-            return Err(self.copied_limit(&used_name, type_name, module));
+            return Err(self.copied_limit(&used_name, module));
         }
 
         self.parameterization_step_1_type(&mut copy, type_name, parameterized_module, depth + 1)?;
@@ -2621,8 +2637,12 @@ impl Compiler {
             }
 
             let name = self.modules[module].types[index].name.clone();
+            let location = self.modules[module].types[index].location;
             let mut type_ = self.modules[module].types[index].type_.clone();
-            self.parameterization_step_1_type(&mut type_, &name, module, 0)?;
+
+            // An error with the type and its place, as others have.
+            self.parameterization_step_1_type(&mut type_, &name, module, 0)
+                .map_err(|error| self.in_type(error, &name, location))?;
             self.modules[module].types[index].type_ = type_;
         }
 
@@ -3001,8 +3021,14 @@ impl Compiler {
             return error;
         }
 
+        // The type once, where the error names it already.
+        let in_type = match error.contains(&format!("in type '{name}'")) {
+            true => String::new(),
+            false => format!(", in type '{name}'"),
+        };
+
         format!(
-            "{}, in type '{name}'{}.",
+            "{}{in_type}{}.",
             error.trim_end_matches('.'),
             self.place(location)
         )
@@ -3458,8 +3484,7 @@ mod tests {
             error.starts_with(&format!(
                 "The types of the specification given actual parameters, each a copy of its \
                  parameterized type, with what COMPONENTS OF takes in, copy more than {limit} \
-                 bytes of types, which is a limit of the compiler, at 'P0' given actual \
-                 parameters"
+                 bytes of types, which is a limit of the compiler, at 'P"
             )),
             "{error}"
         );

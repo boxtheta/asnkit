@@ -645,6 +645,16 @@ security fixes.
   and a type given for a dummy parameter in the module it is given in.
   The `.asni` file of such a specification changes.
 
+- The errors of `COMPONENTS OF` a dummy parameter named what it was given
+  as if it were the name of a type, as `COMPONENTS OF 'CHOICE'` of a
+  type written in place, or `COMPONENTS OF 'W'` where the text says
+  `COMPONENTS OF T`, and an error met as a type is given its actual
+  parameters, as these and `Type 'P' not found`, told no place. They name
+  the dummy as written and what it is given, as `COMPONENTS OF 'T' in
+  module 'M' (given a CHOICE)`, and, as other errors, the type assignment
+  and its place, `in type 'E', at line 3, column 1`. The messages of
+  three golden cases change so.
+
 - Types given actual parameters in one another, each given the one
   before twice, as `P2{T} ::= SEQUENCE { a P1{T}, b P1{T} }`, make copies
   that double with each, and met no limit: 18 such types, and 200 types

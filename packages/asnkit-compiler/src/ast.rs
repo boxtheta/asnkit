@@ -864,10 +864,37 @@ pub struct Type {
 
 /// What the parser read of an enumeration with an item numbered by
 /// reference, which this node, and every copy of it, is: the items are
-/// numbered again by it, and by nothing else that looks the same. It is
-/// not part of the tree, and two nodes that differ only in it are equal.
+/// numbered again by it, and by nothing else that looks the same; or of a
+/// type given for a dummy parameter that `COMPONENTS OF` names, the name
+/// of that dummy, as a message tells it. It is not part of the tree, and
+/// two nodes that differ only in it are equal.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Numbering(pub(crate) Option<std::sync::Arc<crate::grammar::Enumeration>>);
+pub(crate) struct Numbering(pub(crate) Option<std::sync::Arc<Note>>);
+
+/// What `Numbering` holds.
+#[derive(Debug)]
+pub(crate) enum Note {
+    Enumeration(std::sync::Arc<crate::grammar::Enumeration>),
+    GivenFor(String),
+}
+
+impl Numbering {
+    /// The enumeration it is of, if it is one.
+    pub(crate) fn enumeration(&self) -> Option<&std::sync::Arc<crate::grammar::Enumeration>> {
+        match self.0.as_deref() {
+            Some(Note::Enumeration(enumeration)) => Some(enumeration),
+            _ => None,
+        }
+    }
+
+    /// The dummy parameter the type was given for, if it was.
+    pub(crate) fn given_for(&self) -> Option<&str> {
+        match self.0.as_deref() {
+            Some(Note::GivenFor(dummy)) => Some(dummy),
+            _ => None,
+        }
+    }
+}
 
 impl PartialEq for Numbering {
     /// Always: how a node was numbered does not tell it from another.

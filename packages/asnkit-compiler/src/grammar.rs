@@ -1667,12 +1667,14 @@ fn enumerated_type(i: &mut Input) -> R<Type> {
     let mut type_ = Type::new(Body::Enumerated(values));
 
     if !references.is_empty() && !dummies {
-        type_.numbering = Numbering(Some(std::sync::Arc::new(Enumeration {
-            module: i.state.module,
-            root: root_written,
-            additional: additional_written,
-            numbers,
-        })));
+        type_.numbering = Numbering(Some(std::sync::Arc::new(crate::ast::Note::Enumeration(
+            std::sync::Arc::new(Enumeration {
+                module: i.state.module,
+                root: root_written,
+                additional: additional_written,
+                numbers,
+            }),
+        ))));
     }
 
     Ok(type_)

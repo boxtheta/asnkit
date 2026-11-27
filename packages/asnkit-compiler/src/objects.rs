@@ -736,7 +736,7 @@ fn renumber_enumerations(modules: &mut [Module]) {
 
     for module in modules.iter_mut() {
         walk_module(module, &mut |type_| {
-            if let Some(enumeration) = &type_.numbering.0 {
+            if let Some(enumeration) = type_.numbering.enumeration() {
                 found.push(enumeration.clone());
             }
         });
@@ -833,7 +833,7 @@ fn walk_module(module: &mut Module, visit: &mut dyn FnMut(&mut Type)) {
 
 /// An enumeration numbered again as `renumbered` has it.
 fn renumber_type(type_: &mut Type, renumbered: &Renumbered) {
-    let Some(enumeration) = &type_.numbering.0 else {
+    let Some(enumeration) = type_.numbering.enumeration() else {
         return;
     };
     let Some(Some(new)) = renumbered.get(&std::sync::Arc::as_ptr(enumeration)) else {
