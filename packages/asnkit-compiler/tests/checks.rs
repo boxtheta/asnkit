@@ -716,50 +716,23 @@ fn names_of_types_in_types_are_looked_up_where_they_are_written() {
 
 /// What COMPONENTS OF takes in is taken in once for each type: twelve
 /// types that each take in two of the one before them, in types of their
-/// members, are compiled, and more meet the limit of the bytes of members
-/// taken in, which is an error that names it, where it took time that
-/// doubled with each type, and memory with it once taken in at any depth.
+/// members, are compiled, where it took time that doubled with each type,
+/// and memory with it once taken in at any depth. More meet the limit of
+/// what is copied (`compile::tests::components_of_in_one_another_meets_the_limit`).
 #[test]
-fn components_of_in_one_another_is_taken_in_once_and_has_a_limit() {
-    let fan = |count: usize| {
-        let mut types = String::from("A0 ::= SEQUENCE { a INTEGER OPTIONAL }\n");
+fn components_of_in_one_another_is_taken_in_once() {
+    let mut types = String::from("A0 ::= SEQUENCE { a INTEGER OPTIONAL }\n");
 
-        for i in 1..count {
-            types += &format!(
-                "A{i} ::= SEQUENCE {{ x SEQUENCE {{ COMPONENTS OF A{} }}, \
-                 y SEQUENCE {{ COMPONENTS OF A{} }} }}\n",
-                i - 1,
-                i - 1
-            );
-        }
-
-        types
-    };
-
-    assert!(compile(&module(&fan(12))).is_ok());
-
-    for count in [23, 40, 400] {
-        let error = compile(&module(&fan(count))).unwrap_err();
-
-        assert!(
-            error.message.starts_with(
-                "The types of the specification take in by COMPONENTS OF more than 1342177280 \
-                 bytes of members, with their types, constraints and defaults, each copied into \
-                 each type that takes it in, which is a limit of the compiler"
-            ),
-            "{count}: {error}"
+    for i in 1..12 {
+        types += &format!(
+            "A{i} ::= SEQUENCE {{ x SEQUENCE {{ COMPONENTS OF A{} }}, \
+             y SEQUENCE {{ COMPONENTS OF A{} }} }}\n",
+            i - 1,
+            i - 1
         );
     }
 
-    // What is in the types of members is counted where a type that has it
-    // is taken in at the top of another, as it is written there too.
-    let mut copies = String::new();
-
-    for i in 0..1500 {
-        copies += &format!("B{i} ::= SEQUENCE {{ COMPONENTS OF A11 }}\n");
-    }
-
-    assert!(compile(&module(&(fan(12) + &copies))).is_err());
+    assert!(compile(&module(&types)).is_ok());
 }
 
 /// `COMPONENTS OF` at the top of types takes in what it takes in, which is

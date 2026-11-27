@@ -645,6 +645,21 @@ security fixes.
   and a type given for a dummy parameter in the module it is given in.
   The `.asni` file of such a specification changes.
 
+- Types given actual parameters in one another, each given the one
+  before twice, as `P2{T} ::= SEQUENCE { a P1{T}, b P1{T} }`, make copies
+  that double with each, and met no limit: 18 such types, and 200 types
+  of `COMPONENTS OF` a type of a hundred members each a type of a hundred
+  members given actual parameters, ran out of memory and aborted
+  (2.0.0-rc9 the same, at 18 and 100). Each type given actual parameters
+  is counted, by what it weighs, with what `COMPONENTS OF` copies, and
+  more than the limit, 1 342 177 280 bytes, is an error that names it.
+  And the compiled specification of one large type assignment, as such a
+  type is, was made in the readable form, a map for each node, held whole
+  before it was made compact, which took twice what the compact form
+  does: every node is written in the compact form at once. 18 such types
+  compile in 1006 MB, where 17 took 1131 MB and now take 506 MB, and 19
+  meet the limit at 607 MB. The `.asni` file does not change.
+
 - A value given for a dummy value that is put in constraints was copied
   into each constraint it is in, and a value by reference that a
   constraint names was copied into it too, as the constraint was resolved

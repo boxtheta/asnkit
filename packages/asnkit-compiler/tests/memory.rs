@@ -222,3 +222,41 @@ fn a_value_given_for_a_dummy_in_constraints_is_held_once() {
         assert!(per_item <= 400, "{per_item} bytes an integer");
     }
 }
+
+/// A type given actual parameters that are types given them in one
+/// another, which is one large type assignment: the readable form of its
+/// compiled specification was held whole before it was made compact, two
+/// to three times what the compact form takes, so that types that
+/// 2.0.0-rc9 compiled in 1.2 GB took 1.1 GB (A7 of review 7).
+#[test]
+fn a_large_type_assignment_is_written_compact_at_once() {
+    let _one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let count = 12;
+    let mut text = String::from(
+        "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nP0 {T} ::= SEQUENCE { f0 T, f1 T }\n",
+    );
+
+    for i in 1..count {
+        text += &format!(
+            "P{i} {{T}} ::= SEQUENCE {{ a P{}{{T}}, b P{}{{T}} }}\n",
+            i - 1,
+            i - 1
+        );
+    }
+
+    text += &format!("X ::= P{} {{INTEGER}}\nEND\n", count - 1);
+
+    let input = asnkit_compiler::Input::String(text);
+    let before = LIVE.load(Ordering::Relaxed);
+
+    PEAK.store(before, Ordering::Relaxed);
+
+    let compiled = asnkit_compiler::compile_to_asni(&input).unwrap();
+    let per_member = (PEAK.load(Ordering::Relaxed) - before) / (1 << (count + 1));
+
+    drop(compiled);
+
+    assert!(per_member <= 2_000, "{per_member} bytes a member");
+}

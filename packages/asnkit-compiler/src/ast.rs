@@ -41,10 +41,10 @@ thread_local! {
     static COMPACT_VALUES: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Writes each value in a tree, but a number, a boolean, a string and an
-/// empty list, in the compact form while `write` runs, as a node that
-/// `compact::to_compact()` takes as it is: the readable form of a large
-/// value, a map for each value in braces, took several times what the
+/// Writes each node of a tree, and each value but a number, a boolean, a
+/// string and an empty list, in the compact form while `write` runs, as a
+/// node that `compact::to_compact()` takes as it is: the readable form of
+/// a large value or type, a map for each node, took several times what the
 /// compact form does, and was held whole until it was made compact.
 pub fn with_compact_values<T>(write: impl FnOnce() -> T) -> T {
     let before = COMPACT_VALUES.with(|cell| cell.replace(true));
@@ -60,6 +60,19 @@ pub fn with_compact_values<T>(write: impl FnOnce() -> T) -> T {
 pub type Location = (usize, usize, usize);
 
 fn node(kind: &str, fields: Vec<(&str, Option<Json>)>) -> Json {
+    // In the compact form at once, of what is in it in the compact form
+    // already, while a compiled specification is written: the readable
+    // form of a large type, held whole until it was made compact, took
+    // several times what the compact form does.
+    if COMPACT_VALUES.with(Cell::get) {
+        let fields = fields
+            .into_iter()
+            .map(|(name, value)| (name, value.map(crate::compact::into_compact)))
+            .collect();
+
+        return crate::compact::compacted(crate::compact::compact_node(kind, fields));
+    }
+
     let mut map = Map::new();
     map.insert("kind".to_string(), Json::String(kind.to_string()));
 
@@ -236,7 +249,7 @@ impl Value {
     /// The value in the compact form, as `compact::to_compact()` makes of
     /// `to_tree()`, without the readable form of what is in it.
     pub(crate) fn to_compact(&self) -> Json {
-        use crate::compact::{compact_node, to_compact};
+        use crate::compact::compact_node;
 
         let text = |value: &str| Some(Json::String(value.to_string()));
         let list = |items: Vec<Json>| {
@@ -273,7 +286,10 @@ impl Value {
                 vec![
                     ("name", text(&typed.0)),
                     ("value", Some(typed.2.to_compact())),
-                    ("type", Some(to_compact(&typed.1.to_tree()))),
+                    (
+                        "type",
+                        Some(crate::compact::into_compact(typed.1.to_tree())),
+                    ),
                 ],
             ),
             Value::SequenceValue(members) => compact_node(
@@ -303,9 +319,9 @@ impl Value {
                     ("upper", Some(upper.to_compact())),
                 ],
             ),
-            Value::Type(type_) => to_compact(&type_.to_tree()),
-            Value::Component(component) => to_compact(&component.to_tree()),
-            Value::Element(element) => to_compact(&element.to_tree()),
+            Value::Type(type_) => crate::compact::into_compact(type_.to_tree()),
+            Value::Component(component) => crate::compact::into_compact(component.to_tree()),
+            Value::Element(element) => crate::compact::into_compact(element.to_tree()),
             Value::Object(fields) => compact_node(
                 "Object",
                 vec![(
@@ -313,7 +329,7 @@ impl Value {
                     list(
                         fields
                             .iter()
-                            .map(|field| to_compact(&field.to_tree()))
+                            .map(|field| crate::compact::into_compact(field.to_tree()))
                             .collect(),
                     ),
                 )],

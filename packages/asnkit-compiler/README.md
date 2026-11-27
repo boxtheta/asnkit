@@ -96,7 +96,13 @@ crash:
 - `COMPONENTS OF` copies 1 342 177 280 bytes of members at most, in all
   the types of a specification, however it comes to them: at the top of
   a type, in the types of its members, and in a type given actual
-  parameters. What a member copied weighs is the blocks of the heap it
+  parameters; and the types given actual parameters, each a copy of its
+  parameterized type, are counted with them, as types given them in one
+  another, each given the one before twice, as `P2{T} ::= SEQUENCE { a
+  P1{T}, b P1{T} }`, copy more with each than there is memory for. More
+  is an error, `The types of the specification given actual parameters,
+  ... copy more than 1342177280 bytes of types`, with the type given
+  them. What a member copied weighs is the blocks of the heap it
   takes, with those of its type, its constraints and its default, and
   what the compiler makes of it, of each item of a list of names in it
   and of each component of `WITH COMPONENTS` in it once it is copied,

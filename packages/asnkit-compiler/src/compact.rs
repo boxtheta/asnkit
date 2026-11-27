@@ -205,6 +205,31 @@ pub(crate) fn compact_node(name: &str, fields: Vec<(&str, Option<Json>)>) -> Jso
     Json::Array(compact)
 }
 
+/// `to_compact()` of a node it is given, of which it moves what it holds:
+/// a node already in the compact form is taken as it is, without a copy.
+pub(crate) fn into_compact(node: Json) -> Json {
+    match node {
+        Json::Object(mut map) => match map.get("kind").and_then(Json::as_str) {
+            Some(COMPACTED) => map.remove("node").unwrap_or(Json::Null),
+            Some(_) => to_compact(&Json::Object(map)),
+            None => Json::Object(
+                map.into_iter()
+                    .map(|(key, value)| (key, into_compact(value)))
+                    .collect(),
+            ),
+        },
+        Json::Array(items) => {
+            let mut compact = Vec::with_capacity(items.len() + 1);
+
+            compact.push(Json::from(0));
+            compact.extend(items.into_iter().map(into_compact));
+
+            Json::Array(compact)
+        }
+        other => other,
+    }
+}
+
 /// A node, in the readable form, in the compact form.
 pub fn to_compact(node: &Json) -> Json {
     match node {

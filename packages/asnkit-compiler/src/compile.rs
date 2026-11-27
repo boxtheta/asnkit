@@ -215,6 +215,9 @@ pub struct Compiler {
     /// How many bytes `COMPONENTS OF` has copied into the types that take
     /// them in, in all the specification (`TAKEN_IN_BYTES`).
     pub taken_in: std::cell::Cell<usize>,
+    /// How many bytes `taken_in` may come to, `TAKEN_IN_BYTES` but in
+    /// tests, which meet the limit with less memory.
+    pub copy_limit: usize,
     /// The value assignments, by module, of the values in braces given for
     /// dummy values that are put in constraints, each held once and named
     /// there by a name no ASN.1 can write (`shared_value()`), which are
@@ -673,7 +676,7 @@ impl Compiler {
 
                     self.taken_in.set(copied);
 
-                    if copied > TAKEN_IN_BYTES {
+                    if copied > self.copy_limit {
                         return Err(self.taken_in_limit(type_, module));
                     }
 
@@ -707,11 +710,26 @@ impl Compiler {
     fn taken_in_limit(&self, type_: &Type, module: usize) -> String {
         format!(
             "The types of the specification take in by COMPONENTS OF more than \
-             {TAKEN_IN_BYTES} bytes of members, with their types, constraints and defaults, each \
+             {} bytes of members, with their types, constraints and defaults, each \
              copied into each type that takes it in, which is a limit of the compiler, at \
              COMPONENTS OF '{}' in module '{}'",
+            self.copy_limit,
             type_.type_name(),
             self.modules[module].name
+        )
+    }
+
+    /// The error of a specification of which the types given actual
+    /// parameters, with what `COMPONENTS OF` copies, copy more than
+    /// `TAKEN_IN_BYTES`, at `used_name` given them in type `type_name` of
+    /// `module`.
+    fn copied_limit(&self, used_name: &str, type_name: &str, module: usize) -> String {
+        format!(
+            "The types of the specification given actual parameters, each a copy of its \
+             parameterized type, with what COMPONENTS OF takes in, copy more than \
+             {} bytes of types, which is a limit of the compiler, at '{used_name}' \
+             given actual parameters in type '{type_name}' in module '{}'",
+            self.copy_limit, self.modules[module].name
         )
     }
 
@@ -956,7 +974,7 @@ impl Compiler {
 
         self.taken_in.set(held);
 
-        if held > TAKEN_IN_BYTES {
+        if held > self.copy_limit {
             return Err(self.taken_in_limit(type_, module));
         }
 
@@ -2529,6 +2547,21 @@ impl Compiler {
             ));
         }
 
+        // What the type is with its actual parameters is a copy of the
+        // parameterized type, counted with what COMPONENTS OF copies, as
+        // types given actual parameters in one another, each given the one
+        // before twice, make copies that double with each.
+        let copied = self
+            .taken_in
+            .get()
+            .saturating_add(crate::weight::of_type(&copy));
+
+        self.taken_in.set(copied);
+
+        if copied > self.copy_limit {
+            return Err(self.copied_limit(&used_name, type_name, module));
+        }
+
         self.parameterization_step_1_type(&mut copy, type_name, parameterized_module, depth + 1)?;
 
         // What `COMPONENTS OF` a dummy parameter takes in, now that it is
@@ -3202,11 +3235,11 @@ pub fn compiled_compact(modules: Vec<Module>) -> Json {
                     (!module.types.is_empty(), !module.object_classes.is_empty());
 
                 for assignment in std::mem::take(&mut module.types) {
-                    types.push(to_compact(&assignment.to_tree()));
+                    types.push(crate::compact::into_compact(assignment.to_tree()));
                 }
 
                 for class in std::mem::take(&mut module.object_classes) {
-                    classes.push(to_compact(&class.to_tree()));
+                    classes.push(crate::compact::into_compact(class.to_tree()));
                 }
 
                 // The node with lists that are not empty where these are not,
@@ -3303,6 +3336,7 @@ mod tests {
             ends: Default::default(),
             written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
             taken_in: std::cell::Cell::new(0),
+            copy_limit: TAKEN_IN_BYTES,
             shared_values: Default::default(),
             modules: tree.modules,
             files: None,
@@ -3316,23 +3350,120 @@ mod tests {
 
     /// What COMPONENTS OF has copied of a specification, once resolved.
     fn taken_in(text: &str) -> usize {
+        resolved_within(text, TAKEN_IN_BYTES).1
+    }
+
+    /// Resolves a module of `types` with a limit of what is copied of
+    /// `limit` bytes, so that a test meets it with little memory, and what
+    /// is copied.
+    fn resolved_within(types: &str, limit: usize) -> (CompileResult<()>, usize) {
         let input = crate::Input::String(format!(
-            "M DEFINITIONS IMPLICIT TAGS ::= BEGIN\n{text}\nEND\n"
+            "M DEFINITIONS IMPLICIT TAGS ::= BEGIN\n{types}\nEND\n"
         ));
         let (tree, _) = crate::parse_tree(&input).unwrap();
         let mut compiler = Compiler {
             ends: Default::default(),
             written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
             taken_in: std::cell::Cell::new(0),
+            copy_limit: limit,
             shared_values: Default::default(),
             modules: tree.modules,
             files: None,
             dropped_fields: Vec::new(),
         };
+        let result = compiler.resolve();
 
-        let _ = compiler.resolve();
+        (result, compiler.taken_in.get())
+    }
 
-        compiler.taken_in.get()
+    /// Types that each take in two of the one before them, in types of their
+    /// members, meet the limit of what COMPONENTS OF copies, which is an
+    /// error that names it, as does what is in the types of members where
+    /// a type that has it is taken in at the top of others. With a limit
+    /// of 4 MiB, as the tests are each held to a few hundred megabytes and
+    /// the limit itself is 1.25 GiB.
+    #[test]
+    fn components_of_in_one_another_meets_the_limit() {
+        let limit = 4 << 20;
+        let fan = |count: usize| {
+            let mut types = String::from("A0 ::= SEQUENCE { a INTEGER OPTIONAL }\n");
+
+            for i in 1..count {
+                types += &format!(
+                    "A{i} ::= SEQUENCE {{ x SEQUENCE {{ COMPONENTS OF A{} }}, \
+                     y SEQUENCE {{ COMPONENTS OF A{} }} }}\n",
+                    i - 1,
+                    i - 1
+                );
+            }
+
+            types
+        };
+
+        assert!(resolved_within(&fan(8), limit).0.is_ok());
+
+        for count in [23, 40, 400] {
+            let (result, taken) = resolved_within(&fan(count), limit);
+            let error = result.unwrap_err();
+
+            assert!(
+                error.starts_with(&format!(
+                    "The types of the specification take in by COMPONENTS OF more than {limit} \
+                     bytes of members, with their types, constraints and defaults, each copied \
+                     into each type that takes it in, which is a limit of the compiler"
+                )),
+                "{count}: {error}"
+            );
+            assert!(taken <= 2 * limit, "{taken}");
+        }
+
+        let mut copies = String::new();
+
+        for i in 0..300 {
+            copies += &format!("B{i} ::= SEQUENCE {{ COMPONENTS OF A8 }}\n");
+        }
+
+        assert!(resolved_within(&(fan(9) + &copies), limit).0.is_err());
+    }
+
+    /// Types given actual parameters in one another, each given the one
+    /// before twice, as `P2{T} ::= SEQUENCE { a P1{T}, b P1{T} }`, make
+    /// copies of the parameterized types that double with each, which met
+    /// no limit and ran out of memory (A7 of review 7, 2.0.0-rc9 the same).
+    /// The copies are counted with what COMPONENTS OF takes in, and more
+    /// than the limit is an error that names it, here of 4 MiB.
+    #[test]
+    fn types_given_actual_parameters_in_one_another_meet_the_limit() {
+        let limit = 4 << 20;
+        let chain = |count: usize| {
+            let mut types = String::from("P0 {T} ::= SEQUENCE { f0 T, f1 T }\n");
+
+            for i in 1..count {
+                types += &format!(
+                    "P{i} {{T}} ::= SEQUENCE {{ a P{}{{T}}, b P{}{{T}} }}\n",
+                    i - 1,
+                    i - 1
+                );
+            }
+
+            types + &format!("X ::= P{} {{INTEGER}}\n", count - 1)
+        };
+
+        assert!(resolved_within(&chain(6), limit).0.is_ok());
+
+        let (result, taken) = resolved_within(&chain(30), limit);
+        let error = result.unwrap_err();
+
+        assert!(
+            error.starts_with(&format!(
+                "The types of the specification given actual parameters, each a copy of its \
+                 parameterized type, with what COMPONENTS OF takes in, copy more than {limit} \
+                 bytes of types, which is a limit of the compiler, at 'P0' given actual \
+                 parameters"
+            )),
+            "{error}"
+        );
+        assert!(taken <= 2 * limit, "{taken}");
     }
 
     /// What COMPONENTS OF takes in is counted in all the specification,
@@ -3443,6 +3574,7 @@ mod tests {
                 ends: Default::default(),
                 written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
                 taken_in: std::cell::Cell::new(0),
+                copy_limit: TAKEN_IN_BYTES,
                 shared_values: Default::default(),
                 modules: tree.modules,
                 files,
