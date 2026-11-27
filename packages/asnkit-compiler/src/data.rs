@@ -38,7 +38,9 @@ pub enum Where {
     PermittedAlphabet,
 }
 
-/// `int()` of Python, for a string of digits with a sign.
+/// `int()` of Python, for a string of digits with a sign, of which the
+/// sign of `-0` is kept: it is the integer 0, but minus zero of a REAL
+/// (X.680 21.6 NOTE, 21.8).
 fn parse_int(text: &str) -> Option<String> {
     let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
 
@@ -50,7 +52,7 @@ fn parse_int(text: &str) -> Option<String> {
     let trimmed = digits.trim_start_matches('0');
     let trimmed = if trimmed.is_empty() { "0" } else { trimmed };
 
-    Some(if negative && trimmed != "0" {
+    Some(if negative {
         format!("-{trimmed}")
     } else {
         trimmed.to_string()

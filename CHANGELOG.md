@@ -545,6 +545,77 @@ security fixes.
 
 ### Fixed
 
+- Defaults that are valid ASN.1 were written in a form no runtime used,
+  or one that the runtimes did not read as the value it is, in silence:
+  - A `REAL` in braces, `{ mantissa 3, base 2, exponent -1 }`, was a
+    `SequenceValue`, which Rust took for no default, so that PER, UPER
+    and OER had no presence bit for it, and Python decoded as a dict. It
+    is the double nearest M x B^E (X.680 21.3), 1.5; one beyond what a
+    double holds is a `LimitReached`, and one held with fewer digits than
+    it is written with is told as one too. So is one by reference, which
+    was written as it was.
+  - `DEFAULT {}` of a `SEQUENCE` or a `SET` was an empty list, which Rust
+    took for no default and Python decoded as `[]`. It is the value of
+    which every member is its default (X.680 25.19, 25.12).
+  - `REAL DEFAULT -0` was plus zero; it is minus zero (X.680 21.6 NOTE,
+    21.8). `NOT-A-NUMBER` was no default in the runtimes for Rust and the
+    JVM, and `PLUS-INFINITY`, `MINUS-INFINITY` and `NOT-A-NUMBER` were the
+    text of their names in the runtime for Python, and an integer an
+    integer: each is the float it is decoded as.
+  - A default of a `UTCTime`, a `GeneralizedTime`, a `DATE`, a
+    `TIME-OF-DAY` or a `DATE-TIME` was its text in every runtime, where
+    such a value is decoded as a date or a time, so that a value equal to
+    it was always written and one left out did not decode to what it
+    does when it is written. It is the value its text tells.
+  - The runtime for Python kept the object identifier of an `EXTERNAL` in
+    a default, as `direct-reference { 1 2 }`, as a list of its arcs.
+  - `CONTAINING v` as a default of an `OCTET STRING` or a `BIT STRING`
+    was the text `CONTAINING`, and a default of an `ANY` was its value,
+    as `5`, where the runtimes hold one as the bytes of an encoding. Each
+    is a default of a value the runtimes do not know, told as a
+    `NotRead`.
+
+- A default of a `SEQUENCE` or a `SET` that leaves out members with
+  defaults, as `in In DEFAULT { x 1 }` with `In ::= SEQUENCE { x INTEGER
+  DEFAULT 1, y BOOLEAN DEFAULT TRUE }`, was compared with a value as it
+  was written, and the runtimes did not agree: Rust wrote `in` in DER for
+  `{ x 1 }`, `{ x 1, y TRUE }` and `{}`, which are all the default
+  (X.680 25.12, X.690 11.5), Python left out only `{ x 1 }`, and Rust
+  decoded `in` left out as `{ x 1 }`, where the encoding of it decodes as
+  `{ x 1, y TRUE }`. The compiler writes such a default with the
+  defaults of its members filled in, at any depth, and the runtimes for
+  Rust, Python and the JVM compare a value with a default as the same
+  abstract value: a member left out of one is its default, the order of
+  the members and of the items of a `SET OF` does not count, a `BIT
+  STRING` of named bits is compared without its trailing zeros at any
+  depth, `NOT-A-NUMBER` is the same as itself and `-0` is not `0` (X.680
+  21.3). So the three leave out the same values in DER, PER, UPER and
+  OER, and decode a member left out to the same complete value. The
+  runtime for Python wrote a `BIT STRING` of named bits equal to its
+  default in OER, as `{ a, c }` given as `'1010'B`, which it left out
+  in DER and Rust left out in both; it leaves it out. A default of a
+  type that has a value of the type itself as a default, as `S ::=
+  SEQUENCE { a INTEGER DEFAULT 0, s S DEFAULT { a 1 } }`, is not filled
+  in again where it is met in itself, and stays of the size it is
+  written. The `.asni` file of a specification with such a default
+  changes.
+
+- A default of a `BIT STRING` written as a bstring or an hstring was
+  compiled to other bits, in silence, which every runtime then used:
+  `'1100'B` was `0011`, shifted by its trailing zeros, `'C'H` the two
+  bits `11`, `'A'H` the three bits `101` and `'00'H` no bits, against a
+  `SIZE (8)`. A default by reference, `DEFAULT v1` with `v1 BIT STRING
+  ::= '1100'B`, was made `0011` too. Each is the bits as written, and
+  four for each digit of an hstring (X.680 22.16, 22.17); of a type with
+  named bits the trailing zeros are no part of the value (22.18, 22.7),
+  so that `'1100'B` of one is `11`, where it was `0011`, and `'110'B`
+  `11`, where it was `011`. The runtime for Python read a default of a
+  specification dictionary, not of an `.asni` file, in the same wrong
+  way, and reads it so too. The `.asni` file of a specification with
+  such a default changes, as that of `tests/files/all_types.asn` does,
+  and so do the encodings and the decodings of such a member in every
+  codec.
+
 - A value given for a dummy value was held in six copies at once as the
   type was given its actual parameters and its defaults were written, so
   that one value of 4 194 303 integers, under the limit of what is put in

@@ -52,7 +52,13 @@ class BaseType(object):
         return self.defaulted and self.default_known
 
     def is_default(self, value: Any) -> bool:
-        return self.has_known_default() and value == self.default
+        return self.has_known_default() and self.same(value, self.default)
+
+    def same(self, a: Any, b: Any, depth: int = 0) -> bool:
+        """Whether two values of the type are the same abstract value, as
+        those of most types are when they are equal."""
+
+        return bool(a == b)
 
     def encode(self, *args: Any, **kwargs: Any) -> Any:
         raise NotImplementedError("To be implemented by subclasses.")
@@ -131,11 +137,12 @@ class NamedNumbersMixin(object):
                 "Expected an integer or a named number, but got '{}'.".format(data)
             )
 
-    def is_default(self, value: Any) -> bool:
-        return (
-            self.has_known_default()  # type: ignore[attr-defined]
-            and self.to_number(value) == self.default  # type: ignore[attr-defined]
-        )
+    def same(self, a: Any, b: Any, depth: int = 0) -> bool:
+        # Each as the number it is, also by the name of a named number.
+        try:
+            return bool(self.to_number(a) == self.to_number(b))
+        except EncodeError:
+            return False
 
 
 class DecodeError(ErrorWithLocation, _DecodeError):

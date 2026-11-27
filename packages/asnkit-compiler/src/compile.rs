@@ -1477,20 +1477,17 @@ impl Compiler {
 // ----------------------------------------------------------------------
 // Default values
 
-fn lowest_set_bit(value: u128) -> u32 {
-    if value == 0 {
-        0
-    } else {
-        value.trailing_zeros()
-    }
-}
-
-/// The bits of a default value of a `BIT STRING`, as the number of bits
-/// and the bytes they are in, with the first bit first.
-fn bit_string_default(default: &Value, named_bits: &[NamedNumber]) -> Option<(Vec<u8>, u32)> {
-    let (mask, number_of_bits): (u128, u32) = match default {
+/// A default value of a `BIT STRING` as the bits it is, a `BinaryString`
+/// of them, the first bit first. A bstring is the bits as they are written
+/// and an hstring four bits for each digit, the most significant first
+/// (X.680 22.16, 22.17), and the bits named in braces are ones at their
+/// numbers and zeros before them (22.15). Of a type with a NamedBitList,
+/// the trailing zero bits are no part of the value, which is as long as
+/// to its last one (22.18, 22.7): `'1100'B` of one is the two bits `11`.
+fn bit_string_default(default: &Value, named_bits: &[NamedNumber]) -> Option<Value> {
+    let mut bits = match default {
         Value::List(names) => {
-            let mut reversed_mask: u128 = 0;
+            let mut numbers = Vec::with_capacity(names.len());
 
             for name in names {
                 let Value::Identifier(name) = name else {
@@ -1500,76 +1497,44 @@ fn bit_string_default(default: &Value, named_bits: &[NamedNumber]) -> Option<(Ve
                 let Value::Number(bit) = &bit.number else {
                     return None;
                 };
-                let bit: u32 = bit.to_string().parse().ok()?;
+                // A bit beyond what is held is not read.
+                let bit: u32 = bit.as_u64()?.try_into().ok()?;
 
-                if bit >= 127 {
+                if bit >= 1 << 20 {
                     return None;
                 }
 
-                reversed_mask |= 1u128 << bit;
+                numbers.push(bit as usize);
             }
 
-            let number_of_bits = 128 - reversed_mask.leading_zeros();
-            let mut mask: u128 = 0;
+            let mut bits = vec![b'0'; numbers.iter().max().map_or(0, |last| last + 1)];
 
-            // The bits in the reverse order.
-            for position in 0..number_of_bits {
-                if reversed_mask & (1u128 << position) != 0 {
-                    mask |= 1u128 << (number_of_bits - 1 - position);
-                }
+            for number in numbers {
+                bits[number] = b'1';
             }
 
-            (mask, number_of_bits)
+            String::from_utf8(bits).ok()?
         }
         Value::HexString(digits) => {
-            let mut digits = digits.clone();
+            let mut bits = String::with_capacity(4 * digits.len());
 
-            // Python's length includes the 0x.
-            if (digits.len() + 2) % 2 == 1 {
-                digits.push('0');
+            for digit in digits.chars() {
+                bits.push_str(&format!("{:04b}", digit.to_digit(16)?));
             }
 
-            if digits.len() > 30 {
-                return None;
-            }
-
-            let mut mask = u128::from_str_radix(&format!("01{digits}"), 16).ok()?;
-            mask >>= lowest_set_bit(mask);
-            let number_of_bits = (128 - mask.leading_zeros()) - 1;
-            mask ^= 1u128 << number_of_bits;
-
-            (mask, number_of_bits)
+            bits
         }
-        Value::BinaryString(bits) if bits.is_empty() => (0, 0),
-        Value::BinaryString(bits) => {
-            if bits.len() > 120 {
-                return None;
-            }
-
-            let mut mask = u128::from_str_radix(bits, 2).ok()?;
-            mask >>= lowest_set_bit(mask);
-
-            (mask, bits.len() as u32)
-        }
+        Value::BinaryString(bits) => bits.clone(),
         _ => return None,
     };
 
-    if number_of_bits == 0 {
-        return Some((Vec::new(), 0));
+    if !named_bits.is_empty() {
+        let kept = bits.trim_end_matches('0').len();
+
+        bits.truncate(kept);
     }
 
-    let padding = (8 - number_of_bits % 8) % 8;
-    let shifted = mask << padding;
-    let number_of_bytes = number_of_bits.div_ceil(8) as usize;
-    let bytes = shifted.to_be_bytes();
-
-    Some((bytes[16 - number_of_bytes..].to_vec(), number_of_bits))
-}
-
-fn binary_string_node(bytes: &[u8], number_of_bits: u32) -> Value {
-    let bits: String = bytes.iter().map(|byte| format!("{byte:08b}")).collect();
-
-    Value::BinaryString(bits[..number_of_bits as usize].to_string())
+    Some(Value::BinaryString(bits))
 }
 
 fn octet_string_default(default: &Value) -> Option<Value> {
@@ -1704,10 +1669,10 @@ impl Compiler {
 
         match &resolved.body {
             Body::BitString(named_bits) => {
-                if let Some((bytes, number_of_bits)) =
+                if let Some(bits) =
                     bit_string_default(&default, named_bits.as_deref().unwrap_or(&[]))
                 {
-                    member.default = Some(binary_string_node(&bytes, number_of_bits));
+                    member.default = Some(bits);
                 }
             }
             Body::Builtin(name) if name == "OCTET STRING" => {
@@ -2239,7 +2204,6 @@ impl Compiler {
         {
             Body::BitString(named_bits) => {
                 bit_string_default(default, named_bits.as_deref().unwrap_or(&[]))
-                    .map(|(bytes, number_of_bits)| binary_string_node(&bytes, number_of_bits))
             }
             Body::Builtin(name) if name == "OCTET STRING" => octet_string_default(default),
             _ => None,

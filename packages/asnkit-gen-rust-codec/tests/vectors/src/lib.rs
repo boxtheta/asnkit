@@ -74,6 +74,17 @@ mod tests {
             "Fie",
             "an ANY DEFINED BY is any value, not one of those of its table",
         ),
+        // tests/files/defaults.asn, as tests/test_defaults.py loads it.
+        (
+            "f7562cf0dbcba635",
+            "Nested",
+            "a default of a SEQUENCE is held as no default, and a value equal to it is written",
+        ),
+        (
+            "f7562cf0dbcba635",
+            "Open",
+            "a default of an open type is held as no default, and a value equal to it is written",
+        ),
     ];
 
     fn folder() -> PathBuf {

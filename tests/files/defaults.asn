@@ -14,6 +14,50 @@ Unknown ::= SEQUENCE {
     n INTEGER DEFAULT 20
 }
 
+-- BIT STRING defaults: the bits as written, and of a type with named
+-- bits without its trailing zeros (X.680 22.16, 22.17, 22.18).
+Named ::= BIT STRING { a(0), b(1), c(2), d(3) }
+
+v1 BIT STRING ::= '1010'B
+
+Bits ::= SEQUENCE {
+    m INTEGER,
+    p1 BIT STRING DEFAULT '1100'B,
+    p4 BIT STRING DEFAULT 'C'H,
+    p5 Named DEFAULT '1100'B,
+    q BIT STRING DEFAULT v1,
+    z BIT STRING DEFAULT '00'H
+}
+
+-- Defaults of which members have defaults: a value is one abstract value
+-- with its members left out or given as their defaults (X.680 25.12),
+-- and the items of a SET OF in any order (X.680 28 NOTE 1).
+In ::= SEQUENCE { x INTEGER DEFAULT 1, y BOOLEAN DEFAULT TRUE }
+
+Nested ::= SEQUENCE {
+    m INTEGER,
+    in In DEFAULT { x 1 },
+    ins SET OF In DEFAULT { { x 2 }, { y FALSE } }
+}
+
+-- Defaults written in each form X.680 has for their types, each the
+-- value it is decoded as when it is written.
+Kinds ::= SEQUENCE {
+    m INTEGER,
+    r1 REAL DEFAULT { mantissa 3, base 2, exponent -1 },
+    r2 REAL DEFAULT { mantissa 15, base 10, exponent -1 },
+    r3 REAL DEFAULT -0,
+    r4 REAL DEFAULT NOT-A-NUMBER,
+    r5 REAL DEFAULT PLUS-INFINITY,
+    r6 REAL DEFAULT 3,
+    s1 In DEFAULT {},
+    s2 SET OF In DEFAULT { {} },
+    l1 SEQUENCE OF INTEGER DEFAULT {},
+    t1 GeneralizedTime DEFAULT "20200102030405Z",
+    t2 DATE DEFAULT "2020-01-02",
+    x1 EXTERNAL DEFAULT { direct-reference { 1 2 }, encoding octet-aligned : '00'H }
+}
+
 END
 
 -- Defaults with values of open types in them, as RFC 3447 has them

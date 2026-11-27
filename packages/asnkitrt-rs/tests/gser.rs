@@ -245,6 +245,17 @@ fn certificates() {
     assert!(indented.ends_with("'B\n}"), "{indented}");
 }
 
+/// Whether a value has a NaN in it, at any depth.
+fn has_nan(value: &Value) -> bool {
+    match value {
+        Value::Real(real) => real.is_nan(),
+        Value::List(items) => items.iter().any(has_nan),
+        Value::Map(members) => members.iter().any(|(_, member)| has_nan(member)),
+        Value::Choice(_, inner) => has_nan(inner),
+        _ => false,
+    }
+}
+
 /// Every value of the vectors is encoded with its specification loaded
 /// for GSER, or refused with an error, and nothing panics.
 #[test]
@@ -281,7 +292,13 @@ fn vectors() {
             let decoded = spec.decode(name, &bytes).unwrap_or_else(|error| {
                 panic!("{name}: {error}; {}", String::from_utf8_lossy(&bytes))
             });
-            assert!(spec.encode(name, &decoded).is_ok());
+            // A NaN, as a member left out decodes to with `DEFAULT
+            // NOT-A-NUMBER`, has no notation in GSER (RFC 3641 3.19).
+            assert_eq!(
+                spec.encode(name, &decoded).is_ok(),
+                !has_nan(&decoded),
+                "{name}: {decoded:?}"
+            );
             let text = String::from_utf8(bytes).unwrap();
 
             assert!(text.contains(&format!(" {name} ::= ")), "{text}");

@@ -123,7 +123,9 @@ class DerTest(BaseTest):
                 {"a": (b"\x60", 3), "b": (b"\x60", 3), "c": (b"\x60", 3)},
                 b"\x30\x00",
             ),
-            ("D", {"a": (b"\x00", 2), "b": (b"\x00", 2)}, b"\x30\x00"),
+            # b '00'B of a type with named bits has no bits, as its trailing
+            # zeros are no part of the value (X.680 22.18).
+            ("D", {"a": (b"\x00", 2), "b": (b"", 0)}, b"\x30\x00"),
             ("E", {"a": (b"", 0), "b": (b"", 0), "c": (b"\x00\x50", 12)}, b"\x30\x00"),
         ]
 
@@ -150,7 +152,7 @@ class DerTest(BaseTest):
                 "D",
                 {"a": (b"\x00", 3), "b": (b"\x00", 3)},
                 b"\x30\x04\x80\x02\x05\x00",
-                {"a": (b"\x00", 3), "b": (b"\x00", 2)},
+                {"a": (b"\x00", 3), "b": (b"", 0)},
             ),
             (
                 "E",

@@ -17,7 +17,7 @@ import unittest
 
 import asnkitrt
 from tests import compiled as fixtures
-from tests.vectors.values import from_json
+from tests.vectors.values import from_json, to_json
 
 FILES = os.path.join(os.path.dirname(__file__), "files")
 
@@ -267,9 +267,10 @@ class FileTest(unittest.TestCase):
                     self.assertEqual(
                         spec.encode(type_name, from_json(case["value"])), expected
                     )
+                    # As JSON, in which NOT-A-NUMBER is the same as itself.
                     self.assertEqual(
-                        spec.decode(type_name, expected),
-                        from_json(case.get("decoded", case["value"])),
+                        to_json(spec.decode(type_name, expected)),
+                        to_json(from_json(case.get("decoded", case["value"]))),
                     )
                     tried += 1
 
@@ -281,10 +282,12 @@ class FileTest(unittest.TestCase):
                 spec = self.load(case["codec"])
 
                 self.assertEqual(
-                    spec.decode(
-                        case["type"], encoding_of(case["codec"], case["encoded"])
+                    to_json(
+                        spec.decode(
+                            case["type"], encoding_of(case["codec"], case["encoded"])
+                        )
                     ),
-                    from_json(case["value"]),
+                    to_json(from_json(case["value"])),
                 )
 
     def test_what_is_wrong_is_an_error(self):

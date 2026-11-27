@@ -39,7 +39,7 @@ from .ber import (
     encode_length_definite,
     encode_signed_integer,
 )
-from .compiler import clean_bit_string_value
+from .compiler import clean_bit_string_value, same_bits, same_items
 
 
 # DER only has definite lengths in as few bytes as possible, unlike
@@ -342,6 +342,9 @@ class StringType(ConstructedMixin, StandardEncodeMixin, Type):
 
 
 class ArrayType(StandardEncodeMixin, Type):
+    def same(self, a, b, depth=0):
+        return same_items(self.element_type, a, b, depth, True)
+
     def __init__(self, name, tag_name, tag, element_type):
         super(ArrayType, self).__init__(name, tag_name, tag, Encoding.CONSTRUCTED)
         self.element_type = element_type
@@ -417,14 +420,8 @@ class BitString(ConstructedMixin, Type):
 
         return segments[-1][:1] + b"".join(segment[1:] for segment in segments)
 
-    def is_default(self, value):
-        if not self.has_known_default():
-            return False
-
-        clean_value = clean_bit_string_value(value, self.has_named_bits)
-        clean_default = clean_bit_string_value(self.default, self.has_named_bits)
-
-        return clean_value == clean_default
+    def same(self, a, b, depth=0):
+        return same_bits(a, b, self.has_named_bits)
 
     def encode(self, data, encoded, values=None):
         # X.690 11.2.2: Trailing zero bits of a named bit list are left out.
@@ -525,6 +522,9 @@ def padded(encoded, size):
 
 
 class SetOf(ArrayType):
+    def same(self, a, b, depth=0):
+        return same_items(self.element_type, a, b, depth, False)
+
     def __init__(self, name, element_type):
         super(SetOf, self).__init__(name, "SET OF", Tag.SET, element_type)
 

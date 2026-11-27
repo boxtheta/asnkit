@@ -247,7 +247,9 @@ class UPerTest(BaseTest):
             ("N", {"a": (b"\x00\x80", 9)}, b"\x00"),
             ("O", {"a": {"a": (b"\x80", 1)}}, b"\x00"),
             ("O", {"a": {"a": (b"\x40", 2)}}, b"\x81\x20"),
-            ("P", {"a": (b"\x00", 2), "b": (b"\x00", 2)}, b"\x00"),
+            # b '00'B of a type with named bits has no bits, as its trailing
+            # zeros are no part of the value (X.680 22.18).
+            ("P", {"a": (b"\x00", 2), "b": (b"", 0)}, b"\x00"),
             ("Q", [(b"\x40", 2)], b"\x40\x50"),
             ("R", [(b"\x40", 2)], b"\x40\x50"),
             ("S", [(b"\x40", 2)], b"\x40\x10"),
@@ -286,7 +288,7 @@ class UPerTest(BaseTest):
                 "P",
                 {"a": (b"\x00", 3), "b": (b"\x00", 3)},
                 b"\x80\xc0",
-                {"a": (b"\x00", 3), "b": (b"\x00", 2)},
+                {"a": (b"\x00", 3), "b": (b"", 0)},
             ),
         ]
 

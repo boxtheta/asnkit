@@ -2411,6 +2411,7 @@ fn value_of_default(
         (Kind::Real, Const::Real(value)) => Some(Value::Real(*value)),
         (Kind::Real, Const::Int(value)) => Some(Value::Real(*value as f64)),
         (Kind::Real, Const::PlusInfinity) => Some(Value::Real(f64::INFINITY)),
+        (Kind::Real, Const::NotANumber) => Some(Value::Real(f64::NAN)),
         (Kind::Real, Const::MinusInfinity) => Some(Value::Real(f64::NEG_INFINITY)),
         (_, Const::Int(value)) => Some(Value::Integer(*value)),
         (
@@ -2462,6 +2463,11 @@ fn value_of_default(
 
             text.parse().ok().map(Value::ObjectIdentifier)
         }
+        // A time as the value it is decoded as, of its text as JER reads it.
+        (
+            Kind::Utc | Kind::Generalized | Kind::Date | Kind::TimeOfDay | Kind::DateTime,
+            Const::Text(text),
+        ) => time_of_default(kind, text),
         (_, Const::Text(text) | Const::Identifier(text)) => {
             Some(Value::Text(Cow::Owned(text.clone())))
         }
@@ -2512,6 +2518,34 @@ fn value_of_default(
     })
 }
 
+/// A default of a time type, of its text, as the value it is decoded as:
+/// `None` if it is not one. A DATE, a TIME-OF-DAY and a DATE-TIME are read
+/// as JER reads them, and so are not without its feature or that of XER
+/// or GSER, and are then defaults of a value not known.
+fn time_of_default(kind: &Kind, text: &str) -> Option<Value<'static>> {
+    match kind {
+        Kind::Utc => crate::time::utc_time_from_string(text, false)
+            .ok()
+            .map(Value::DateTime),
+        Kind::Generalized => crate::time::generalized_time_from_string(text, false)
+            .ok()
+            .map(Value::DateTime),
+        #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
+        Kind::Date => crate::time::iso::date_from_string(text)
+            .ok()
+            .map(Value::Date),
+        #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
+        Kind::TimeOfDay => crate::time::iso::time_from_string(text)
+            .ok()
+            .map(Value::Time),
+        #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
+        Kind::DateTime => crate::time::iso::date_time_from_string(text)
+            .ok()
+            .map(Value::DateTime),
+        _ => None,
+    }
+}
+
 /// A bit string with the bits past the length cleared, and, with named
 /// bits, the trailing zero bits dropped.
 pub fn clean_bits(bytes: &[u8], bits: usize, named: bool) -> (Vec<u8>, usize) {
@@ -2547,51 +2581,138 @@ pub fn clean_bits(bytes: &[u8], bits: usize, named: bool) -> (Vec<u8>, usize) {
     }
 }
 
-/// If a value is the default of a member.
+/// If a value is the default of a member: the same abstract value, as
+/// [`same_abstract_value`] tells.
 pub fn is_default(types: &Types, member: &MemberInfo, value: &Value) -> bool {
-    let Some(default) = member.default.as_deref() else {
-        return false;
-    };
+    member
+        .default
+        .as_deref()
+        .is_some_and(|default| same_abstract_value(types, member.ty, value, default, 0))
+}
 
-    match (types.kind(member.ty), value, default) {
-        // Its one value is its default, as of `NULL DEFAULT NULL`.
-        (Kind::Null, value, _) => matches!(value, Value::Null),
-        (Kind::Integer(named), Value::Text(name), _) => named
+/// How deep values are compared in one another, as deep as the codecs go.
+const SAME_DEPTH: usize = 128;
+
+/// The number of an INTEGER given as one or by the name of a named number.
+fn integer_of(named: &[(String, i128)], value: &Value) -> Option<Value<'static>> {
+    match value {
+        Value::Text(name) => named
             .iter()
             .find(|(candidate, _)| candidate == name)
-            .is_some_and(|(_, number)| *default == Value::Integer(*number)),
-        // An integer of any size, as few bytes as it can be.
-        (Kind::Integer(_), Value::Integer(_) | Value::BigInteger(_), _) => value
+            .map(|(_, number)| Value::Integer(*number)),
+        // As few bytes as it can be.
+        Value::Integer(_) | Value::BigInteger(_) => value
             .to_twos_complement()
-            .is_some_and(|bytes| Value::from_twos_complement(&bytes) == *default),
+            .map(|bytes| Value::from_twos_complement(&bytes).into_owned()),
+        _ => None,
+    }
+}
+
+/// A REAL as a double, of an integer too.
+fn real_of(value: &Value) -> Option<f64> {
+    match value {
+        Value::Real(real) => Some(*real),
+        Value::Integer(integer) => Some(*integer as f64),
+        _ => None,
+    }
+}
+
+/// Whether two values of the type `ty` are the same abstract value. A
+/// member of a SEQUENCE or a SET left out of one is its default (X.680
+/// 25.12), and is so the same as that default in the other; two that are
+/// left out are the same. The order of the members does not count, nor
+/// that of the items of a SET OF (X.680 27.6, 28 NOTE 1). A BIT STRING is
+/// compared without the bits past its length, and of a type with named
+/// bits without its trailing zero bits (22.7). An INTEGER is compared as
+/// the number it is, also one given by the name of a named number, and a
+/// REAL as the number it is, of which NOT-A-NUMBER is the same as itself
+/// and the zeros of two signs are not the same (X.680 21.1).
+pub fn same_abstract_value(types: &Types, ty: TypeId, a: &Value, b: &Value, depth: usize) -> bool {
+    if depth > SAME_DEPTH {
+        return false;
+    }
+
+    let same = |ty: TypeId, a: &Value, b: &Value| same_abstract_value(types, ty, a, b, depth + 1);
+
+    match (types.kind(ty), a, b) {
+        // Its one value, as of `NULL DEFAULT NULL`.
+        (Kind::Null, a, b) => matches!(a, Value::Null) && matches!(b, Value::Null),
+        (Kind::Integer(named), a, b) => match (integer_of(named, a), integer_of(named, b)) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        },
         (Kind::BitString(named), Value::Bits(a, a_bits), Value::Bits(b, b_bits)) => {
             a.len() * 8 >= *a_bits
                 && b.len() * 8 >= *b_bits
                 && clean_bits(a, *a_bits, !named.is_empty())
                     == clean_bits(b, *b_bits, !named.is_empty())
         }
-        (Kind::Real, Value::Real(a), Value::Real(b)) => a == b,
-        (Kind::Real, Value::Integer(a), Value::Real(b)) => *a as f64 == *b,
-        (_, value, default) => same_value(value, default),
-    }
-}
+        (Kind::Real, a, b) => match (real_of(a), real_of(b)) {
+            (Some(a), Some(b)) => {
+                (a.is_nan() && b.is_nan())
+                    || (a == b && a.is_sign_negative() == b.is_sign_negative())
+            }
+            _ => false,
+        },
+        (
+            Kind::Sequence(members)
+            | Kind::Set(members)
+            | Kind::External(members)
+            | Kind::CharacterString(members),
+            Value::Map(a),
+            Value::Map(b),
+        ) => {
+            let find = |map: &'_ [(Cow<'_, str>, Value<'_>)], name: &str| {
+                map.iter().position(|(other, _)| other == name)
+            };
+            // Each member given is one of the type.
+            let known = |map: &[(Cow<'_, str>, Value<'_>)]| {
+                map.iter()
+                    .all(|(name, _)| members.all().any(|member| member.name == **name))
+            };
 
-/// Whether two values are the same, of which the members of a SEQUENCE or
-/// a SET may be given in any order, at any depth.
-fn same_value(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Map(a), Value::Map(b)) => {
-            a.len() == b.len()
-                && a.iter().all(|(name, x)| {
-                    b.iter()
-                        .find(|(other, _)| other == name)
-                        .is_some_and(|(_, y)| same_value(x, y))
+            known(a)
+                && known(b)
+                && members.all().all(|member| {
+                    let x = find(a, &member.name).map(|at| &a[at].1);
+                    let y = find(b, &member.name).map(|at| &b[at].1);
+
+                    match (x, y) {
+                        (None, None) => true,
+                        (Some(x), Some(y)) => same(member.ty, x, y),
+                        (Some(given), None) | (None, Some(given)) => member
+                            .default
+                            .as_deref()
+                            .is_some_and(|default| same(member.ty, given, default)),
+                    }
                 })
         }
-        (Value::List(a), Value::List(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_value(x, y))
+        (Kind::Choice(members), Value::Choice(a, x), Value::Choice(b, y)) => {
+            a == b
+                && members
+                    .all()
+                    .find(|member| member.name == **a)
+                    .is_some_and(|member| same(member.ty, x, y))
         }
-        (Value::Choice(a, x), Value::Choice(b, y)) => a == b && same_value(x, y),
+        (Kind::SequenceOf(element), Value::List(a), Value::List(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(*element, x, y))
+        }
+        (Kind::SetOf(element), Value::List(a), Value::List(b)) => {
+            // Each item of one is matched with one of the other, the same,
+            // that is not matched yet.
+            let mut matched = alloc::vec![false; b.len()];
+
+            a.len() == b.len()
+                && a.iter().all(|x| {
+                    match (0..b.len()).find(|at| !matched[*at] && same(*element, x, &b[*at])) {
+                        Some(at) => {
+                            matched[at] = true;
+                            true
+                        }
+                        None => false,
+                    }
+                })
+        }
         _ => a == b,
     }
 }

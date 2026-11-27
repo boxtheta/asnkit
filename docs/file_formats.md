@@ -1008,13 +1008,14 @@ is always written, as no value is known to be equal to the default.
 | any | `Null` | No default, but of a `NULL`, of which it is the value, as `NULL DEFAULT NULL` has it. In a `NamedValue`, a `SequenceValue` or a list, it is the value of a `NULL`. |
 | `BOOLEAN` | `true` or `false` | The boolean. |
 | `INTEGER` | an integer, also a bignum | The integer. |
-| `REAL` | a floating point number or an integer | The number. |
-| `REAL` | `PlusInfinity` or `MinusInfinity` | Infinity, positive or negative. |
+| `REAL` | a floating point number or an integer | The number, of which `-0.0` is minus zero. |
+| `REAL` | `PlusInfinity`, `MinusInfinity` or `NotANumber` | Infinity, positive or negative, or NaN. |
 | `ENUMERATED` | `Identifier` | The item with that name, or its number if the runtime is told to give numbers. |
 | `BIT STRING` | `BinaryString` | The bits, as many as there are digits. |
 | `OCTET STRING` | `HexString` | The bytes. An odd number of digits has a `0` added. |
 | `OBJECT IDENTIFIER` | a list of integers | The object identifier of those arcs. |
 | character strings | a text string | The text. |
+| `UTCTime`, `GeneralizedTime`, `DATE`, `TIME-OF-DAY`, `DATE-TIME` | a text string | The date, the time or both that the text tells, as JER reads it (X.697 7.4.5, 40): a value of the type as it is decoded. |
 | `CHOICE` | `NamedValue` | The alternative with its name, with the value as this table says. |
 | open type | `NamedValue` with a `type` | The bytes of the encoding, in the codec, of `value` as a value of `type` (X.681 14.6), as a value of the open type is decoded: in BER and DER the encoding (X.690 8.15), in PER and UPER its complete encoding, one byte 0 if it is empty (X.691 11.2.1, 11.1), in OER the encoding (X.696 30). JER, XER and GSER have no bytes for it (X.697 41, X.693 8.5), and it is then a default of a value not known. |
 | `SEQUENCE`, `SET` | `SequenceValue` | The members it names, with their values as this table says. |
@@ -1028,7 +1029,21 @@ identifier is the list of the numbers of its arcs, with the names X.660
 gives arcs, the numbers of `name(number)` and the arcs of a value of an
 OBJECT IDENTIFIER that comes first (X.680 32.3, 32.7, 32.8), a named bit
 and a named number are what they name, and a character string in braces
-is its text (X.680 41.8). A value of an open type, `T : v`, is a
+is its text (X.680 41.8). A `REAL` in braces, `{ mantissa M, base B,
+exponent E }`, is the double of IEEE 754 nearest M x B^E (X.680 21.3),
+and `-0` minus zero (21.6 NOTE, 21.8); one beyond what a double holds is
+an `UnsupportedValue`, told as a `LimitReached`, and one held with fewer
+digits than it is written with is told so too. `{}` of a `SEQUENCE` or a
+`SET` is the value of which every member is left out (25.19, 27.8). A
+value the runtimes do not hold as its notation tells, `CONTAINING v` of
+an `OCTET STRING` or a `BIT STRING`, of which the value is an encoding,
+and a value of an `ANY`, which the runtimes hold as the bytes of an
+encoding, is an `UnsupportedValue`, told as a `NotRead`. A default of a `BIT STRING` is a
+`BinaryString` of the bits it is: those of a bstring as they are
+written, four for each digit of an hstring (X.680 22.16, 22.17), and
+those named in braces as ones at their numbers (22.15). Of a type with
+named bits, the trailing zero bits are no part of the value (22.18), so
+`'1100'B` of one is the two bits `11`. A value of an open type, `T : v`, is a
 `NamedValue` with the type `T`, a `ReferencedType` with the name of its
 module, or a `BuiltinType`, and the value `v` written as a value of `T`
 is. One it can not resolve so, as a name imported from a module that
@@ -1046,11 +1061,23 @@ by name, which the compiler no longer writes. A value of the type is
 never equal to it, so the member is always encoded, and a member that is
 not there decodes to the name.
 
-A value is the default, and is left out, when it is equal to it. A
-`BIT STRING` is compared without the bits past its length, and, if it
-has named bits, without its trailing zero bits. An `INTEGER` given
-by the name of a named number is compared as its number, and a `REAL`
-that is an integer as the number it is.
+A default of a `SEQUENCE` or a `SET` has the members of which the value
+written leaves out with a default, with that default (X.680 25.12), at
+any depth: `in In DEFAULT { x 1 }` with `In ::= SEQUENCE { x INTEGER
+DEFAULT 1, y BOOLEAN DEFAULT TRUE }` is `{ x 1, y TRUE }`. A default
+met again in itself, as `s S DEFAULT { a 1 }` in `S`, is left out there,
+as it is then that default again.
+
+A value is the default, and is left out, when it is the same abstract
+value. A member of a `SEQUENCE` or a `SET` left out of one of the two is
+its default, and is so the same as that default in the other, and two
+left out are the same; the order of the members does not count, nor
+that of the items of a `SET OF` (X.680 27.6, 28). A `BIT STRING` is
+compared without the bits past its length, and, if it has named bits,
+without its trailing zero bits (22.7). An `INTEGER` given by the name
+of a named number is compared as its number, and a `REAL` that is an
+integer as the number it is; `NOT-A-NUMBER` is the same as itself, and
+the zeros of two signs are two values (21.3).
 
 ### Constraints
 

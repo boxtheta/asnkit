@@ -1546,6 +1546,13 @@ private fun valueOfDefault(
         kind is Kind.Real && constant is Const.Real -> Value.Real(constant.value)
         kind is Kind.Real && constant is Const.Integer -> Value.Real(constant.value.toDouble())
         kind is Kind.Real && constant is Const.PlusInfinity -> Value.Real(Double.POSITIVE_INFINITY)
+        kind is Kind.Real && constant is Const.NotANumber -> Value.Real(Double.NaN)
+        // A time as the value it is decoded as, of its text as JER reads it.
+        kind is Kind.Utc && constant is Const.Text -> runCatching { utcTimeFromString(constant.value, false) }.getOrNull()
+        kind is Kind.Generalized && constant is Const.Text -> runCatching { generalizedTimeFromString(constant.value, false) }.getOrNull()
+        kind is Kind.Date && constant is Const.Text -> runCatching { Value.Date(Iso.dateFromString(constant.value)) }.getOrNull()
+        kind is Kind.TimeOfDay && constant is Const.Text -> runCatching { Value.Time(Iso.timeFromString(constant.value)) }.getOrNull()
+        kind is Kind.DateTime && constant is Const.Text -> runCatching { Value.DateTime(Iso.dateTimeFromString(constant.value)) }.getOrNull()
         kind is Kind.Real && constant is Const.MinusInfinity -> Value.Real(Double.NEGATIVE_INFINITY)
         constant is Const.Integer -> Value.Integer(constant.value)
         kind is Kind.Enumerated && (constant is Const.Identifier || constant is Const.Text) -> {
@@ -1630,28 +1637,112 @@ internal fun cleanBits(
     return data.copyOf(length) to 8 * length - Integer.numberOfTrailingZeros(data[length - 1].toInt() and 0xff)
 }
 
-/** If a value is the default of a member. */
+/** If a value is the default of a member: the same abstract value, as [sameAbstractValue] tells. */
 internal fun isDefault(
     types: Types,
     member: MemberInfo,
     value: Value,
 ): Boolean {
     val default = member.default ?: return false
-    val kind = types.kind(member.type)
+
+    return sameAbstractValue(types, member.type, value, default, 0)
+}
+
+/** How deep values are compared in one another, as deep as the codecs go. */
+private const val SAME_DEPTH = 128
+
+/**
+ * Whether two values of the type `type` are the same abstract value. A member of a SEQUENCE or a SET left out of one
+ * is its default (X.680 25.12), and is so the same as that default in the other; two that are left out are the same.
+ * The order of the members does not count, nor that of the items of a SET OF (X.680 27.6, 28 NOTE 1). A BIT STRING is
+ * compared without the bits past its length, and of a type with named bits without its trailing zero bits (22.7). An
+ * INTEGER is compared as the number it is, also one given by the name of a named number, and a REAL as the number it
+ * is, of which NOT-A-NUMBER is the same as itself and the zeros of two signs are not the same (21.3).
+ */
+internal fun sameAbstractValue(
+    types: Types,
+    type: Int,
+    a: Value,
+    b: Value,
+    depth: Int,
+): Boolean {
+    if (depth > SAME_DEPTH) return false
+
+    val kind = types.kind(type)
+    val same = { inner: Int, x: Value, y: Value -> sameAbstractValue(types, inner, x, y, depth + 1) }
 
     return when {
-        // Its one value is its default, as of `NULL DEFAULT NULL`.
-        kind is Kind.Null -> value == Value.Null
-        kind is Kind.Integer && value is Value.Text -> kind.number(value.value)?.let { Value.Integer(it) == default } ?: false
-        kind is Kind.BitString && value is Value.Bits && default is Value.Bits -> {
-            val named = kind.named.isNotEmpty()
-            val (a, aBits) = cleanBits(value.bytes, value.length, named)
-            val (b, bBits) = cleanBits(default.bytes, default.length, named)
+        // Its one value, as of `NULL DEFAULT NULL`.
+        kind is Kind.Null -> a == Value.Null && b == Value.Null
+        kind is Kind.Integer -> {
+            val number = { value: Value ->
+                when (value) {
+                    is Value.Integer -> value.value
+                    is Value.Text -> kind.number(value.value)
+                    else -> null
+                }
+            }
+            val x = number(a)
 
-            value.bytes.size * 8 >= value.length && default.bytes.size * 8 >= default.length && aBits == bBits && a.contentEquals(b)
+            x != null && x == number(b)
         }
-        kind is Kind.Real && value is Value.Real && default is Value.Real -> value.value == default.value
-        kind is Kind.Real && value is Value.Integer && default is Value.Real -> value.value.toDouble() == default.value
-        else -> value == default
+        kind is Kind.BitString && a is Value.Bits && b is Value.Bits -> {
+            val named = kind.named.isNotEmpty()
+            val (x, xBits) = cleanBits(a.bytes, a.length, named)
+            val (y, yBits) = cleanBits(b.bytes, b.length, named)
+
+            a.bytes.size * 8 >= a.length && b.bytes.size * 8 >= b.length && xBits == yBits && x.contentEquals(y)
+        }
+        kind is Kind.Real -> {
+            val real = { value: Value ->
+                when (value) {
+                    is Value.Real -> value.value
+                    is Value.Integer -> value.value.toDouble()
+                    else -> null
+                }
+            }
+            val x = real(a)
+            val y = real(b)
+
+            // As `Double.equals` has them: NaN is NaN, and -0.0 is not 0.0.
+            x != null && y != null && x.equals(y)
+        }
+        kind.mapMembers != null && a is Value.Map && b is Value.Map -> {
+            val members = kind.mapMembers!!.all
+            val names = members.map { it.name }.toSet()
+
+            names.containsAll(a.members.keys) &&
+                names.containsAll(b.members.keys) &&
+                members.all { member ->
+                    val x = a.members[member.name]
+                    val y = b.members[member.name]
+
+                    when {
+                        x == null && y == null -> true
+                        x != null && y != null -> same(member.type, x, y)
+                        else -> member.default?.let { same(member.type, x ?: y!!, it) } ?: false
+                    }
+                }
+        }
+        kind is Kind.Choice && a is Value.Choice && b is Value.Choice -> {
+            a.name == b.name && kind.members.all.firstOrNull { it.name == a.name }?.let { same(it.type, a.value, b.value) } == true
+        }
+        kind is Kind.SequenceOf && a is Value.List && b is Value.List -> {
+            a.items.size == b.items.size && a.items.zip(b.items).all { (x, y) -> same(kind.element, x, y) }
+        }
+        kind is Kind.SetOf && a is Value.List && b is Value.List -> {
+            // Each item of one is matched with one of the other, the same, that is not matched yet.
+            val matched = BooleanArray(b.items.size)
+
+            a.items.size == b.items.size &&
+                a.items.all { x ->
+                    val at = b.items.indices.firstOrNull { !matched[it] && same(kind.element, x, b.items[it]) }
+
+                    if (at != null) matched[at] = true
+
+                    at != null
+                }
+        }
+        else -> a == b
     }
 }

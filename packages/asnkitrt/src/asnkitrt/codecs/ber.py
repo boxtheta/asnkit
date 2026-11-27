@@ -36,7 +36,14 @@ from . import (
     reports_decode_errors,
     object_identifier_arcs,
 )
-from .compiler import clean_bit_string_value, enum_values_as_dict
+from .compiler import (
+    enum_values_as_dict,
+    same_bits,
+    same_choice,
+    same_items,
+    same_members,
+    same_real,
+)
 
 
 class Class(object):
@@ -988,6 +995,19 @@ class MembersType(StandardEncodeMixin, StandardDecodeMixin, Type):
     # Whether those additions have their lengths as DER has them.
     rest_is_der = False
 
+    def all_members(self):
+        """The members, with those of the additions."""
+
+        members = list(self.root_members)
+
+        for addition in self.additions or []:
+            members += addition if isinstance(addition, list) else [addition]
+
+        return members
+
+    def same(self, a, b, depth=0):
+        return same_members(self.all_members(), a, b, depth)
+
     def __init__(self, name, tag_name, tag, root_members, additions):
         super(MembersType, self).__init__(name, tag_name, tag, Encoding.CONSTRUCTED)
         self.root_members = root_members
@@ -1245,6 +1265,9 @@ class MembersType(StandardEncodeMixin, StandardDecodeMixin, Type):
 class ArrayType(StandardEncodeMixin, StandardDecodeMixin, Type):
     indefinite_allowed = True
 
+    def same(self, a, b, depth=0):
+        return same_items(self.element_type, a, b, depth, True)
+
     def __init__(self, name, tag_name, tag, element_type):
         super(ArrayType, self).__init__(name, tag_name, tag, Encoding.CONSTRUCTED)
         self.element_type = element_type
@@ -1322,6 +1345,9 @@ class Integer(NamedNumbersMixin, StandardEncodeMixin, StandardDecodeMixin, Type)
 
 
 class Real(StandardEncodeMixin, StandardDecodeMixin, Type):
+    def same(self, a, b, depth=0):
+        return same_real(a, b)
+
     def __init__(self, name):
         super(Real, self).__init__(name, "REAL", Tag.REAL)
 
@@ -1339,9 +1365,8 @@ class Null(StandardDecodeMixin, Type):
     def __init__(self, name):
         super(Null, self).__init__(name, "NULL", Tag.NULL)
 
-    # Its one value is its default, if it has one.
-    def is_default(self, value):
-        return self.has_known_default()
+    def same(self, a, b, depth=0):
+        return a is None and b is None
 
     def encode(self, _, encoded, values=None):
         encoded.extend(self.tag)
@@ -1362,14 +1387,8 @@ class BitString(StandardEncodeMixin, PrimitiveOrConstructedType):
         super(BitString, self).__init__(name, "BIT STRING", Tag.BIT_STRING, self)
         self.has_named_bits = has_named_bits
 
-    def is_default(self, value):
-        if not self.has_known_default():
-            return False
-
-        clean_value = clean_bit_string_value(value, self.has_named_bits)
-        clean_default = clean_bit_string_value(self.default, self.has_named_bits)
-
-        return clean_value == clean_default
+    def same(self, a, b, depth=0):
+        return same_bits(a, b, self.has_named_bits)
 
     def encode_content(self, data, values=None):
         number_of_bytes, number_of_rest_bits = divmod(data[1], 8)
@@ -1536,11 +1555,17 @@ class Set(MembersType):
 
 
 class SetOf(ArrayType):
+    def same(self, a, b, depth=0):
+        return same_items(self.element_type, a, b, depth, False)
+
     def __init__(self, name, element_type):
         super(SetOf, self).__init__(name, "SET OF", Tag.SET, element_type)
 
 
 class Choice(Type):
+    def same(self, a, b, depth=0):
+        return same_choice(self.name_to_member.get, a, b, depth)
+
     def __init__(self, name, root_members, additions):
         super(Choice, self).__init__(name, "CHOICE", None)
         members = root_members
@@ -1871,6 +1896,9 @@ class ExplicitTag(StandardEncodeMixin, StandardDecodeMixin, Type):
     # Whether anything is taken after what is tagged.
     lenient = False
 
+    def same(self, a, b, depth=0):
+        return self.inner.same(a, b, depth)
+
     def __init__(self, name, inner):
         super(ExplicitTag, self).__init__(name, "ExplicitTag", None)
         self.inner = inner
@@ -1934,6 +1962,9 @@ class ExplicitTag(StandardEncodeMixin, StandardDecodeMixin, Type):
 
 
 class Recursive(compiler.Recursive, Type):
+    def same(self, a, b, depth=0):
+        return self.inner.same(a, b, depth)
+
     def __init__(self, name, type_name, module_name):
         super(Recursive, self).__init__(name, "RECURSIVE", None)
         self.type_name = type_name

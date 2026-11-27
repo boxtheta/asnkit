@@ -6,13 +6,17 @@
 """Base Compiler class used by all codecs."""
 
 import binascii
+import datetime
+import math
 import sys
+import time
 from copy import copy, deepcopy
 from operator import attrgetter
 from typing import Any
 
 
 from ..errors import CompileError, Error
+from . import generalized_time_to_datetime, utc_time_to_datetime
 from ..constants import EXTENSION_MARKER, CString, TypedValue, ValueRange
 
 
@@ -230,6 +234,127 @@ def rstrip_bit_string_zeros(data):
         number_of_bits = 8 * len(data) - lowest_set_bit(data[-1])
 
     return (data, number_of_bits)
+
+
+# How deep values are compared in one another, as deep as the codecs go.
+SAME_DEPTH = 128
+
+# The value of a time of its text, as JER reads it.
+TIME_OF_TEXT = {
+    "UTCTime": utc_time_to_datetime,
+    "GeneralizedTime": generalized_time_to_datetime,
+    "DATE": lambda text: datetime.date(*time.strptime(text, "%Y-%m-%d")[:3]),
+    "TIME-OF-DAY": lambda text: datetime.time(*time.strptime(text, "%H:%M:%S")[3:6]),
+    "DATE-TIME": lambda text: datetime.datetime(
+        *time.strptime(text, "%Y-%m-%dT%H:%M:%S")[:6]
+    ),
+}
+
+
+def same_members(members, a, b, depth):
+    """Whether two values of a SEQUENCE or a SET of the members `members`
+    are the same abstract value. A member left out of one is its default
+    (X.680 25.12), and is so the same as that default in the other; two
+    left out are the same. The order of the members does not count.
+
+    """
+
+    if depth > SAME_DEPTH or not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+
+    names = {member.name for member in members}
+
+    if not set(a) <= names or not set(b) <= names:
+        return False
+
+    for member in members:
+        if member.name in a and member.name in b:
+            if not member.same(a[member.name], b[member.name], depth + 1):
+                return False
+        elif member.name in a or member.name in b:
+            given = a[member.name] if member.name in a else b[member.name]
+
+            if not member.has_known_default() or not member.same(
+                given, member.default, depth + 1
+            ):
+                return False
+
+    return True
+
+
+def same_items(element, a, b, depth, ordered):
+    """Whether two values of a SEQUENCE OF or, not `ordered`, of a SET OF,
+    of which the order of the items does not count (X.680 28 NOTE 1), are
+    the same abstract value.
+
+    """
+
+    if depth > SAME_DEPTH or not isinstance(a, list) or not isinstance(b, list):
+        return False
+
+    if len(a) != len(b):
+        return False
+
+    if ordered:
+        return all(element.same(x, y, depth + 1) for x, y in zip(a, b))
+
+    matched = [False] * len(b)
+
+    for x in a:
+        for at, y in enumerate(b):
+            if not matched[at] and element.same(x, y, depth + 1):
+                matched[at] = True
+                break
+        else:
+            return False
+
+    return True
+
+
+def same_choice(member_named, a, b, depth):
+    """Whether two values of a CHOICE are the same abstract value: of the
+    same alternative, of which the values are."""
+
+    if depth > SAME_DEPTH or not isinstance(a, tuple) or not isinstance(b, tuple):
+        return False
+
+    if len(a) != 2 or len(b) != 2 or a[0] != b[0]:
+        return False
+
+    member = member_named(a[0])
+
+    return member is not None and member.same(a[1], b[1], depth + 1)
+
+
+def same_real(a, b):
+    """Whether two values of a REAL are the same: NOT-A-NUMBER is the same
+    as itself, and the zeros of two signs are two values (X.680 21.3)."""
+
+    if isinstance(a, bool) or isinstance(b, bool):
+        return False
+
+    if not isinstance(a, (int, float)) or not isinstance(b, (int, float)):
+        return bool(a == b)
+
+    a, b = float(a), float(b)
+
+    if math.isnan(a) or math.isnan(b):
+        return math.isnan(a) and math.isnan(b)
+
+    return a == b and math.copysign(1, a) == math.copysign(1, b)
+
+
+def same_bits(a, b, has_named_bits):
+    """Whether two values of a BIT STRING are the same, without the bits
+    past their lengths and, with named bits, their trailing zero bits
+    (X.680 22.7)."""
+
+    try:
+        return clean_bit_string_value(a, has_named_bits) == clean_bit_string_value(
+            b, has_named_bits
+        )
+    except (TypeError, IndexError, ValueError):
+        return False
 
 
 def clean_bit_string_value(value, has_named_bits):
@@ -747,7 +872,10 @@ class Compiler(object):
     def object_identifiers_of_default(self, default, resolved, module_name):
         """The OBJECT IDENTIFIERs in `default`, a value of the type
         `resolved`, as the text of their arcs: one given in braces, as `{ 1
-        2 3 }`, is a list of its arcs in a compiled specification.
+        2 3 }`, is a list of its arcs in a compiled specification. A REAL
+        is a float, as it is decoded: PLUS-INFINITY, MINUS-INFINITY and
+        NOT-A-NUMBER the infinities and the NaN, and an integer the float it
+        is.
 
         """
 
@@ -782,11 +910,34 @@ class Compiler(object):
                 and all(type(arc) is int and arc >= 0 for arc in default)
             ):
                 return ".".join(str(arc) for arc in default)
-        elif type_name in ["SEQUENCE", "SET", "CHARACTER STRING"] and isinstance(
-            default, dict
-        ):
+        elif type_name in TIME_OF_TEXT and isinstance(default, str):
+            # A time as the value it is decoded as, of its text as JER
+            # reads it.
+            try:
+                return TIME_OF_TEXT[type_name](default)
+            except ValueError:
+                return default
+        elif type_name == "REAL":
+            specials = {
+                "PLUS-INFINITY": float("inf"),
+                "MINUS-INFINITY": float("-inf"),
+                "NOT-A-NUMBER": float("nan"),
+            }
+
+            if isinstance(default, str) and default in specials:
+                return specials[default]
+            elif type(default) is int:
+                return float(default)
+        elif type_name in [
+            "SEQUENCE",
+            "SET",
+            "CHARACTER STRING",
+            "EXTERNAL",
+        ] and isinstance(default, dict):
             if type_name == "CHARACTER STRING":
                 resolved = character_string_type_descriptor()
+            elif type_name == "EXTERNAL":
+                resolved = self.external_type_descriptor()
 
             members = members_of(resolved)
 
@@ -899,46 +1050,42 @@ class Compiler(object):
             member["default"] = default
 
     def pre_process_default_value_bit_string(self, member, resolved_member):
+        """The bits of a default of a BIT STRING, as bytes and how many bits
+        they are. A bstring is the bits as written and an hstring four bits
+        for each digit (X.680 22.16, 22.17), and the bits named in braces
+        are ones at their numbers (22.15). Of a type with named bits, the
+        trailing zero bits are no part of the value (22.18, 22.7).
+
+        """
+
         default = member["default"]
 
         if isinstance(default, tuple):
             # Already pre-processed.
             return
 
+        named_bits = dict(resolved_member.get("named-bits", []))
+
         if isinstance(default, list):
-            named_bits = dict(resolved_member["named-bits"])
-            reversed_mask = 0
+            numbers = [int(named_bits[name]) for name in default]
+            bits = ["0"] * (max(numbers) + 1 if numbers else 0)
 
-            for name in default:
-                reversed_mask |= 1 << int(named_bits[name])
+            for number in numbers:
+                bits[number] = "1"
 
-            mask = int(bin(reversed_mask)[2:][::-1], 2)
-            number_of_bits = reversed_mask.bit_length()
+            text = "".join(bits)
         elif default.startswith("0x"):
-            if len(default) % 2 == 1:
-                default += "0"
-
-            default = "01" + default[2:]
-            mask = int(default, 16)
-            mask >>= lowest_set_bit(mask)
-            number_of_bits = mask.bit_length() - 1
-            mask ^= 1 << number_of_bits
-        elif default == "0b":
-            number_of_bits = 0
+            text = "".join("{:04b}".format(int(digit, 16)) for digit in default[2:])
         else:
-            mask = int(default, 2)
-            mask >>= lowest_set_bit(mask)
-            number_of_bits = len(default) - 2
+            text = default[2:]
 
-        if number_of_bits > 0:
-            # The bits first in as many bytes as needed.
-            encoded_mask = (mask << (-number_of_bits % 8)).to_bytes(
-                (number_of_bits + 7) // 8, "big"
-            )
-        else:
-            encoded_mask = b""
+        if named_bits:
+            text = text.rstrip("0")
 
-        member["default"] = (encoded_mask, number_of_bits)
+        padded = text + "0" * (-len(text) % 8)
+        encoded = bytes(int(padded[at : at + 8], 2) for at in range(0, len(padded), 8))
+
+        member["default"] = (encoded, len(text))
 
     def pre_process_default_value_octet_string(self, member):
         default = member["default"]

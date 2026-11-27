@@ -31,6 +31,8 @@ v CHARACTER STRING ::= { identification syntax : o, string-value '00'H }
 s IA5String ::= \"b\"
 B ::= BIT STRING { f(0), g(1) }
 b B ::= { g }
+rb REAL ::= { mantissa 5, base 2, exponent -1 }
+mz REAL ::= -0
 ";
 
 fn module(member: &str) -> Input {
@@ -132,6 +134,49 @@ fn a_default_is_written_as_the_value_in_place_is() {
             "a SEQUENCE { o OCTET STRING } DEFAULT { o '1'H }",
             "a SEQUENCE { o OCTET STRING } DEFAULT { o '10'H }",
         ),
+        // M x B^E (X.680 21.3), a double as a real number is.
+        (
+            "a REAL DEFAULT { mantissa 3, base 2, exponent -1 }",
+            "a REAL DEFAULT 1.5",
+        ),
+        (
+            "a REAL DEFAULT { mantissa 15, base 10, exponent -1 }",
+            "a REAL DEFAULT 1.5",
+        ),
+        (
+            "a REAL DEFAULT { mantissa -3, base 2, exponent 2 }",
+            "a REAL DEFAULT -12.0",
+        ),
+        ("a REAL DEFAULT rb", "a REAL DEFAULT 2.5"),
+        // Minus zero (X.680 21.6 NOTE, 21.8).
+        ("a REAL DEFAULT -0", "a REAL DEFAULT -0.0"),
+        ("a REAL DEFAULT mz", "a REAL DEFAULT -0.0"),
+        // A member left out is its default (X.680 25.12), and {} has them
+        // all left out (25.19).
+        (
+            "a SEQUENCE { x INTEGER DEFAULT 1, y BOOLEAN DEFAULT TRUE } DEFAULT { x 2 }",
+            "a SEQUENCE { x INTEGER DEFAULT 1, y BOOLEAN DEFAULT TRUE } DEFAULT { x 2, y TRUE }",
+        ),
+        (
+            "a SET { x INTEGER DEFAULT 1 } DEFAULT {}",
+            "a SET { x INTEGER DEFAULT 1 } DEFAULT { x 1 }",
+        ),
+        (
+            "a SEQUENCE OF SEQUENCE { x INTEGER DEFAULT 1 } DEFAULT { {}, { x 2 } }",
+            "a SEQUENCE OF SEQUENCE { x INTEGER DEFAULT 1 } DEFAULT { { x 1 }, { x 2 } }",
+        ),
+        (
+            "a CHOICE { s SEQUENCE { x INTEGER DEFAULT 1 } } DEFAULT s : {}",
+            "a CHOICE { s SEQUENCE { x INTEGER DEFAULT 1 } } DEFAULT s : { x 1 }",
+        ),
+        // Bits as written (X.680 22.16, 22.17), of named bits without the
+        // trailing zeros (22.18).
+        ("a BIT STRING DEFAULT 'C'H", "a BIT STRING DEFAULT '1100'B"),
+        (
+            "a BIT STRING DEFAULT '00'H",
+            "a BIT STRING DEFAULT '00000000'B",
+        ),
+        ("a B DEFAULT '0100'B", "a B DEFAULT '01'B"),
     ] {
         let written =
             compile(&module(by_reference)).unwrap_or_else(|e| panic!("{by_reference}: {e}"));
@@ -150,6 +195,22 @@ fn a_default_that_can_not_be_resolved_is_told_and_not_used() {
         ),
         (
             "a SEQUENCE { o OBJECT IDENTIFIER } DEFAULT { o { gone 1 } }",
+            "'gone' is imported from module 'Elsewhere', which is not given",
+        ),
+        (
+            "a OCTET STRING (CONTAINING INTEGER) DEFAULT CONTAINING 5",
+            "it is a value of OCTET STRING the compiler does not read, as CONTAINING v",
+        ),
+        (
+            "a BIT STRING (CONTAINING BOOLEAN) DEFAULT CONTAINING TRUE",
+            "it is a value of BIT STRING the compiler does not read, as CONTAINING v",
+        ),
+        (
+            "a ANY DEFAULT 5",
+            "it is a value of ANY, which the runtimes hold as the bytes of an encoding",
+        ),
+        (
+            "a SEQUENCE { x INTEGER DEFAULT gone } DEFAULT {}",
             "'gone' is imported from module 'Elsewhere', which is not given",
         ),
     ] {
@@ -251,4 +312,47 @@ fn defaults_of_values_of_open_types_are_used() {
         spec.encode("RSASSA-PSS-params", &expected).unwrap(),
         [0x30, 0x00]
     );
+}
+
+/// A REAL in braces that a double does not hold, beyond its range, meets a
+/// limit of asnkit, and one that it holds with fewer digits is told and
+/// held as that double, as a real number written so is.
+#[test]
+fn a_real_in_braces_beyond_a_double_is_told() {
+    use asnkit_compiler::LIMIT_REACHED;
+
+    for (member, why) in [
+        (
+            "a REAL DEFAULT { mantissa 1, base 10, exponent 400 }",
+            "meets a limit of the compiler: it is a REAL of no finite double of IEEE 754",
+        ),
+        (
+            "a REAL DEFAULT { mantissa 1, base 2, exponent -1080 }",
+            "meets a limit of the compiler: it is a REAL of a double of IEEE 754 nearest it \
+             that is zero, and it is not",
+        ),
+        (
+            "a REAL DEFAULT { mantissa 9007199254740993, base 2, exponent 0 }",
+            "has a REAL that is held as 9.007199254740992e15, the double of IEEE 754 nearest it",
+        ),
+    ] {
+        let text = format!(
+            "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nS ::= SEQUENCE {{ m INTEGER, {member} }}\nEND\n"
+        );
+        let compiled =
+            compile_to_asni_with_warnings(&Input::String(text), &CompileOptions::default())
+                .unwrap_or_else(|e| panic!("{member}: {e}"));
+
+        assert!(
+            compiled
+                .warnings
+                .iter()
+                .any(|warning| warning.kind == LIMIT_REACHED
+                    && warning
+                        .message
+                        .starts_with(&format!("The default of 'S.a' in module 'M' {why}"))),
+            "{member}: {:?}",
+            compiled.warnings
+        );
+    }
 }

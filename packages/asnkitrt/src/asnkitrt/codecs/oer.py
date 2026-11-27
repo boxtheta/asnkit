@@ -48,6 +48,11 @@ from .compiler import (
     fixes_identification,
     hull,
     predefined_string,
+    same_bits,
+    same_choice,
+    same_items,
+    same_members,
+    same_real,
 )
 
 
@@ -474,6 +479,14 @@ class KnownMultiplierStringType(StringType):
 
 
 class MembersType(Type):
+    def all_members(self):
+        """The members, with those of the additions."""
+
+        return list(self.root_members) + list(self.additions or [])
+
+    def same(self, a, b, depth=0):
+        return same_members(self.all_members(), a, b, depth)
+
     def __init__(self, name, type_name, tag, root_members, additions):
         super(MembersType, self).__init__(name, type_name, tag)
         self.root_members = root_members
@@ -665,6 +678,9 @@ class MembersType(Type):
 
 
 class ArrayType(Type):
+    def same(self, a, b, depth=0):
+        return same_items(self.element_type, a, b, depth, True)
+
     def __init__(self, name, type_name, tag, element_type):
         super(ArrayType, self).__init__(name, type_name, tag)
         self.element_type = element_type
@@ -771,6 +787,9 @@ class Integer(NamedNumbersMixin, Type):
 
 
 class Real(Type):
+    def same(self, a, b, depth=0):
+        return same_real(a, b)
+
     def __init__(self, name, with_components):
         super(Real, self).__init__(name, "REAL", Tag.REAL)
 
@@ -874,6 +893,9 @@ class Real(Type):
 
 
 class Null(Type):
+    def same(self, a, b, depth=0):
+        return a is None and b is None
+
     def __init__(self, name):
         super(Null, self).__init__(name, "NULL", Tag.NULL)
 
@@ -885,6 +907,9 @@ class Null(Type):
 
 
 class BitString(Type):
+    def same(self, a, b, depth=0):
+        return same_bits(a, b, self.named_bits is not None)
+
     def __init__(self, name, named_bits, minimum, maximum, has_extension_marker):
         super(BitString, self).__init__(name, "BIT STRING", Tag.BIT_STRING)
         self.named_bits = named_bits
@@ -1102,11 +1127,20 @@ class Set(MembersType):
 
 
 class SetOf(ArrayType):
+    def same(self, a, b, depth=0):
+        return same_items(self.element_type, a, b, depth, False)
+
     def __init__(self, name, element_type):
         super(SetOf, self).__init__(name, "SET OF", Tag.SET, element_type)
 
 
 class Choice(Type):
+    def member_named(self, name):
+        return self.name_to_root_member.get(name) or self.name_to_addition.get(name)
+
+    def same(self, a, b, depth=0):
+        return same_choice(self.member_named, a, b, depth)
+
     def __init__(self, name, root_members, additions):
         super(Choice, self).__init__(name, "CHOICE", None)
         self.root_members = root_members
@@ -1602,6 +1636,9 @@ def outer_tag(member, value):
 
 
 class Recursive(compiler.Recursive, Type):
+    def same(self, a, b, depth=0):
+        return self.inner.same(a, b, depth)
+
     def __init__(self, name, type_name, module_name):
         super(Recursive, self).__init__(name, "RECURSIVE", None)
         self.type_name = type_name

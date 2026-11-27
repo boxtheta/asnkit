@@ -244,6 +244,600 @@
    "why": "h without parameters is not its default, and is written: [0] EXPLICIT, A0 05 { 30 03 { 06 01 2A } }, after m: 30 0A { 02 01 01, A0 05 { ... } }.",
    "ber": "300a020101a005300306012a",
    "der": "300a020101a005300306012a"
+  },
+  {
+   "type": "Bits",
+   "value": {
+    "m": 1
+   },
+   "decoded": {
+    "m": 1,
+    "p1": {
+     "$bits": [
+      "c0",
+      4
+     ]
+    },
+    "p4": {
+     "$bits": [
+      "c0",
+      4
+     ]
+    },
+    "p5": {
+     "$bits": [
+      "c0",
+      2
+     ]
+    },
+    "q": {
+     "$bits": [
+      "a0",
+      4
+     ]
+    },
+    "z": {
+     "$bits": [
+      "00",
+      8
+     ]
+    }
+   },
+   "why": "{ m 1 }, every BIT STRING left out. p1 '1100'B is the four bits 1100 as written, p4 'C'H the four bits of its digit, 1100 (X.680 22.16, 22.17), q the four bits 1010 of v1, and z '00'H eight zero bits. p5 '1100'B is of a type with named bits, of which the trailing zeros are no part of the value: the two bits 11, a and b (22.18, 22.7). BER and DER: 30 03 { 80 01 01 }. UPER: the five presence bits 00000, then m as a length and its octet, and 3 bits of padding: 00000000 00001000 00001000. PER: 00000 and 3 bits of padding, then 01 01. OER: the five bits in an octet, then 01 01 (X.691 19.2, X.696 16.2.3).",
+   "ber": "3003800101",
+   "der": "3003800101",
+   "uper": "000808",
+   "per": "000101",
+   "oer": "000101",
+   "jer": "{\"m\":1}",
+   "xer": "<Bits><m>1</m></Bits>"
+  },
+  {
+   "type": "Bits",
+   "value": {
+    "m": 1,
+    "p1": {
+     "$bits": [
+      "c0",
+      4
+     ]
+    },
+    "p4": {
+     "$bits": [
+      "c0",
+      4
+     ]
+    },
+    "p5": {
+     "$bits": [
+      "c0",
+      4
+     ]
+    },
+    "q": {
+     "$bits": [
+      "a0",
+      4
+     ]
+    },
+    "z": {
+     "$bits": [
+      "00",
+      8
+     ]
+    }
+   },
+   "decoded": {
+    "m": 1,
+    "p1": {
+     "$bits": [
+      "c0",
+      4
+     ]
+    },
+    "p4": {
+     "$bits": [
+      "c0",
+      4
+     ]
+    },
+    "p5": {
+     "$bits": [
+      "c0",
+      2
+     ]
+    },
+    "q": {
+     "$bits": [
+      "a0",
+      4
+     ]
+    },
+    "z": {
+     "$bits": [
+      "00",
+      8
+     ]
+    }
+   },
+   "why": "Each given equal to its default, which BER, DER, PER, UPER and OER leave out (X.690 11.5, X.691 19.5, X.696 16.3): p5 '1100'B is equal to its default, as trailing zero bits are not significant with named bits (X.680 22.7). OER leaves p5 out too, as the other codecs do.",
+   "ber": "3003800101",
+   "der": "3003800101",
+   "uper": "000808",
+   "per": "000101",
+   "oer": "000101"
+  },
+  {
+   "type": "Bits",
+   "value": {
+    "m": 1,
+    "p1": {
+     "$bits": [
+      "30",
+      4
+     ]
+    }
+   },
+   "decoded": {
+    "m": 1,
+    "p1": {
+     "$bits": [
+      "30",
+      4
+     ]
+    },
+    "p4": {
+     "$bits": [
+      "c0",
+      4
+     ]
+    },
+    "p5": {
+     "$bits": [
+      "c0",
+      2
+     ]
+    },
+    "q": {
+     "$bits": [
+      "a0",
+      4
+     ]
+    },
+    "z": {
+     "$bits": [
+      "00",
+      8
+     ]
+    }
+   },
+   "why": "p1 '0011'B is not its default, '1100'B, and is written: [1] IMPLICIT BIT STRING of 4 unused bits and 0011 0000, 81 02 04 30 (X.690 8.6).",
+   "ber": "300780010181020430",
+   "der": "300780010181020430"
+  },
+  {
+   "type": "Bits",
+   "value": {
+    "m": 1,
+    "z": {
+     "$bits": [
+      "",
+      0
+     ]
+    }
+   },
+   "decoded": {
+    "m": 1,
+    "p1": {
+     "$bits": [
+      "c0",
+      4
+     ]
+    },
+    "p4": {
+     "$bits": [
+      "c0",
+      4
+     ]
+    },
+    "p5": {
+     "$bits": [
+      "c0",
+      2
+     ]
+    },
+    "q": {
+     "$bits": [
+      "a0",
+      4
+     ]
+    },
+    "z": {
+     "$bits": [
+      "",
+      0
+     ]
+    }
+   },
+   "why": "z of no bits is not its default, eight zero bits, as its type has no named bits: [5] IMPLICIT BIT STRING, 85 01 00 (X.690 8.6.2.3).",
+   "ber": "3006800101850100",
+   "der": "3006800101850100"
+  },
+  {
+   "type": "Nested",
+   "value": {
+    "m": 1
+   },
+   "decoded": {
+    "m": 1,
+    "in": {
+     "x": 1,
+     "y": true
+    },
+    "ins": [
+     {
+      "x": 2,
+      "y": true
+     },
+     {
+      "x": 1,
+      "y": false
+     }
+    ]
+   },
+   "why": "{ m 1 }, in and ins left out, which decode to their defaults with the defaults of their members filled in (X.680 25.12): in is { x 1, y TRUE } and ins { { x 2, y TRUE }, { x 1, y FALSE } }. BER and DER: 30 03 { 80 01 01 }. UPER: the presence bits 00, then m: 00 00000001 00000001 and 6 bits of padding. PER: 00 and 6 bits of padding, 01 01. OER: 00, 01 01 (X.691 19.2, X.696 16.2.3).",
+   "ber": "3003800101",
+   "der": "3003800101",
+   "uper": "004040",
+   "per": "000101",
+   "oer": "000101",
+   "jer": "{\"m\":1}",
+   "xer": "<Nested><m>1</m></Nested>"
+  },
+  {
+   "type": "Nested",
+   "value": {
+    "m": 1,
+    "in": {
+     "x": 1
+    },
+    "ins": [
+     {
+      "y": false
+     },
+     {
+      "x": 2
+     }
+    ]
+   },
+   "decoded": {
+    "m": 1,
+    "in": {
+     "x": 1,
+     "y": true
+    },
+    "ins": [
+     {
+      "x": 2,
+      "y": true
+     },
+     {
+      "x": 1,
+      "y": false
+     }
+    ]
+   },
+   "why": "in as { x 1 } and ins with its items in another order, each without the members equal to their defaults: the same abstract values as the defaults, which are left out (X.690 11.5, X.691 19.5, X.696 16.3).",
+   "ber": "3003800101",
+   "der": "3003800101",
+   "uper": "004040",
+   "per": "000101",
+   "oer": "000101"
+  },
+  {
+   "type": "Nested",
+   "value": {
+    "m": 1,
+    "in": {},
+    "ins": [
+     {
+      "x": 1,
+      "y": false
+     },
+     {
+      "x": 2,
+      "y": true
+     }
+    ]
+   },
+   "decoded": {
+    "m": 1,
+    "in": {
+     "x": 1,
+     "y": true
+    },
+    "ins": [
+     {
+      "x": 2,
+      "y": true
+     },
+     {
+      "x": 1,
+      "y": false
+     }
+    ]
+   },
+   "why": "in as {} and ins with every member given: the defaults again.",
+   "ber": "3003800101",
+   "der": "3003800101",
+   "uper": "004040",
+   "per": "000101",
+   "oer": "000101"
+  },
+  {
+   "type": "Nested",
+   "value": {
+    "m": 1,
+    "in": {
+     "x": 1,
+     "y": true
+    }
+   },
+   "decoded": {
+    "m": 1,
+    "in": {
+     "x": 1,
+     "y": true
+    },
+    "ins": [
+     {
+      "x": 2,
+      "y": true
+     },
+     {
+      "x": 1,
+      "y": false
+     }
+    ]
+   },
+   "why": "in with every member given, its default.",
+   "ber": "3003800101",
+   "der": "3003800101",
+   "uper": "004040",
+   "per": "000101",
+   "oer": "000101"
+  },
+  {
+   "type": "Nested",
+   "value": {
+    "m": 1,
+    "in": {
+     "x": 2
+    }
+   },
+   "decoded": {
+    "m": 1,
+    "in": {
+     "x": 2,
+     "y": true
+    },
+    "ins": [
+     {
+      "x": 2,
+      "y": true
+     },
+     {
+      "x": 1,
+      "y": false
+     }
+    ]
+   },
+   "why": "in { x 2 } is not its default, and is written: [1] IMPLICIT SEQUENCE { [0] IMPLICIT INTEGER 2 }, A1 03 { 80 01 02 }, of which y is left out as its default.",
+   "ber": "3008800101a103800102",
+   "der": "3008800101a103800102"
+  },
+  {
+   "type": "Kinds",
+   "value": {
+    "m": 1
+   },
+   "decoded": {
+    "m": 1,
+    "r1": 1.5,
+    "r2": 1.5,
+    "r3": {
+     "$float": "-0.0"
+    },
+    "r4": {
+     "$float": "nan"
+    },
+    "r5": {
+     "$float": "inf"
+    },
+    "r6": 3.0,
+    "s1": {
+     "x": 1,
+     "y": true
+    },
+    "s2": [
+     {
+      "x": 1,
+      "y": true
+     }
+    ],
+    "l1": [],
+    "t1": {
+     "$datetime": "2020-01-02T03:04:05+00:00"
+    },
+    "t2": {
+     "$date": "2020-01-02"
+    },
+    "x1": {
+     "direct-reference": "1.2",
+     "encoding": {
+      "$choice": [
+       "octet-aligned",
+       {
+        "$bytes": "00"
+       }
+      ]
+     }
+    }
+   },
+   "why": "{ m 1 }, every other member left out, which decodes to its default as the value it is: r1 is 3 x 2^-1 and r2 15 x 10^-1, 1.5 each (X.680 21.3, 21.6), r3 -0 minus zero (21.6 NOTE, 21.8), r4 NOT-A-NUMBER, r5 PLUS-INFINITY, r6 3 the REAL 3, s1 {} the value of In of which both members are their defaults (25.12, 25.19), s2 the one item {} so too, l1 no items, t1 and t2 the time and the date of their text, and x1 an EXTERNAL of the object identifier 1.2. BER and DER: 30 03 { 80 01 01 }. UPER: the twelve presence bits 0, then m as a length and its octet, 00000001 00000001, and 4 bits of padding: 00 00 10 10. PER: the twelve bits and 4 bits of padding, 00 00, then 01 01. OER: the twelve bits in two octets, 00 00, then 01 01 (X.691 19.2, X.696 16.2.3).",
+   "ber": "3003800101",
+   "der": "3003800101",
+   "uper": "00001010",
+   "per": "00000101",
+   "oer": "00000101",
+   "jer": "{\"m\":1}",
+   "xer": "<Kinds><m>1</m></Kinds>"
+  },
+  {
+   "type": "Kinds",
+   "value": {
+    "m": 1,
+    "r1": 1.5,
+    "r2": 1.5,
+    "r3": {
+     "$float": "-0.0"
+    },
+    "r4": {
+     "$float": "nan"
+    },
+    "r5": {
+     "$float": "inf"
+    },
+    "r6": 3.0,
+    "s1": {
+     "x": 1,
+     "y": true
+    },
+    "s2": [
+     {
+      "x": 1,
+      "y": true
+     }
+    ],
+    "l1": [],
+    "t1": {
+     "$datetime": "2020-01-02T03:04:05+00:00"
+    },
+    "t2": {
+     "$date": "2020-01-02"
+    },
+    "x1": {
+     "direct-reference": "1.2",
+     "encoding": {
+      "$choice": [
+       "octet-aligned",
+       {
+        "$bytes": "00"
+       }
+      ]
+     }
+    }
+   },
+   "decoded": {
+    "m": 1,
+    "r1": 1.5,
+    "r2": 1.5,
+    "r3": {
+     "$float": "-0.0"
+    },
+    "r4": {
+     "$float": "nan"
+    },
+    "r5": {
+     "$float": "inf"
+    },
+    "r6": 3.0,
+    "s1": {
+     "x": 1,
+     "y": true
+    },
+    "s2": [
+     {
+      "x": 1,
+      "y": true
+     }
+    ],
+    "l1": [],
+    "t1": {
+     "$datetime": "2020-01-02T03:04:05+00:00"
+    },
+    "t2": {
+     "$date": "2020-01-02"
+    },
+    "x1": {
+     "direct-reference": "1.2",
+     "encoding": {
+      "$choice": [
+       "octet-aligned",
+       {
+        "$bytes": "00"
+       }
+      ]
+     }
+    }
+   },
+   "why": "Each member given as its default, which is left out (X.690 11.5, X.691 19.5, X.696 16.3): NOT-A-NUMBER is the same as itself.",
+   "ber": "3003800101",
+   "der": "3003800101",
+   "uper": "00001010",
+   "per": "00000101",
+   "oer": "00000101"
+  },
+  {
+   "type": "Kinds",
+   "value": {
+    "m": 1,
+    "r3": 0.0
+   },
+   "decoded": {
+    "m": 1,
+    "r1": 1.5,
+    "r2": 1.5,
+    "r3": 0.0,
+    "r4": {
+     "$float": "nan"
+    },
+    "r5": {
+     "$float": "inf"
+    },
+    "r6": 3.0,
+    "s1": {
+     "x": 1,
+     "y": true
+    },
+    "s2": [
+     {
+      "x": 1,
+      "y": true
+     }
+    ],
+    "l1": [],
+    "t1": {
+     "$datetime": "2020-01-02T03:04:05+00:00"
+    },
+    "t2": {
+     "$date": "2020-01-02"
+    },
+    "x1": {
+     "direct-reference": "1.2",
+     "encoding": {
+      "$choice": [
+       "octet-aligned",
+       {
+        "$bytes": "00"
+       }
+      ]
+     }
+    }
+   },
+   "why": "r3 plus zero is not its default, minus zero, which is another value (X.680 21.3 NOTE): [3] IMPLICIT REAL of no contents octets, 83 00 (X.690 8.5.2).",
+   "ber": "30058001018300",
+   "der": "30058001018300"
   }
  ],
  "decodes": [
@@ -273,6 +867,29 @@
     }
    },
    "why": "h given equal to its default, A0 07 { 30 05 { 06 01 2A, 05 00 } }, which BER takes and DER does not."
+  },
+  {
+   "codec": "ber",
+   "type": "Nested",
+   "encoded": "300b800101a1068001018101ff",
+   "value": {
+    "m": 1,
+    "in": {
+     "x": 1,
+     "y": true
+    },
+    "ins": [
+     {
+      "x": 2,
+      "y": true
+     },
+     {
+      "x": 1,
+      "y": false
+     }
+    ]
+   },
+   "why": "in given as { x 1, y TRUE }, its default, with both members written: A1 06 { 80 01 01, 81 01 FF }, which BER takes and DER does not."
   }
  ],
  "errors": [
@@ -281,6 +898,12 @@
    "type": "Open",
    "encoded": "300c020101a007300506012a0500",
    "why": "DER leaves out a member equal to its default (X.690 11.5)."
+  },
+  {
+   "codec": "der",
+   "type": "Nested",
+   "encoded": "300b800101a1068001018101ff",
+   "why": "DER leaves out a member equal to its default (X.690 11.5), in and its members."
   }
  ]
 }

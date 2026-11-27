@@ -15,7 +15,7 @@
 //! value they do not know: the member may be left out, and is then not in
 //! the value decoded.
 
-use super::{CHARACTER_STRING, Compiler, Section, binary_string_node, bit_string_default};
+use super::{CHARACTER_STRING, Compiler, Section, bit_string_default};
 use super::{is_restricted_string_type, octet_string_default};
 use crate::ast::*;
 use num_bigint::BigInt;
@@ -38,9 +38,28 @@ pub(crate) enum Unwritten {
 }
 
 /// What a default is resolved with: how many parts may still be written
-/// in all.
+/// in all, and the members of which the defaults are being written, at
+/// any depth.
 pub(crate) struct Budget {
     pub(crate) parts: usize,
+    pub(crate) filling: Vec<Filling>,
+    /// What is held with less precision than it is written with, told of
+    /// each default as a `LimitReached` once it is written.
+    pub(crate) imprecise: Vec<String>,
+}
+
+/// A member of which the default is being written: the module it is
+/// written in, its name and its place.
+pub(crate) type Filling = (usize, String, Option<Location>);
+
+impl Budget {
+    pub(crate) fn new(parts: usize) -> Budget {
+        Budget {
+            parts,
+            filling: Vec::new(),
+            imprecise: Vec::new(),
+        }
+    }
 }
 
 type Written = Result<Value, Unwritten>;
@@ -140,7 +159,16 @@ impl Compiler {
 
         self.spend(budget)?;
 
-        let (resolved, type_module) = self.resolve_type_and_module(type_, type_module);
+        let (mut resolved, type_module) = self.resolve_type_and_module(type_, type_module);
+
+        // A built-in type by its name, as the type of a value assignment
+        // may be, as `r REAL ::= 1.5` has it.
+        if let Body::Referenced(name) = &resolved.body
+            && let Some(body) = builtin_body(name)
+        {
+            resolved.body = body;
+        }
+
         let deeper = |this: &Self, value: &Value, type_: &Type, module, budget: &mut Budget| {
             this.write_value(value, type_, type_module, module, budget, depth + 1)
         };
@@ -193,8 +221,20 @@ impl Compiler {
 
                     Ok(Value::TypedValue(Box::new((written.clone(), type_, inner))))
                 }
-                _ => as_it_is(value),
+                // One written already, met again in a default it is in.
+                Value::TypedValue(_) => Ok(value.clone()),
+                _ => not_read(
+                    "it is a value of an open type that is not given with its type, as T : v",
+                ),
             },
+            // The runtimes hold the value of an ANY as the bytes of its
+            // encoding, which no value notation tells.
+            Body::Builtin(name) if name == "ANY" => not_read(
+                "it is a value of ANY, which the runtimes hold as the bytes of an encoding",
+            ),
+            Body::AnyDefinedBy(..) => not_read(
+                "it is a value of ANY DEFINED BY, which the runtimes hold as the bytes of an encoding",
+            ),
             Body::Builtin(name) if name == "OBJECT IDENTIFIER" || name == "RELATIVE-OID" => {
                 // Two components, a name and a number or a value, are read
                 // as a value of a SEQUENCE of one member, as the checks of
@@ -224,13 +264,20 @@ impl Compiler {
 
                 Ok(Value::List(arcs))
             }
-            Body::Builtin(name) if name == "OCTET STRING" => {
-                Ok(octet_string_default(value).unwrap_or_else(|| value.clone()))
-            }
+            // A bstring or an hstring, and not `CONTAINING v`, of which the
+            // value is an encoding (X.680 22.9, 23.3).
+            Body::Builtin(name) if name == "OCTET STRING" => match octet_string_default(value) {
+                Some(octets) => Ok(octets),
+                None => not_read(
+                    "it is a value of OCTET STRING the compiler does not read, as CONTAINING v",
+                ),
+            },
             Body::BitString(named_bits) => {
                 match bit_string_default(value, named_bits.as_deref().unwrap_or(&[])) {
-                    Some((bytes, number_of_bits)) => Ok(binary_string_node(&bytes, number_of_bits)),
-                    None => as_it_is(value),
+                    Some(bits) => Ok(bits),
+                    None => not_read(
+                        "it is a value of BIT STRING the compiler does not read, as CONTAINING v",
+                    ),
                 }
             }
             Body::Builtin(name) if name == "CHARACTER STRING" => {
@@ -245,13 +292,26 @@ impl Compiler {
                 _ => as_it_is(value),
             },
             Body::Builtin(name) if is_time_type(name) => as_it_is(value),
-            Body::Builtin(name) if matches!(name.as_str(), "BOOLEAN" | "NULL" | "REAL") => {
-                as_it_is(value)
-            }
+            Body::Builtin(name) if name == "REAL" => match value {
+                Value::SequenceValue(components) => {
+                    self.real_of_components(components, module, budget, depth)
+                }
+                // `-0` is minus zero, of a REAL (X.680 21.6 NOTE, 21.8).
+                Value::Number(number) if number.to_string() == "-0" => {
+                    Ok(Value::Number(serde_json::Number::from_f64(-0.0).unwrap()))
+                }
+                _ => as_it_is(value),
+            },
+            Body::Builtin(name) if matches!(name.as_str(), "BOOLEAN" | "NULL") => as_it_is(value),
             Body::Integer(_) | Body::Enumerated(_) => as_it_is(value),
             Body::Sequence(items) | Body::Set(items) => {
-                let Value::SequenceValue(members) = value else {
-                    return as_it_is(value);
+                // `{}` is a value of a SEQUENCE or a SET of which every
+                // member is left out (X.680 25.19, 27.8).
+                let none = Vec::new();
+                let members = match value {
+                    Value::SequenceValue(members) => members,
+                    Value::List(items) if items.is_empty() => &none,
+                    _ => return as_it_is(value),
                 };
                 let mut written = Vec::with_capacity(members.len());
 
@@ -276,7 +336,61 @@ impl Compiler {
                     ));
                 }
 
-                Ok(Value::SequenceValue(written))
+                // A member left out of the value that has a default is that
+                // default (X.680 25.12): the value is written with it, so
+                // that it is the whole abstract value, which every runtime
+                // decodes a member left out to and compares a value with.
+                // Those written stay in the order they are written in, and
+                // the members filled in follow in the order of the type.
+                let mut whole = written;
+
+                for member in members_in_order(items) {
+                    if whole.iter().any(|(name, _)| *name == member.name) {
+                        continue;
+                    }
+
+                    let Some(default) = member.default.as_ref() else {
+                        continue;
+                    };
+                    let member_module = member.source.module.unwrap_or(type_module);
+                    let filling = (member_module, member.name.clone(), member.location);
+
+                    // A default in itself, as `s S DEFAULT { a 1 }` in `S`,
+                    // is left out where it is met again, which is that
+                    // default again: it is so of the finite size written. A
+                    // member of no place is not told from another so, and
+                    // meets the limit of depth instead.
+                    if member.location.is_some() && budget.filling.contains(&filling) {
+                        continue;
+                    }
+
+                    let default =
+                        crate::values::written_value(default, member.source.written.as_deref());
+
+                    if matches!(*default, Value::UnsupportedValue) {
+                        return not_read(format!(
+                            "its member '{}' is left out, of a default the compiler does not \
+                             read",
+                            member.name
+                        ));
+                    }
+
+                    budget.filling.push(filling);
+
+                    let written = self.write_value(
+                        &default,
+                        &member.type_,
+                        member_module,
+                        member_module,
+                        budget,
+                        depth + 1,
+                    );
+
+                    budget.filling.pop();
+                    whole.push((member.name.clone(), written?));
+                }
+
+                Ok(Value::SequenceValue(whole))
             }
             Body::Choice(items) => {
                 let Value::NamedValue(name, inner) = value else {
@@ -351,6 +465,100 @@ impl Compiler {
         type_.common.module_name = Some(self.modules[m].name.clone());
 
         Ok((type_, m))
+    }
+
+    /// A REAL of a mantissa M, a base B and an exponent E, `{ mantissa M,
+    /// base B, exponent E }`, which is M x B^E (X.680 21.3, 21.6), as the
+    /// double of IEEE 754 nearest it, ties to even, as a REAL written as a
+    /// real number is held: one beyond what a double holds meets a limit,
+    /// and one that has fewer digits as a double than it is written with is
+    /// told. The checks of values have found the components to be integers
+    /// and the base 2 or 10.
+    fn real_of_components(
+        &self,
+        components: &[(String, Value)],
+        module: usize,
+        budget: &mut Budget,
+        depth: usize,
+    ) -> Written {
+        let component = |name: &str| -> Result<BigInt, Unwritten> {
+            let value = components
+                .iter()
+                .find(|(given, _)| given == name)
+                .map(|(_, value)| value);
+            let number = match value {
+                Some(Value::Identifier(reference)) => self.arc_number(reference, module, depth)?,
+                Some(number) => number.clone(),
+                None => return not_read(format!("it is a REAL in braces with no {name}")),
+            };
+
+            match &number {
+                Value::Number(number) => number
+                    .to_string()
+                    .parse::<BigInt>()
+                    .or_else(|_| not_read(format!("its {name} is not an integer"))),
+                _ => not_read(format!("its {name} is not an integer the compiler reads")),
+            }
+        };
+        let mantissa = component("mantissa")?;
+        let base = component("base")?;
+        let exponent = component("exponent")?;
+
+        self.spend(budget)?;
+
+        let negative = mantissa < BigInt::from(0);
+        let magnitude = if negative { -mantissa } else { mantissa };
+        let beyond = |why: &str| {
+            Err(Unwritten::Limit(format!(
+                "it is a REAL of {why}, as which asnkit holds a REAL, a limit of asnkit"
+            )))
+        };
+
+        if magnitude == BigInt::from(0) {
+            return Ok(Value::Number(serde_json::Number::from_f64(0.0).unwrap()));
+        }
+
+        // As decimal digits and a power of ten, exactly.
+        let written = if base == BigInt::from(10) {
+            format!("{magnitude}e{exponent}")
+        } else {
+            let bits = magnitude.bits();
+            // Past these, a double is infinite or zero whatever the digits.
+            if exponent > BigInt::from(1100) {
+                return beyond("no finite double of IEEE 754");
+            }
+
+            if exponent < -BigInt::from(1200u64 + bits) {
+                return beyond("a double of IEEE 754 nearest it that is zero, and it is not");
+            }
+
+            let exponent: i64 = exponent.to_string().parse().unwrap();
+
+            if exponent >= 0 {
+                format!("{}", magnitude << exponent as usize)
+            } else {
+                let power = (-exponent) as u32;
+
+                format!("{}e-{power}", magnitude * BigInt::from(5).pow(power))
+            }
+        };
+        let double = match crate::source::double_of(&written) {
+            Ok(double) => double,
+            Err(crate::source::RealLimit::Infinite) => {
+                return beyond("no finite double of IEEE 754");
+            }
+            Err(crate::source::RealLimit::Zero) => {
+                return beyond("a double of IEEE 754 nearest it that is zero, and it is not");
+            }
+        };
+
+        if crate::source::is_imprecise(&written, double) {
+            budget.imprecise.push(format!("{double:e}"));
+        }
+
+        let double = if negative { -double } else { double };
+
+        Ok(Value::Number(serde_json::Number::from_f64(double).unwrap()))
     }
 
     /// The text of a restricted character string given in braces (X.680
@@ -568,6 +776,22 @@ fn numbers_of(arcs: &[Value]) -> Option<Vec<BigInt>> {
             _ => None,
         })
         .collect()
+}
+
+/// The members of a SEQUENCE or a SET in their order, with those of its
+/// extension additions.
+fn members_in_order(items: &[MemberItem]) -> Vec<&Member> {
+    let mut members = Vec::with_capacity(items.len());
+
+    for item in items {
+        match item {
+            MemberItem::Member(member) => members.push(member),
+            MemberItem::Group(group) => members.extend(members_in_order(group)),
+            _ => {}
+        }
+    }
+
+    members
 }
 
 /// The member of a SEQUENCE, a SET or a CHOICE of that name, in its

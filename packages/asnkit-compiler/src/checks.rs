@@ -785,24 +785,15 @@ impl Compiler {
     /// parameterized type, which is not written, are left as they are.
     pub fn leave_out_unread_defaults(&mut self) -> Vec<Warning> {
         let mut warnings = Vec::new();
-        let mut budget = super::defaults::Budget {
-            parts: super::defaults::PARTS,
-        };
+        let mut budget = super::defaults::Budget::new(super::defaults::PARTS);
 
         for m in 0..self.modules.len() {
             for t in 0..self.modules[m].types.len() {
                 // The type is worked on out of its place, where it stays
-                // as the defaults name it, but for its defaults, which may
-                // be large values, and which no name finds.
-                let placeholder = Type::new(Body::Builtin("NULL".to_string()));
-                let mut type_ = std::mem::replace(&mut self.modules[m].types[t].type_, placeholder);
-                let mut defaults = Vec::new();
-
-                take_defaults(&mut type_, &mut defaults);
-                self.modules[m].types[t].type_ = type_.clone();
-                defaults.reverse();
-                put_defaults(&mut type_, &mut defaults);
-
+                // as it is written, with its defaults: a default of a value
+                // of the type itself fills in the defaults of its members
+                // (X.680 25.12), which it finds there.
+                let mut type_ = self.modules[m].types[t].type_.clone();
                 let assignment = &self.modules[m].types[t];
                 let resolve = assignment.type_.common.parameters.is_none();
                 let name = assignment.name.clone();
@@ -870,16 +861,40 @@ impl Compiler {
                                     "it is written in a form the parser does not read".to_string(),
                                 ))
                             }
-                            _ => self.written_default(
-                                &read,
-                                &member.type_,
-                                member_module,
-                                member_module,
-                                budget,
-                            ),
+                            _ => {
+                                budget.filling.push((
+                                    member_module,
+                                    member.name.clone(),
+                                    member.location,
+                                ));
+
+                                let written = self.written_default(
+                                    &read,
+                                    &member.type_,
+                                    member_module,
+                                    member_module,
+                                    budget,
+                                );
+
+                                budget.filling.pop();
+                                written
+                            }
                         };
                         let module_name = &self.modules[member_module].name;
                         let place = self.place(member.location);
+
+                        for double in std::mem::take(&mut budget.imprecise) {
+                            warnings.push(Warning {
+                                kind: crate::LIMIT_REACHED.to_string(),
+                                message: format!(
+                                    "The default of '{path}' in module '{module_name}' has a \
+                                     REAL that is held as {double}, the double of IEEE 754 \
+                                     nearest it, which has fewer digits than it is written \
+                                     with: asnkit holds a REAL as such a double, a limit of \
+                                     asnkit{place}."
+                                ),
+                            });
+                        }
 
                         match written {
                             Ok(value) => *default = value,
@@ -946,49 +961,5 @@ impl Compiler {
             }
             _ => {}
         }
-    }
-}
-
-/// The defaults of the members of a type, at any depth, taken out of it in
-/// the order of `put_defaults()`, which puts them back.
-fn take_defaults(type_: &mut Type, defaults: &mut Vec<Option<Value>>) {
-    for_each_member(type_, &mut |member| defaults.push(member.default.take()));
-}
-
-fn put_defaults(type_: &mut Type, defaults: &mut Vec<Option<Value>>) {
-    for_each_member(type_, &mut |member| {
-        member.default = defaults.pop().flatten()
-    });
-}
-
-/// Each member of a type and of the types in it, at any depth, in order.
-fn for_each_member(type_: &mut Type, each: &mut dyn FnMut(&mut Member)) {
-    match &mut type_.body {
-        Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
-            for item in items.iter_mut() {
-                match item {
-                    MemberItem::Member(member) => {
-                        each(member);
-                        for_each_member(&mut member.type_, each);
-                    }
-                    MemberItem::Group(group) => {
-                        for inner in group.iter_mut() {
-                            if let MemberItem::Member(member) = inner {
-                                each(member);
-                                for_each_member(&mut member.type_, each);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Body::SequenceOf(element, _) | Body::SetOf(element, _) => for_each_member(element, each),
-        Body::AnyDefinedBy(_, choices) => {
-            for (_, choice) in choices.iter_mut() {
-                for_each_member(choice, each);
-            }
-        }
-        _ => {}
     }
 }

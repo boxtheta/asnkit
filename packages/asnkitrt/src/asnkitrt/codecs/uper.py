@@ -39,6 +39,7 @@ from .per import (
     UTF8String,
     VideotexString,
 )
+from .compiler import same_items
 
 
 class Encoder(per.Encoder):
@@ -107,6 +108,9 @@ class SequenceOf(ArrayType):
 
 
 class SetOf(ArrayType):
+    def same(self, a, b, depth=0):
+        return same_items(self.element_type, a, b, depth, False)
+
     def __init__(self, name, element_type, minimum, maximum, has_extension_marker):
         super(SetOf, self).__init__(
             name, element_type, minimum, maximum, has_extension_marker, "SET OF"

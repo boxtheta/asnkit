@@ -40,12 +40,16 @@ from .ber import (
     encode_real,
 )
 from .compiler import (
-    clean_bit_string_value,
     enum_values_as_dict,
     enum_values_split,
     fixes_identification,
     predefined_string,
     rstrip_bit_string_zeros,
+    same_bits,
+    same_choice,
+    same_items,
+    same_members,
+    same_real,
 )
 from .permitted_alphabet import (
     IA5_STRING,
@@ -926,6 +930,22 @@ class StringType(Type):
 
 
 class MembersType(Type):
+    def all_members(self):
+        """The members, with those of the groups of additions."""
+
+        members = list(self.root_members)
+
+        for addition in self.additions or []:
+            if isinstance(addition, AdditionGroup):
+                members += addition.root_members
+            else:
+                members.append(addition)
+
+        return members
+
+    def same(self, a, b, depth=0):
+        return same_members(self.all_members(), a, b, depth)
+
     def __init__(self, name, root_members, additions, type_name):
         super(MembersType, self).__init__(name, type_name)
         self.root_members = root_members
@@ -1120,6 +1140,9 @@ class MembersType(Type):
 
 
 class ArrayType(Sized, Type):
+    def same(self, a, b, depth=0):
+        return same_items(self.element_type, a, b, depth, True)
+
     def __init__(
         self, name, element_type, minimum, maximum, has_extension_marker, type_name
     ):
@@ -1337,6 +1360,9 @@ class Integer(NamedNumbersMixin, Type):
 
 
 class Real(Type):
+    def same(self, a, b, depth=0):
+        return same_real(a, b)
+
     def __init__(self, name):
         super(Real, self).__init__(name, "REAL")
 
@@ -1355,6 +1381,9 @@ class Real(Type):
 
 
 class Null(Type):
+    def same(self, a, b, depth=0):
+        return a is None and b is None
+
     def __init__(self, name):
         super(Null, self).__init__(name, "NULL")
 
@@ -1381,14 +1410,8 @@ class BitString(Sized, Type):
         else:
             self.number_of_bits = integer_as_number_of_bits(self.maximum - self.minimum)
 
-    def is_default(self, value):
-        if not self.has_known_default():
-            return False
-
-        clean_value = clean_bit_string_value(value, self.has_named_bits)
-        clean_default = clean_bit_string_value(self.default, self.has_named_bits)
-
-        return clean_value == clean_default
+    def same(self, a, b, depth=0):
+        return same_bits(a, b, self.has_named_bits)
 
     def rstrip_zeros(self, data, number_of_bits):
         # Trailing zero bits are left out, but for the minimum (X.691 16.2,
@@ -1726,6 +1749,9 @@ class Set(MembersType):
 
 
 class SetOf(ArrayType):
+    def same(self, a, b, depth=0):
+        return same_items(self.element_type, a, b, depth, False)
+
     def __init__(self, name, element_type, minimum, maximum, has_extension_marker):
         super(SetOf, self).__init__(
             name, element_type, minimum, maximum, has_extension_marker, "SET OF"
@@ -1733,6 +1759,18 @@ class SetOf(ArrayType):
 
 
 class Choice(Type):
+    def member_named(self, name):
+        if name in self.root_name_to_index:
+            return self.root_index_to_member[self.root_name_to_index[name]]
+
+        if self.additions_name_to_index and name in self.additions_name_to_index:
+            return self.additions_index_to_member[self.additions_name_to_index[name]]
+
+        return None
+
+    def same(self, a, b, depth=0):
+        return same_choice(self.member_named, a, b, depth)
+
     def __init__(self, name, root_members, additions):
         super(Choice, self).__init__(name, "CHOICE")
 
@@ -2312,6 +2350,9 @@ class AnyDefinedBy(Type):
 
 
 class Recursive(compiler.Recursive, Type):
+    def same(self, a, b, depth=0):
+        return self._inner.same(a, b, depth)
+
     def __init__(self, name, type_name, module_name):
         super(Recursive, self).__init__(name, "RECURSIVE")
         self.type_name = type_name

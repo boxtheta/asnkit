@@ -506,11 +506,19 @@ fn a_value_that_may_be_of_its_type_compiles() {
         "C ::= CHOICE { o OBJECT IDENTIFIER, n NULL }\nc C ::= o : { iso 3 }",
         "S ::= SEQUENCE { algorithm OBJECT IDENTIFIER }\nC ::= CLASS { &ai S }\n\
          o C ::= { &ai { algorithm { iso 3 } } }",
-        // An open type takes any value.
-        "C ::= CLASS { &Type }\nS ::= SEQUENCE { a C.&Type DEFAULT 5 }",
     ] {
         compiles(body);
     }
+
+    // An open type takes any value, but one not given with its type, as
+    // `T : v`, is no value the runtimes can hold as the bytes of its
+    // encoding, which is told.
+    assert_eq!(
+        warning_of("C ::= CLASS { &Type }\nS ::= SEQUENCE { a C.&Type DEFAULT 5 }"),
+        "The default of 'S.a' in module 'M' is not read: it is a value of an open type that is \
+         not given with its type, as T : v; it is compiled as a default of a value the runtimes \
+         do not know, which may be left out and is then not in the value decoded"
+    );
 }
 
 #[test]
@@ -1642,6 +1650,7 @@ fn a_real_number_is_held_exactly_or_refused_with_the_limit() {
         ("{ mantissa -3, base 2, exponent -1 }", false),
         ("{ mantissa 2, base 2, exponent 0 }", false),
         ("{ mantissa 11, base 10, exponent -1 }", false),
+        // Permitted, but held as no double, which is told.
         ("{ mantissa 1, base 2, exponent -2000 }", true),
         ("{ mantissa 1, base 10, exponent -400 }", true),
         ("{ mantissa 5, base 10, exponent -1 }", true),
@@ -1652,6 +1661,25 @@ fn a_real_number_is_held_exactly_or_refused_with_the_limit() {
         let body = format!("S ::= SEQUENCE {{ a REAL (0..1) DEFAULT {value} }}");
 
         match permitted {
+            true if value.contains("-2000") || value.contains("-400") => {
+                let mut compiled =
+                    compile_to_asni_with_warnings(&module(&body), &CompileOptions::default())
+                        .unwrap_or_else(|error| panic!("{body}: {error}"));
+
+                compiled
+                    .warnings
+                    .retain(|warning| !warning.message.contains("which no runtime checks"));
+
+                assert!(
+                    compiled.warnings.len() == 1
+                        && compiled.warnings[0].message.contains(
+                            "meets a limit of the compiler: it is a REAL of a double of IEEE 754 \
+                             nearest it that is zero"
+                        ),
+                    "{body}: {:?}",
+                    compiled.warnings
+                );
+            }
             true => compiles(&body),
             false => assert!(
                 error_of(&body).ends_with("which the constraints of its type, REAL, do not permit"),
@@ -2058,14 +2086,33 @@ fn values_of_enumerations_strings_in_braces_and_named_elements() {
 }
 
 /// What no runtime of asnkit takes is told when it is compiled for them:
-/// a default of `ANY`, which is not read, as a warning. A `CHARACTER
-/// STRING` is compiled, as every runtime takes it.
+/// a default of `ANY`, which is not read, as a warning, and which is
+/// compiled as a default of a value the runtimes do not know, as they hold
+/// the value of an ANY as the bytes of an encoding. A `CHARACTER STRING` is
+/// compiled, as every runtime takes it.
 #[test]
 fn what_no_runtime_takes_is_told() {
+    let compiled = compile_to_asni_with_warnings(
+        &module("S ::= SEQUENCE { a ANY DEFAULT 5, b INTEGER }"),
+        &CompileOptions::default(),
+    )
+    .unwrap();
+    let told: Vec<&str> = compiled
+        .warnings
+        .iter()
+        .map(|warning| warning.message.split(", at line").next().unwrap())
+        .collect();
+
     assert_eq!(
-        warning_of("S ::= SEQUENCE { a ANY DEFAULT 5, b INTEGER }"),
-        "The default of 'S.a' in module 'M' is not read: it is a value of ANY, which the compiler \
-         does not read, and of which the runtimes may not take it for one; it is not checked"
+        told,
+        [
+            "The default of 'S.a' in module 'M' is not read: it is a value of ANY, which the \
+             compiler does not read, and of which the runtimes may not take it for one; it is not \
+             checked",
+            "The default of 'S.a' in module 'M' is not read: it is a value of ANY, which the \
+             runtimes hold as the bytes of an encoding; it is compiled as a default of a value \
+             the runtimes do not know, which may be left out and is then not in the value decoded"
+        ]
     );
 
     compiles("S ::= SEQUENCE { a CHARACTER STRING, b INTEGER }");
