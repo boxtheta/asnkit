@@ -1206,34 +1206,64 @@ pub(crate) fn has_components_of_in(type_: &Type) -> bool {
 // ----------------------------------------------------------------------
 // EXTENSIBILITY IMPLIED
 
+/// Puts an extension marker in `type_`, and in each type in it, where X.680
+/// permits one and there is none, at the last place it may be: at the end
+/// of the members of a SEQUENCE, a SET or a CHOICE (25.1, 27.1, 29.1), and
+/// of the items of an ENUMERATED (20.1), as `EXTENSIBILITY IMPLIED` is
+/// "equivalent to the textual insertion of an extension marker ("...") in
+/// the definition of each type in the module for which it is permitted"
+/// (13.4); in the types of the members, the element of a SEQUENCE OF or a
+/// SET OF, and the types given as actual parameters, which are written in
+/// the module too. Not in constraints: "EXTENSIBILITY IMPLIED affects only
+/// types" (13.4 NOTE).
 fn make_extensible(type_: &mut Type) {
-    let Some(members) = members_of(type_) else {
-        return;
-    };
-
-    for member in members.iter_mut() {
-        match member {
-            MemberItem::ExtensionMarker | MemberItem::ComponentsOf(_) => {}
-            MemberItem::Group(group) => {
-                for item in group.iter_mut() {
-                    if let MemberItem::Member(member) = item {
-                        make_extensible(&mut member.type_);
-                    }
-                }
-            }
-            MemberItem::Member(member) => make_extensible(&mut member.type_),
+    for parameter in type_.common.actual_parameters.iter_mut().flatten() {
+        if let Value::Type(given) = parameter {
+            make_extensible(given);
         }
     }
 
-    if !members
-        .iter()
-        .any(|m| matches!(m, MemberItem::ExtensionMarker))
-    {
-        members.push(MemberItem::ExtensionMarker);
+    match &mut type_.body {
+        Body::Sequence(members) | Body::Set(members) | Body::Choice(members) => {
+            for member in members.iter_mut() {
+                match member {
+                    MemberItem::ExtensionMarker | MemberItem::ComponentsOf(_) => {}
+                    MemberItem::Group(group) => {
+                        for item in group.iter_mut() {
+                            if let MemberItem::Member(member) = item {
+                                make_extensible(&mut member.type_);
+                            }
+                        }
+                    }
+                    MemberItem::Member(member) => make_extensible(&mut member.type_),
+                }
+            }
+
+            if !members
+                .iter()
+                .any(|m| matches!(m, MemberItem::ExtensionMarker))
+            {
+                members.push(MemberItem::ExtensionMarker);
+            }
+        }
+        Body::Enumerated(items) => {
+            if !items
+                .iter()
+                .any(|item| matches!(item, EnumItem::ExtensionMarker))
+            {
+                items.push(EnumItem::ExtensionMarker);
+            }
+        }
+        Body::SequenceOf(element, _) | Body::SetOf(element, _) => make_extensible(element),
+        _ => {}
     }
 }
 
 impl Compiler {
+    /// Of a module of `EXTENSIBILITY IMPLIED`, puts the extension markers
+    /// it implies in its types and in those of the fields of its classes,
+    /// before anything is taken in from it, as they are of the module the
+    /// types are written in (13.4), whatever module takes them in.
     fn pre_process_extensibility_implied(&mut self, module: usize) {
         if !self.modules[module].extensibility_implied {
             return;
@@ -1241,6 +1271,12 @@ impl Compiler {
 
         for assignment in self.modules[module].types.iter_mut() {
             make_extensible(&mut assignment.type_);
+        }
+
+        for class in self.modules[module].object_classes.iter_mut() {
+            for field in class.fields.iter_mut() {
+                make_extensible(&mut field.type_);
+            }
         }
     }
 }
@@ -2866,8 +2902,11 @@ impl Compiler {
         });
 
         for module in 0..self.modules.len() {
-            self.pre_process_components_of(module)?;
             self.pre_process_extensibility_implied(module);
+        }
+
+        for module in 0..self.modules.len() {
+            self.pre_process_components_of(module)?;
             self.pre_process_tags(module)?;
             self.pre_process_defaults(module);
         }

@@ -645,6 +645,22 @@ security fixes.
   and a type given for a dummy parameter in the module it is given in.
   The `.asni` file of such a specification changes.
 
+- `EXTENSIBILITY IMPLIED` was applied to a module as it was worked on, so
+  that the types of a module of it taken in by `COMPONENTS OF` into a
+  module that came before it in the files were not made extensible, and
+  were in the other order; and it was not applied to an `ENUMERATED`, nor
+  to the element of a `SEQUENCE OF` or a `SET OF`, nor to a type given in
+  place as an actual parameter or that of a field of a class (2.0.0-rc9
+  the same). X.680 13.4: it "is equivalent to the textual insertion of an
+  extension marker ("...") in the definition of each type in the module
+  for which it is permitted", and an `ENUMERATED` permits one (20.1). The
+  markers are put in every module of it before anything is taken in, in
+  each of those types. The PER, UPER and OER encodings of such a type
+  change, and so does its `.asni` file, as those of
+  `tests/files/sketch.asn` (the `CHOICE` of `runs`, in a `SEQUENCE OF`) and of
+  `tests/files/zforce.asn` (an `ENUMERATED`) do, with two files of
+  `tests/fixtures`.
+
 - A type written in place as an actual parameter, as `P{SEQUENCE { e
   INTEGER }}`, `P{SEQUENCE OF SEQUENCE { e INTEGER }}` or `P{CHOICE { e
   INTEGER, f NULL }}`, in a module of `AUTOMATIC TAGS`, was not tagged

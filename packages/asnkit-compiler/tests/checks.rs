@@ -924,3 +924,64 @@ fn components_of_a_dummy_given_a_type_in_place_takes_it_in() {
         );
     }
 }
+
+/// `EXTENSIBILITY IMPLIED` "is equivalent to the textual insertion of an
+/// extension marker ("...") in the definition of each type in the module
+/// for which it is permitted" (X.680 13.4): of the module a type is
+/// written in, whatever the order of the files and whatever module takes
+/// its members in; and of an ENUMERATED too, which permits one (20.1), and
+/// of the element of a SEQUENCE OF. The members taken into a module of
+/// another kind were extensible in one order of the files alone, and an
+/// ENUMERATED and the element of a SEQUENCE OF never.
+#[test]
+fn extensibility_implied_is_of_the_module_a_type_is_written_in() {
+    use asnkitrt::container::Checks;
+    use asnkitrt::runtime::{Options, Specification};
+    use asnkitrt::types::Codec;
+    use asnkitrt::value::Value;
+
+    let uper = |text: &str, module: &str, name: &str, value: &Value| {
+        let asni = asnkit_compiler::compile_to_asni(&Input::String(text.to_string()))
+            .unwrap_or_else(|error| panic!("{error}"));
+        let spec =
+            Specification::from_asni(&asni, &Checks::default(), Options::new(Codec::Uper)).unwrap();
+
+        spec.encode_in(module, name, value).unwrap()
+    };
+    let map = |members: Vec<(&str, Value<'static>)>| {
+        Value::Map(
+            members
+                .into_iter()
+                .map(|(name, value)| (name.to_string().into(), value))
+                .collect(),
+        )
+    };
+    let m1 = "M1 DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nIMPORTS W FROM M2;\n\
+              A ::= SEQUENCE { COMPONENTS OF W, z BOOLEAN }\nEND\n";
+    let m2 = "M2 DEFINITIONS AUTOMATIC TAGS EXTENSIBILITY IMPLIED ::= BEGIN\n\
+              W ::= SEQUENCE { c SEQUENCE { p BOOLEAN }, e ENUMERATED { a, b } }\nEND\n";
+    let value = map(vec![
+        ("c", map(vec![("p", Value::Boolean(true))])),
+        ("e", Value::Text("b".into())),
+        ("z", Value::Boolean(true)),
+    ]);
+
+    // A is not extensible; c and e are: 0 1, 0 1, then 1.
+    for text in [format!("{m1}{m2}"), format!("{m2}{m1}")] {
+        assert_eq!(uper(&text, "M1", "A", &value), [0x58], "{text}");
+    }
+
+    let text = "M DEFINITIONS AUTOMATIC TAGS EXTENSIBILITY IMPLIED ::= BEGIN\n\
+                E ::= ENUMERATED { a, b }\nS ::= SEQUENCE OF SEQUENCE { p BOOLEAN }\nEND\n";
+
+    assert_eq!(uper(text, "M", "E", &Value::Text("b".into())), [0x40]);
+    assert_eq!(
+        uper(
+            text,
+            "M",
+            "S",
+            &Value::List(vec![map(vec![("p", Value::Boolean(true))])])
+        ),
+        [0x01, 0x40]
+    );
+}
