@@ -1166,7 +1166,11 @@ impl<'a> Coder<'a> {
                 }
             }
         } else {
-            for member in &members.root {
+            // The root members before the additions: those after the
+            // second extension marker are after them, as the members are
+            // "in the order of their appearance in the definition" (X.690
+            // 8.9.2).
+            for member in &members.root[..members.root.len() - members.root_after_additions] {
                 self.encode_member(member, &mut lookup, out, depth)?;
             }
         }
@@ -1194,6 +1198,12 @@ impl<'a> Coder<'a> {
                 if sorted {
                     ends.push(out.len());
                 }
+            }
+        }
+
+        if !is_set {
+            for member in &members.root[members.root.len() - members.root_after_additions..] {
+                self.encode_member(member, &mut lookup, out, depth)?;
             }
         }
 
@@ -1866,9 +1876,15 @@ impl<'a> Coder<'a> {
                 depth,
             )?
         } else {
+            // In the order of their appearance in the definition (X.690
+            // 8.9.2): the root members after the second extension marker
+            // are after the additions.
+            let (before, after) = members
+                .root
+                .split_at(members.root.len() - members.root_after_additions);
             let (mut at, mut out_of_data) = self.decode_member_list(
-                members.root.iter(),
-                members.root.len(),
+                before.iter(),
+                before.len(),
                 false,
                 data,
                 offset,
@@ -1886,6 +1902,38 @@ impl<'a> Coder<'a> {
                 (at, out_of_data) = self.decode_member_list(
                     additions().iter().copied(),
                     0,
+                    false,
+                    data,
+                    at,
+                    end,
+                    &mut values,
+                    depth,
+                )?;
+
+                // Additions of a later version, which are not known, are
+                // skipped up to the first root member after them, of which
+                // the tags are distinct from theirs (X.680 25.7).
+                while !after.is_empty() && !out_of_data {
+                    let (class, _, number, _) = read_tag(data, at)?;
+
+                    if after
+                        .iter()
+                        .any(|member| self.types.accepts(member.ty, class, number))
+                    {
+                        break;
+                    }
+
+                    at = self.skip_element(data, at, end, depth)?;
+                    (out_of_data, at) = self.is_end(data, at, end)?;
+                }
+            }
+
+            if !after.is_empty() {
+                let end = if out_of_data { Some(at) } else { end };
+
+                (at, out_of_data) = self.decode_member_list(
+                    after.iter(),
+                    after.len(),
                     false,
                     data,
                     at,
@@ -1967,6 +2015,30 @@ impl<'a> Coder<'a> {
         }
 
         Ok(end)
+    }
+
+    /// Where the element at `at`, all of a TLV, ends, within `end`: one of
+    /// DER in DER.
+    fn skip_element(
+        &self,
+        data: &[u8],
+        at: usize,
+        end: Option<usize>,
+        depth: usize,
+    ) -> Result<usize> {
+        let contents = match end {
+            Some(end) => &data[..end],
+            None => data,
+        };
+
+        if self.strict {
+            let after = skip_tag(contents, at)?;
+            let (length, start) = read_length(contents, after, true, true)?;
+
+            Ok(start + length.unwrap_or(0))
+        } else {
+            crate::wire::ber::skip_any(contents, at, depth)
+        }
     }
 
     fn is_end(&self, data: &[u8], offset: usize, end: Option<usize>) -> Result<(bool, usize)> {

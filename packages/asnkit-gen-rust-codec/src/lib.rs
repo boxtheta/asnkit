@@ -1236,6 +1236,21 @@ impl<'a> Generator<'a> {
             members.root.iter().collect()
         };
         let additions = &fields[root..];
+        // The root members of a SEQUENCE after the second extension marker
+        // are after the additions, as the members are "in the order of
+        // their appearance in the definition" (X.690 8.9.2).
+        let split = match is_set {
+            true => ordered.len(),
+            false => ordered.len() - members.root_after_additions,
+        };
+        let (before, after) = ordered.split_at(split);
+        let in_order = || {
+            before
+                .iter()
+                .copied()
+                .chain(additions.iter().map(|field| &field.1))
+                .chain(after.iter().copied())
+        };
         // The name of the variable of a field, which is not that of one of
         // the function.
         let local = |field: &str| format!("f_{}", field.trim_start_matches("r#"));
@@ -1252,11 +1267,7 @@ impl<'a> Generator<'a> {
                 body.push_str("    let start = w.len();\n");
             }
 
-            for member in ordered
-                .iter()
-                .copied()
-                .chain(additions.iter().map(|field| &field.1))
-            {
+            for member in in_order() {
                 let (field, member, presence, _) = field_of(member);
                 let function = self.need(member.ty);
 
@@ -1377,12 +1388,38 @@ impl<'a> Generator<'a> {
                     }
                 }
             } else {
-                for (field, member, presence, boxed) in ordered
+                // Additions of a later version, which are not known, are
+                // skipped up to the first root member after them, of which
+                // the tags are distinct from theirs (X.680 25.7).
+                let tags: Vec<String> = after
                     .iter()
-                    .copied()
-                    .chain(additions.iter().map(|field| &field.1))
-                    .map(field_of)
-                {
+                    .map(|member| self.first_tags(member.ty))
+                    .collect();
+                let skip = match (members.additions.is_some(), after.first()) {
+                    (true, Some(first)) if !tags.iter().any(|tags| tags == "_") => {
+                        let found = tags
+                            .iter()
+                            .map(|tags| format!("Some({tags})"))
+                            .collect::<Vec<_>>()
+                            .join(" | ");
+
+                        Some((
+                            first.name.clone(),
+                            format!(
+                                "    while r.peek_in(g)?.is_some() && !matches!(r.peek_in(g)?, {found}) {{\n        r.any()?;\n    }}\n"
+                            ),
+                        ))
+                    }
+                    _ => None,
+                };
+
+                for (field, member, presence, boxed) in in_order().map(field_of) {
+                    if let Some((first, skip)) = &skip
+                        && member.name == *first
+                    {
+                        body.push_str(skip);
+                    }
+
                     let field = &local(field);
                     let function = self.need(member.ty);
                     let read = Generator::boxed(format!("ber_read_{function}(r)?"), *boxed);

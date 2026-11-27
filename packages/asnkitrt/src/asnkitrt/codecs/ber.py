@@ -994,6 +994,9 @@ class MembersType(StandardEncodeMixin, StandardDecodeMixin, Type):
     lenient = False
     # Whether those additions have their lengths as DER has them.
     rest_is_der = False
+    # How many of the root members are after the second extension marker,
+    # after the additions, where a SEQUENCE has them (X.690 8.9.2).
+    root_after = 0
 
     def all_members(self):
         """The members, with those of the additions."""
@@ -1016,14 +1019,26 @@ class MembersType(StandardEncodeMixin, StandardDecodeMixin, Type):
     def set_tag(self, number, flags):
         super(MembersType, self).set_tag(number, flags | Encoding.CONSTRUCTED)
 
+    def root_parts(self):
+        """The root members before the additions, and those after them."""
+
+        split = len(self.root_members) - self.root_after
+
+        return self.root_members[:split], self.root_members[split:]
+
     def encode_content(self, data, values=None):
         encoded_members = bytearray()
+        before, after = self.root_parts()
 
-        for member in self.root_members:
+        # In the order of their appearance in the definition (X.690 8.9.2).
+        for member in before:
             self.encode_member(member, data, encoded_members)
 
         if self.additions:
             self.encode_additions(data, encoded_members)
+
+        for member in after:
+            self.encode_member(member, data, encoded_members)
 
         return encoded_members
 
@@ -1069,9 +1084,10 @@ class MembersType(StandardEncodeMixin, StandardDecodeMixin, Type):
         end_offset = None if length is None else offset + length
 
         values: dict[str, typing.Any] = {}
+        before, after = self.root_parts()
 
         offset, out_of_data = self.decode_members(
-            self.root_members, data, values, offset, end_offset
+            before, data, values, offset, end_offset
         )
 
         # Decode additions (even if out of data already, so defaults can be added)
@@ -1086,12 +1102,45 @@ class MembersType(StandardEncodeMixin, StandardDecodeMixin, Type):
                 ignore_missing=True,
             )
 
+        # Additions of a later version, which are not known, are skipped up
+        # to the first root member after them, of which the tags are
+        # distinct from theirs (X.680 25.7).
+        if self.additions is not None:
+            while after and not out_of_data:
+                if any(self.starts_at(member, data, offset) for member in after):
+                    break
+
+                offset = skip_element(
+                    data, offset, end_offset or len(data), self.rest_is_der
+                )
+                out_of_data, offset = is_end_of_data(data, offset, end_offset)
+
+        if after:
+            offset, out_of_data = self.decode_members(
+                after,
+                data,
+                values,
+                offset,
+                offset if out_of_data else end_offset,
+            )
+
         check_within(offset, end_offset)
 
         if out_of_data:
             return values, offset
 
         return values, self.check_rest(data, offset, end_offset)
+
+    @staticmethod
+    def starts_at(member, data, offset):
+        """Whether a value of the member is at the offset, by its tag."""
+
+        try:
+            value, _ = member.decode(data, offset, values={})
+        except DecodeError:
+            return True
+
+        return value != TAG_MISMATCH
 
     def check_member(self, member, value, offset):
         """Called with each member decoded, to raise DecodeError if it
@@ -1512,6 +1561,21 @@ class Enumerated(StandardEncodeMixin, StandardDecodeMixin, Type):
                 ),
                 offset=offset,
             )
+
+
+def root_after_additions(members):
+    """How many root members are after the second extension marker."""
+
+    markers = 0
+    count = 0
+
+    for member in members:
+        if member == EXTENSION_MARKER:
+            markers += 1
+        elif markers >= 2 and not isinstance(member, list):
+            count += 1
+
+    return count
 
 
 class Sequence(MembersType):
@@ -2076,6 +2140,7 @@ class Compiler(compiler.Compiler):
             compiled = Sequence(
                 name, *self.compile_members(type_descriptor["members"], module_name)
             )
+            compiled.root_after = root_after_additions(type_descriptor["members"])
         elif type_name == "SEQUENCE OF":
             compiled = SequenceOf(
                 name, self.compile_type("", type_descriptor["element"], module_name)

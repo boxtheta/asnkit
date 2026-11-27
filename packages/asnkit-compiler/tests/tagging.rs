@@ -261,3 +261,60 @@ fn automatic_tags_taken_in_keep_members_apart() {
         assert_eq!(spec.decode_in("M2", "W", &encoded).unwrap(), value);
     }
 }
+
+/// Automatic tagging numbers the root members first, those after the
+/// second extension marker too, and the additions after them: "tag value
+/// zero for the first ComponentType in the RootComponentTypeList, one for
+/// the second, and so on", and the first addition "one greater than the
+/// largest ClassNumber in the RootComponentTypeList" (X.680 25.10 c, d).
+/// `c` was [2], after the addition `b`, and `b` [1].
+#[test]
+fn automatic_tags_number_the_root_before_the_additions() {
+    let module = "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n\
+                  A ::= SEQUENCE { a INTEGER, ..., b BOOLEAN, ..., c NULL }\nEND";
+    let value = map(&[
+        ("a", Value::Integer(1)),
+        ("b", Value::Boolean(true)),
+        ("c", Value::Null),
+    ]);
+
+    // [0] 1, [2] TRUE, [1] NULL, in the order of their appearance in the
+    // definition (X.690 8.9.2).
+    assert_eq!(
+        der(&[module], "M", "A", &value),
+        [0x30, 0x08, 0x80, 0x01, 0x01, 0x82, 0x01, 0xff, 0x81, 0x00]
+    );
+}
+
+/// BER and DER write and read the root members after the second extension
+/// marker after the additions, "in the order of their appearance in the
+/// definition" (X.690 8.9.2), where they were before them; and a reader
+/// of a version without the additions skips them up to the root member
+/// after them, of which the tags are distinct from theirs (X.680 25.7).
+#[test]
+fn ber_has_the_members_in_the_order_they_are_defined_in() {
+    let module = "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n\
+                  A ::= SEQUENCE { a BOOLEAN, ..., b BOOLEAN, ..., c BOOLEAN }\n\
+                  B ::= SEQUENCE { a BOOLEAN, ..., ..., c BOOLEAN }\nEND";
+    let asni = compile_to_asni(&Input::String(module.to_string())).unwrap();
+    let encoded = [
+        0x30, 0x09, 0x80, 0x01, 0xff, 0x82, 0x01, 0x00, 0x81, 0x01, 0xff,
+    ];
+
+    for codec in [Codec::Ber, Codec::Der] {
+        let spec =
+            Specification::from_asni(&asni, &Checks::default(), Options::new(codec)).unwrap();
+        let value = map(&[
+            ("a", Value::Boolean(true)),
+            ("b", Value::Boolean(false)),
+            ("c", Value::Boolean(true)),
+        ]);
+
+        assert_eq!(spec.encode_in("M", "A", &value).unwrap(), encoded);
+        assert_eq!(spec.decode_in("M", "A", &encoded).unwrap(), value);
+        assert_eq!(
+            spec.decode_in("M", "B", &encoded).unwrap(),
+            map(&[("a", Value::Boolean(true)), ("c", Value::Boolean(true))])
+        );
+    }
+}

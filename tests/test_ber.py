@@ -37,6 +37,55 @@ class BerTest(BaseTest):
         for type_name, decoded, encoded in datas:
             self.assert_encode_decode(foo, type_name, decoded, encoded)
 
+    def test_sequence_with_a_root_after_the_additions(self):
+        # The root members after the second extension marker are tagged
+        # before the additions (X.680 25.10 c, d), and encoded after them,
+        # in the order of their appearance in the definition (X.690 8.9.2).
+        foo = fixtures.compile_string(
+            "Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN "
+            "A ::= SEQUENCE { a BOOLEAN, ..., b BOOLEAN, ..., c BOOLEAN } "
+            "B ::= SEQUENCE { a BOOLEAN, ..., ..., c BOOLEAN } "
+            "C ::= SEQUENCE { a BOOLEAN, ..., [[ b BOOLEAN, d INTEGER ]], ..., "
+            "c BOOLEAN OPTIONAL, e NULL } "
+            "END"
+        )
+
+        self.assert_encode_decode(
+            foo,
+            "A",
+            {"a": True, "b": False, "c": True},
+            b"\x30\x09\x80\x01\xff\x82\x01\x00\x81\x01\xff",
+        )
+        self.assert_encode_decode(
+            foo, "A", {"a": True, "c": True}, b"\x30\x06\x80\x01\xff\x81\x01\xff"
+        )
+        self.assert_encode_decode(
+            foo,
+            "C",
+            {"a": True, "b": True, "d": 5, "e": None},
+            b"\x30\x0b\x80\x01\xff\x83\x01\xff\x84\x01\x05\x82\x00",
+        )
+
+        # An addition of a later version, which B does not know, is skipped
+        # up to the root member after it.
+        self.assertEqual(
+            foo.decode("B", b"\x30\x09\x80\x01\xff\x82\x01\x00\x81\x01\xff"),
+            {"a": True, "c": True},
+        )
+
+        for codec in ["der", "ber"]:
+            spec = fixtures.compile_string(
+                "Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN "
+                "B ::= SEQUENCE { a BOOLEAN, ..., ..., c BOOLEAN } "
+                "END",
+                codec,
+            )
+
+            self.assertEqual(
+                spec.decode("B", b"\x30\x09\x80\x01\xff\x82\x01\x00\x81\x01\xff"),
+                {"a": True, "c": True},
+            )
+
     def test_boolean_explicit_tags(self):
         """Test explicit tags on booleans."""
 
@@ -619,14 +668,19 @@ class BerTest(BaseTest):
             ("P", {"a": True, "b": False}, b"\x30\x06\x80\x01\xff\x81\x01\x00"),
             ("D", {"a": True, "b": True}, b"\x30\x06\x80\x01\xff\x81\x01\xff"),
             ("E", {"a": True, "b": True}, b"\x30\x06\x80\x01\xff\x81\x01\xff"),
-            ("F", {"a": True, "c": True}, b"\x30\x06\x80\x01\xff\x82\x01\xff"),
-            ("G", {"a": True, "d": True}, b"\x30\x06\x80\x01\xff\x83\x01\xff"),
+            # c is in the root, and is [1], before the addition b (X.680
+            # 25.10 c, d).
+            ("F", {"a": True, "c": True}, b"\x30\x06\x80\x01\xff\x81\x01\xff"),
+            # d is in the root, and is [1] (X.680 25.10 c, d).
+            ("G", {"a": True, "d": True}, b"\x30\x06\x80\x01\xff\x81\x01\xff"),
             ("I", {"a": True, "b": True}, b"\x30\x06\x80\x01\xff\x81\x01\xff"),
             ("J", {"a": True, "b": True}, b"\x30\x06\x80\x01\xff\x81\x01\xff"),
             ("K", {"a": True, "b": True}, b"\x30\x06\x80\x01\xff\x81\x01\xff"),
             (
                 "F",
                 {"a": True, "b": True, "c": True},
+                # In the order of their appearance in the definition (X.690
+                # 8.9.2): the addition b before c.
                 b"\x30\x09\x80\x01\xff\x82\x01\xff\x81\x01\xff",
             ),
             (
@@ -642,12 +696,12 @@ class BerTest(BaseTest):
             (
                 "G",
                 {"a": True, "b": True, "d": True},
-                b"\x30\x09\x80\x01\xff\x83\x01\xff\x81\x01\xff",
+                b"\x30\x09\x80\x01\xff\x82\x01\xff\x81\x01\xff",
             ),
             (
                 "G",
                 {"a": True, "b": True, "c": True, "d": True},
-                b"\x30\x0c\x80\x01\xff\x83\x01\xff\x81\x01\xff\x82\x01\xff",
+                b"\x30\x0c\x80\x01\xff\x82\x01\xff\x83\x01\xff\x81\x01\xff",
             ),
             (
                 "M",

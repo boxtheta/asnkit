@@ -992,7 +992,12 @@ private class Coder(
                 if (sorted) ends.add(out.size)
             }
         } else {
-            for (member in members.root) encodeMember(member, map, out, depth)
+            // The root members before the additions: those after the second
+            // extension marker are after them, as the members are "in the
+            // order of their appearance in the definition" (X.690 8.9.2).
+            for (member in members.root.subList(0, members.root.size - members.rootAfterAdditions)) {
+                encodeMember(member, map, out, depth)
+            }
         }
 
         // An addition that can not be encoded ends the additions.
@@ -1015,6 +1020,12 @@ private class Coder(
                 }
 
                 if (sorted) ends.add(out.size)
+            }
+        }
+
+        if (!isSet) {
+            for (member in members.root.subList(members.root.size - members.rootAfterAdditions, members.root.size)) {
+                encodeMember(member, map, out, depth)
             }
         }
 
@@ -1454,7 +1465,13 @@ private class Coder(
             at = result.first
             outOfData = result.second
         } else {
-            var result = decodeMemberList(members.root, members.root.size, false, data, offset, end, values, depth)
+            // In the order of their appearance in the definition (X.690
+            // 8.9.2): the root members after the second extension marker
+            // are after the additions.
+            val split = members.root.size - members.rootAfterAdditions
+            val before = members.root.subList(0, split)
+            val after = members.root.subList(split, members.root.size)
+            var result = decodeMemberList(before, before.size, false, data, offset, end, values, depth)
 
             // The additions, even when out of data, so that defaults are added.
             if (members.additions != null) {
@@ -1462,6 +1479,33 @@ private class Coder(
                 val additionsEnd = if (result.second) result.first else end
 
                 result = decodeMemberList(members.additionMembers, 0, false, data, result.first, additionsEnd, values, depth)
+
+                // Additions of a later version, which are not known, are
+                // skipped up to the first root member after them, of which
+                // the tags are distinct from theirs (X.680 25.7).
+                var skipped = result.first
+                var done = result.second
+
+                while (after.isNotEmpty() && !done) {
+                    val tag = Ber.readTag(data, skipped)
+
+                    if (after.any { types.accepts(it.type, tag.tagClass, tag.number) }) break
+
+                    skipped = skipAny(data, skipped, end ?: data.size, depth)
+
+                    val (atEnd, next) = isEnd(data, skipped, end)
+
+                    done = atEnd
+                    skipped = next
+                }
+
+                result = skipped to done
+            }
+
+            if (after.isNotEmpty()) {
+                val afterEnd = if (result.second) result.first else end
+
+                result = decodeMemberList(after, after.size, false, data, result.first, afterEnd, values, depth)
             }
 
             at = result.first

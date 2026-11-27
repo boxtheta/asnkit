@@ -645,6 +645,33 @@ security fixes.
   and a type given for a dummy parameter in the module it is given in.
   The `.asni` file of such a specification changes.
 
+- BER and DER wrote and read the root members of a `SEQUENCE` after the
+  second extension marker before the additions, in the runtimes for
+  Rust, Python, the JVM, C and WebAssembly and in the codecs that
+  `asnkit-gen-rust-codec` writes: of `SEQUENCE { a BOOLEAN, ..., b
+  BOOLEAN, ..., c BOOLEAN }`, `c` came before `b`. X.690 8.9.2 has the
+  members "in the order of their appearance in the definition", and so
+  `b` is before `c`, and a reader of a version that does not know the
+  addition skips it up to the root member after it, of which the tag is
+  distinct from its own (X.680 25.7), where it took it for a member
+  missing. The BER and DER encodings of such a type change, and so do
+  the vectors of `F` and `G` of the tests of BER.
+
+- Automatic tagging numbered the members of a `SEQUENCE` or a `SET` in the
+  order they are written, so that a root member after the second
+  extension marker was numbered after the additions: in `SEQUENCE { a
+  INTEGER, ..., b BOOLEAN, ..., c NULL }`, `b` was `[1]` and `c` `[2]`
+  (2.0.0-rc9 the same). The root members are numbered first, those after
+  the second marker too, and then the additions: "tag value zero for the
+  first ComponentType in the RootComponentTypeList, one for the second,
+  and so on", and the first addition "one greater than the largest
+  ClassNumber in the RootComponentTypeList" (X.680 25.10 c, d), so that
+  `c` is `[1]` and `b` `[2]`. The BER and DER encodings of such a type
+  change, and so does its `.asni` file, as those of
+  `tests/files/x691_a4.asn` (the example of X.691 A.4) and
+  `tests/files/x680.asn` (`A-G-1-4-4` of X.680 G.1.4.4) do, four files of
+  `tests/fixtures`, and the vectors of `F` and `G` of the tests of BER.
+
 - A type given actual parameters in the type of a member taken in by
   `COMPONENTS OF` from another module, deeper than the type of the member
   itself, as `l SEQUENCE OF P{BOOLEAN}` or `m SEQUENCE { n P{INTEGER} }`,

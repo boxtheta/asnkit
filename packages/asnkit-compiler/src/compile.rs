@@ -1510,22 +1510,38 @@ impl Compiler {
             return Ok(());
         }
 
-        // Groups are flattened, one level.
+        // Groups are flattened, one level. The root members come first,
+        // those after the second extension marker too, and then the
+        // additions, as automatic tagging numbers them: "tag value zero for
+        // the first ComponentType in the RootComponentTypeList, one for the
+        // second, and so on", and the first addition "one greater than the
+        // largest ClassNumber in the RootComponentTypeList" (X.680 25.10 c,
+        // d).
         let mut flat: Vec<&mut Member> = Vec::new();
+        let mut additions: Vec<&mut Member> = Vec::new();
+        let mut markers = 0;
 
         for item in members.iter_mut() {
+            let into = match markers {
+                1 => &mut additions,
+                _ => &mut flat,
+            };
+
             match item {
-                MemberItem::Member(member) => flat.push(member),
+                MemberItem::Member(member) => into.push(member),
                 MemberItem::Group(group) => {
                     for inner in group.iter_mut() {
                         if let MemberItem::Member(member) = inner {
-                            flat.push(member);
+                            into.push(member);
                         }
                     }
                 }
-                _ => {}
+                MemberItem::ExtensionMarker => markers += 1,
+                MemberItem::ComponentsOf(_) => {}
             }
         }
+
+        flat.extend(additions);
 
         // Automatic tagging is selected if no member written in the list
         // has a tag (X.680 25.3): one taken in by COMPONENTS OF does not

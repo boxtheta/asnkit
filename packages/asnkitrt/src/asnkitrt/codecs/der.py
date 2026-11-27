@@ -721,6 +721,7 @@ class Compiler(ber.Compiler):
             compiled = Sequence(
                 name, *self.compile_members(type_descriptor["members"], module_name)
             )
+            compiled.root_after = ber.root_after_additions(type_descriptor["members"])
         elif type_name == "SEQUENCE OF":
             compiled = SequenceOf(
                 name, self.compile_type("", type_descriptor["element"], module_name)
