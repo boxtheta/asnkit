@@ -652,36 +652,40 @@ fn compile_all_here(
         modules: tree.modules,
         files,
         dropped_fields: Vec::new(),
-        instantiated: None,
         ends: Default::default(),
         written_defaults: std::cell::Cell::new(Some(crate::compile::WRITTEN_DEFAULTS)),
         taken_in: std::cell::Cell::new(0),
     };
 
-    compiler.resolve().map_err(compile_error)?;
+    // What is written is checked: a value that is not of its type; and
+    // what the types given actual parameters are with them, which the type
+    // assignments that give them are told in. They are checked once the
+    // parameterized types are what they are with their actual parameters,
+    // in the modules as they are then, of which no copy is held, and told
+    // once what the errors of the resolver are, as if they were checked
+    // after it.
+    let written = values::Values::new(&parsed);
+    let mut checked = None;
+
+    compiler
+        .resolve_checking(&mut |modules, files, given| {
+            checked = Some(written.check_written(files).and_then(|()| match given {
+                true => values::Values::new(modules).check_instances(
+                    files,
+                    &values::instances(&parsed, files),
+                    &written,
+                ),
+                false => Ok(written.told()),
+            }));
+        })
+        .map_err(compile_error)?;
     compiler
         .apply_any_defined_by(options)
         .map_err(compile_error)?;
-    // What is written is checked once what the errors of the resolver
-    // are told: a value that is not of its type.
-    let written = values::Values::new(&parsed);
 
-    written
-        .check_written(compiler.files.as_deref())
+    let value_warnings = checked
+        .unwrap_or_else(|| Ok(written.told()))
         .map_err(compile_error)?;
-
-    // And what the types given actual parameters are with them, which
-    // the type assignments that give them are told in.
-    let value_warnings = match &compiler.instantiated {
-        Some(instantiated) => values::Values::new(instantiated)
-            .check_instances(
-                compiler.files.as_deref(),
-                &values::instances(&parsed, compiler.files.as_deref()),
-                &written,
-            )
-            .map_err(compile_error)?,
-        None => written.told(),
-    };
 
     let mut warnings = compiler.warnings();
 
@@ -695,13 +699,10 @@ fn compile_all_here(
     warnings.extend(object_warnings);
 
     // What the checks read and kept is not held while the compiled
-    // specification is written, which is the most the compiler holds: the
-    // copy of the syntax tree, what the checks of values found, and the
-    // modules with the types given actual parameters, a third more than
-    // the modules themselves.
+    // specification is written: the copy of the syntax tree and what the
+    // checks of values found.
     drop(written);
     drop(parsed);
-    compiler.instantiated = None;
     compiler.ends.take();
 
     Ok((

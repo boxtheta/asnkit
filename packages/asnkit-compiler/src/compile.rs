@@ -205,10 +205,6 @@ pub struct Compiler {
     /// no type can use and the compiler leaves out: the module of the
     /// class, its name, and the name of the field, with what it is.
     pub dropped_fields: Vec<(usize, String, String, FieldKind)>,
-    /// The modules once parameterized types are what they are with their
-    /// actual parameters, before the rest of the work of resolving, in
-    /// which the values in them are checked.
-    pub instantiated: Option<Vec<Module>>,
     /// The value assignment each value assignment that names another comes
     /// to, by module and place, followed once (`value_end()`).
     pub ends: std::cell::RefCell<HashMap<Found, Found>>,
@@ -228,6 +224,11 @@ pub struct Compiler {
 /// a type of 6000 members each `DEFAULT d`, given 6000 integers for `d`,
 /// writes 36 million, more than there is memory for.
 pub(crate) const WRITTEN_DEFAULTS: usize = 1 << 21;
+
+/// What checks the values in the types given actual parameters, given the
+/// modules, the names of the files, and whether a type or a value is given
+/// actual parameters (`Compiler::resolve_checking()`).
+pub type Instances<'a> = dyn FnMut(&[Module], Option<&[String]>, bool) + 'a;
 
 /// Where an assignment is found: the module and its place among the
 /// assignments of its kind.
@@ -2750,17 +2751,23 @@ impl Compiler {
     /// out of the types as they are written, which this does not change.
     fn write_all_effective(&mut self) -> CompileResult<()> {
         let mut memo = effective::Memo::new();
-        let mut written: Vec<(usize, usize, Type)> = Vec::new();
         let mut fields: Vec<(usize, usize, usize, Type)> = Vec::new();
 
-        for (m, module) in self.modules.iter().enumerate() {
-            for (t, assignment) in module.types.iter().enumerate() {
+        for m in 0..self.modules.len() {
+            // Each type in its place once its constraints are worked out,
+            // so that no copy of all of them is held: what they come to is
+            // worked out of the constraints as they are written, which this
+            // does not change.
+            for t in 0..self.modules[m].types.len() {
+                let assignment = &self.modules[m].types[t];
                 let mut type_ = assignment.type_.clone();
 
                 self.write_effective(&mut type_, m, &mut memo)
                     .map_err(|error| self.in_type(error, &assignment.name, assignment.location))?;
-                written.push((m, t, type_));
+                self.modules[m].types[t].type_ = type_;
             }
+
+            let module = &self.modules[m];
 
             for (c, class) in module.object_classes.iter().enumerate() {
                 for (f, field) in class.fields.iter().enumerate() {
@@ -2776,10 +2783,6 @@ impl Compiler {
             }
         }
 
-        for (m, t, type_) in written {
-            self.modules[m].types[t].type_ = type_;
-        }
-
         for (m, c, f, type_) in fields {
             self.modules[m].object_classes[c].fields[f].type_ = type_;
         }
@@ -2793,7 +2796,19 @@ impl Compiler {
     /// constraint that permits no value and a type with no finite value
     /// once constraints are worked out, which a SEQUENCE OF needs to tell
     /// if it may be empty.
+    #[cfg(test)]
     pub fn resolve(&mut self) -> CompileResult<()> {
+        self.resolve_checking(&mut |_, _, _| {})
+    }
+
+    /// `resolve()`, which gives `check` the modules once parameterized
+    /// types are what they are with their actual parameters, before the
+    /// rest of the work of resolving, with the types of the value
+    /// assignments given actual parameters, the names of the files, and
+    /// whether a type or a value is given actual parameters: the values in
+    /// them are checked so, in the modules themselves, of which no copy is
+    /// held as they are resolved, which took as much memory again.
+    pub fn resolve_checking(&mut self, check: &mut Instances) -> CompileResult<()> {
         self.drop_object_fields()?;
         self.check_definitions()?;
 
@@ -2846,17 +2861,26 @@ impl Compiler {
             self.parameterization_step_2(module);
         }
 
-        if instances || !value_types.is_empty() {
-            let mut instantiated = self.modules.clone();
+        self.check_definitions()?;
 
-            for (module, value, type_) in value_types {
-                instantiated[module].values[value].source.type_ = Some(Box::new(type_));
-            }
+        // The types of the value assignments as given actual parameters,
+        // while they are checked.
+        let given = instances || !value_types.is_empty();
+        let mut written = Vec::new();
 
-            self.instantiated = Some(instantiated);
+        for (module, value, type_) in value_types {
+            let type_ = Some(Box::new(type_));
+            let source = &mut self.modules[module].values[value].source;
+
+            written.push((module, value, std::mem::replace(&mut source.type_, type_)));
         }
 
-        self.check_definitions()?;
+        check(&self.modules, self.files.as_deref(), given);
+
+        for (module, value, type_) in written {
+            self.modules[module].values[value].source.type_ = type_;
+        }
+
         self.resolve_all()?;
         self.check_constraints()?;
         self.check_finite()
@@ -3043,7 +3067,6 @@ mod tests {
             modules: tree.modules,
             files: None,
             dropped_fields: Vec::new(),
-            instantiated: None,
         };
 
         compiler.resolve().unwrap();
@@ -3064,7 +3087,6 @@ mod tests {
             modules: tree.modules,
             files: None,
             dropped_fields: Vec::new(),
-            instantiated: None,
         };
 
         let _ = compiler.resolve();
@@ -3135,7 +3157,6 @@ mod tests {
                 modules: tree.modules,
                 files,
                 dropped_fields: Vec::new(),
-                instantiated: None,
             };
 
             if compiler.resolve().is_err() {

@@ -705,6 +705,23 @@ security fixes.
   that 2.0.0-rc9 compiled in 2 GiB compiles, and the rest is an error
   that names the limit, in less memory than 1.4 GB.
 
+- The compiler held each type twice as the constraints of all the types
+  were worked out, all the copies at once, and, of a specification with
+  a type given actual parameters, all its modules twice from the time
+  those types were what they are with them to the end, for the check of
+  the values in them. Members taken in by `COMPONENTS OF`, which may be
+  most of what a specification holds, took so twice the memory, or four
+  times: 3000 types of `COMPONENTS OF` a type of a hundred members of ten
+  constraints each took 1454 MB, and 200 types of it with one type given
+  actual parameters 2930 bytes a member. Each type is written in its
+  place once its constraints are worked out, of the constraints as they
+  are written, which that does not change, and the values of the types
+  given actual parameters are checked in the modules themselves, before
+  they are resolved, and told after the errors of the resolver as
+  before: 900 MB and 1386 bytes a member. No `.asni` file, warning or
+  error of the corpus, of `tests/valid` or of 265 sets of published
+  modules changes.
+
 - The compiler held more than at 2.0.0-rc9 at its most, a fourth more of a
   wide specification, so that one of 3400 types of a hundred members no
   longer compiled in 2 GiB: the copy of the syntax tree that the checks

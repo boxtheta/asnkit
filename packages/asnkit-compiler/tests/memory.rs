@@ -107,3 +107,44 @@ fn a_large_value_given_for_a_dummy_is_held_in_few_copies() {
 
     assert!(per_item <= 210, "{per_item} bytes an integer");
 }
+
+/// Members taken in by `COMPONENTS OF`, in a specification with a type
+/// given actual parameters, of which all the modules were copied once
+/// parameterized types were what they are with them, so that the values
+/// in them were checked in the copy as the modules were resolved; and all
+/// the types were copied again as their constraints were worked out. Each
+/// doubled what the compiler held at most, so that types of `COMPONENTS OF`
+/// that 2.0.0-rc9 compiled in 2 GiB did not compile under its limit.
+#[test]
+fn members_taken_in_are_held_once() {
+    let _one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let types = 200;
+    let members: Vec<String> = (0..100).map(|m| format!("m{m} INTEGER (0..5)")).collect();
+    let mut text = format!(
+        "W DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nP {{T}} ::= SEQUENCE {{ t T }}\n\
+         Q ::= P {{INTEGER}}\nV ::= SEQUENCE {{ {} }}\n",
+        members.join(", ")
+    );
+
+    for t in 0..types {
+        text.push_str(&format!(
+            "X{t} ::= SEQUENCE {{ COMPONENTS OF V, z BOOLEAN }}\n"
+        ));
+    }
+
+    text.push_str("END\n");
+
+    let input = asnkit_compiler::Input::String(text);
+    let before = LIVE.load(Ordering::Relaxed);
+
+    PEAK.store(before, Ordering::Relaxed);
+
+    let compiled = asnkit_compiler::compile_to_asni(&input).unwrap();
+    let per_member = (PEAK.load(Ordering::Relaxed) - before) / (types * 101);
+
+    drop(compiled);
+
+    assert!(per_member <= 1_600, "{per_member} bytes a member");
+}
