@@ -392,3 +392,55 @@ fn a_type_given_in_place_as_an_actual_parameter_is_tagged_where_it_is_written() 
         );
     }
 }
+
+/// A tagged type as an actual parameter, as `P{[2] INTEGER}`, which is a
+/// Type (X.683 9.1: "ActualParameter ::= Type | Value | ..."; X.680 31.1),
+/// was a syntax error. Its tag is implicit or explicit as the module it is
+/// written in has it (X.680 31.2.7).
+#[test]
+fn a_tagged_type_is_an_actual_parameter() {
+    let module = |tags: &str| {
+        format!(
+            "M DEFINITIONS {tags} TAGS ::= BEGIN\nP {{T}} ::= SEQUENCE {{ m T }}\n\
+             Y ::= P {{[2] INTEGER}}\nZ ::= P {{[APPLICATION 3] EXPLICIT BOOLEAN}}\nEND"
+        )
+    };
+    let value = map(&[("m", Value::Integer(5))]);
+
+    assert_eq!(
+        der(&[&module("IMPLICIT")], "M", "Y", &value),
+        [0x30, 0x03, 0x82, 0x01, 0x05]
+    );
+    assert_eq!(
+        der(&[&module("EXPLICIT")], "M", "Y", &value),
+        [0x30, 0x05, 0xa2, 0x03, 0x02, 0x01, 0x05]
+    );
+    assert_eq!(
+        der(
+            &[&module("IMPLICIT")],
+            "M",
+            "Z",
+            &map(&[("m", Value::Boolean(true))])
+        ),
+        [0x30, 0x05, 0x63, 0x03, 0x01, 0x01, 0xff]
+    );
+
+    // Given for a dummy with a tag of its own where it is used, written or
+    // automatic, it is a type of two tags, which asnkit does not read, as
+    // `[1] [2] INTEGER`: an error, where the tag of the dummy was lost.
+    for (tags, member) in [("IMPLICIT", "m [1] T"), ("AUTOMATIC", "m T")] {
+        let text = format!(
+            "M DEFINITIONS {tags} TAGS ::= BEGIN\nP {{T}} ::= SEQUENCE {{ {member} }}\n\
+             Y ::= P {{[2] INTEGER}}\nEND"
+        );
+        let error = compile(&Input::String(text)).unwrap_err();
+
+        assert!(
+            error.message.contains(
+                "is given a tagged type for its dummy parameter 'T', which has a tag where it is \
+                 used"
+            ),
+            "{error}"
+        );
+    }
+}

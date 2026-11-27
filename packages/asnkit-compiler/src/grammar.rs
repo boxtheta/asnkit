@@ -1343,6 +1343,18 @@ fn actual_parameters(i: &mut Input) -> R<Vec<Value>> {
 fn actual_parameter(i: &mut Input) -> R<Value> {
     let checkpoint = i.checkpoint();
 
+    // A tagged type (X.683 9.1: "ActualParameter ::= Type | Value | ...";
+    // X.680 31.1), as no value starts with a bracket, with one tag, as a
+    // type is anywhere.
+    if peek_char_ws(i) == Some('[') {
+        let tag = commit(tag(i))?;
+        let mut type_ = commit(parse_type(i))?;
+
+        type_.common.tag = tag;
+
+        return Ok(Value::Type(Box::new(type_)));
+    }
+
     if peek_char_ws(i).is_some_and(|c| c.is_ascii_uppercase()) {
         match parse_type(i) {
             Ok(type_) => return Ok(Value::Type(Box::new(type_))),

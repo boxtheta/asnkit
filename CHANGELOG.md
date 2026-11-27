@@ -645,6 +645,15 @@ security fixes.
   and a type given for a dummy parameter in the module it is given in.
   The `.asni` file of such a specification changes.
 
+- A tagged type as an actual parameter, as `P{[2] INTEGER}`, which is a
+  type (X.683 9.1, X.680 31.1), was a syntax error (2.0.0-rc9 the same).
+  It is read, and its tag is implicit or explicit as the module it is
+  written in has it (31.2.7). Given for a dummy parameter that has a tag
+  where it is used, written or given by automatic tagging, as `m [1] T`,
+  it makes a type of two tags, which asnkit does not read, as it does
+  not read `[1] [2] INTEGER`: that is an error that says so, and to give
+  the tagged type a type assignment of its own, by which it is read.
+
 - `EXTENSIBILITY IMPLIED` was applied to a module as it was worked on, so
   that the types of a module of it taken in by `COMPONENTS OF` into a
   module that came before it in the files were not made extensible, and

@@ -1043,6 +1043,32 @@ impl Compiler {
     }
 }
 
+/// Whether `type_`, or a type in it, is the dummy parameter `dummy` with a
+/// tag, written or given by automatic tagging.
+fn has_tagged_dummy(type_: &Type, dummy: &str) -> bool {
+    if type_.common.tag.is_some()
+        && type_.common.actual_parameters.is_none()
+        && type_.type_name() == dummy
+    {
+        return true;
+    }
+
+    match &type_.body {
+        Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+            items.iter().any(|item| match item {
+                MemberItem::Member(member) => has_tagged_dummy(&member.type_, dummy),
+                MemberItem::Group(group) => group.iter().any(|inner| match inner {
+                    MemberItem::Member(member) => has_tagged_dummy(&member.type_, dummy),
+                    _ => false,
+                }),
+                _ => false,
+            })
+        }
+        Body::SequenceOf(element, _) | Body::SetOf(element, _) => has_tagged_dummy(element, dummy),
+        _ => false,
+    }
+}
+
 /// Gives the type of each `COMPONENTS OF` in `type_`, at any depth, the
 /// module `name` as `of_module_named()` does, as that of a dummy parameter
 /// is the type given for it where the type is given its actual parameters.
@@ -2357,6 +2383,25 @@ impl Compiler {
                 type_name,
                 self.modules[module].name
             ));
+        }
+
+        // A tagged type given for a dummy that has a tag where it is used,
+        // written or automatic, would be a type of two tags, which a type
+        // has one of here: the tag of the dummy was lost.
+        for (dummy, actual) in dummy_parameters.iter().zip(&actual_parameters) {
+            if let Value::Type(actual) = actual
+                && actual.common.tag.is_some()
+                && has_tagged_dummy(parameterized, dummy)
+            {
+                return Err(format!(
+                    "Type '{used_name}' in module '{parameterized_module_name}' is given a tagged \
+                     type for its dummy parameter '{dummy}', which has a tag where it is used, in \
+                     type '{type_name}' in module '{}': that is a type of two tags, which asnkit \
+                     does not read. Give the tagged type a type assignment of its own, as \
+                     `T2 ::= [2] INTEGER`, and that type for the parameter.",
+                    self.modules[module].name
+                ));
+            }
         }
 
         let mut copy = parameterized.clone();
