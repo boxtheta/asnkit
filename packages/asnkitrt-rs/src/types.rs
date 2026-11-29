@@ -2530,15 +2530,12 @@ fn time_of_default(kind: &Kind, text: &str) -> Option<Value<'static>> {
         Kind::Generalized => crate::time::generalized_time_from_string(text, false)
             .ok()
             .map(Value::DateTime),
-        #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
         Kind::Date => crate::time::iso::date_from_string(text)
             .ok()
             .map(Value::Date),
-        #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
         Kind::TimeOfDay => crate::time::iso::time_from_string(text)
             .ok()
             .map(Value::Time),
-        #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
         Kind::DateTime => crate::time::iso::date_time_from_string(text)
             .ok()
             .map(Value::DateTime),

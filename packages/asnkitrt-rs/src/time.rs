@@ -641,14 +641,17 @@ pub fn date_time_from_string(string: &str) -> Result<DateTime> {
 
 /// The text codecs write dates and times as `str()` of Python does,
 /// and read them with `%Y-%m-%d`, `%H:%M:%S` and `%Y-%m-%dT%H:%M:%S`.
-#[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
+/// The defaults of `DATE`, `TIME-OF-DAY` and `DATE-TIME` are read so too,
+/// with or without those codecs.
 pub(crate) mod iso {
     use super::*;
 
+    #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
     pub fn date_to_string(value: &Date) -> String {
         format!("{:04}-{:02}-{:02}", value.year, value.month, value.day)
     }
 
+    #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
     pub fn time_to_string(value: &Time) -> Result<String> {
         check_local_time(value)?;
 
@@ -658,6 +661,7 @@ pub(crate) mod iso {
         ))
     }
 
+    #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
     pub fn date_time_to_string(value: &DateTime) -> Result<String> {
         Ok(format!(
             "{}T{}",
@@ -667,7 +671,6 @@ pub(crate) mod iso {
     }
 
     /// One or two digits, as many as there are.
-    #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
     fn number(cursor: &mut Cursor<'_>) -> Result<u32> {
         let mut value = 0;
         let mut digits = 0;
@@ -684,7 +687,6 @@ pub(crate) mod iso {
         if digits == 0 { Err(bad()) } else { Ok(value) }
     }
 
-    #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
     fn expect(cursor: &mut Cursor<'_>, byte: u8) -> Result<()> {
         if cursor.bytes.get(cursor.at) == Some(&byte) {
             cursor.at += 1;
@@ -695,7 +697,6 @@ pub(crate) mod iso {
         }
     }
 
-    #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
     fn read_date(cursor: &mut Cursor<'_>) -> Result<Date> {
         let year = cursor.number(4)? as i32;
 
@@ -710,7 +711,6 @@ pub(crate) mod iso {
         checked_date(year, month, day)
     }
 
-    #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
     fn read_time(cursor: &mut Cursor<'_>) -> Result<Time> {
         let hour = number(cursor)? as u8;
 
@@ -725,7 +725,6 @@ pub(crate) mod iso {
         checked_time(hour, minute, second, 0, None)
     }
 
-    #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
     pub fn date_from_string(string: &str) -> Result<Date> {
         let mut cursor = Cursor {
             bytes: string.as_bytes(),
@@ -736,7 +735,6 @@ pub(crate) mod iso {
         if cursor.done() { Ok(date) } else { Err(bad()) }
     }
 
-    #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
     pub fn time_from_string(string: &str) -> Result<Time> {
         let mut cursor = Cursor {
             bytes: string.as_bytes(),
@@ -747,7 +745,6 @@ pub(crate) mod iso {
         if cursor.done() { Ok(time) } else { Err(bad()) }
     }
 
-    #[cfg(any(feature = "jer", feature = "xer", feature = "gser"))]
     pub fn date_time_from_string(string: &str) -> Result<DateTime> {
         let mut cursor = Cursor {
             bytes: string.as_bytes(),

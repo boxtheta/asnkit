@@ -14,6 +14,7 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
+use asnkitrt::Error;
 use asnkitrt::container::Checks;
 use asnkitrt::runtime::{Options, Specification};
 use asnkitrt::types::Codec;
@@ -57,6 +58,11 @@ fn encoding_of(name: &str, written: &str) -> Vec<u8> {
     }
 }
 
+/// A codec that is not built in is not tried.
+fn unsupported<T>(result: &Result<T, Error>) -> bool {
+    matches!(result, Err(Error::Unsupported(..)))
+}
+
 #[test]
 fn values_are_encoded_and_decoded_as_the_standards_say() {
     let mut tried = 0;
@@ -71,12 +77,19 @@ fn values_are_encoded_and_decoded_as_the_standards_say() {
             let type_ = case["type"].as_str().unwrap();
             let value = value_of(&spec, type_, &case["value"]);
             let what = format!("{name} {type_} {}", case["value"]);
-            let expected = encoding_of(name, written);
-            let encoded = spec
-                .encode(type_, &value)
-                .unwrap_or_else(|error| panic!("{what}: {error}"));
+            let encoded = spec.encode(type_, &value);
 
-            assert_eq!(encoded, expected, "{what}");
+            if unsupported(&encoded) {
+                continue;
+            }
+
+            let expected = encoding_of(name, written);
+
+            assert_eq!(
+                encoded.unwrap_or_else(|error| panic!("{what}: {error}")),
+                expected,
+                "{what}"
+            );
 
             let decoded = spec
                 .decode(type_, &expected)
