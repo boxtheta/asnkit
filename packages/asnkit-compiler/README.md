@@ -112,7 +112,7 @@ crash:
   weighs, from 0.89 to 1.11 MiB for each million bytes, of members of every kind measured: constraints, defaults small
   and large, enumerations, named numbers, strings, `WITH COMPONENTS`,
   `SEQUENCE OF` and types in types. The limit is met at 1.3 GB at most,
-  and a specification under it takes 1.5 GB at most. The most that 2.0.0-rc9
+  and a specification under it takes 1.5 GB at most. The most that 2.0.0-rc8
   compiled in 2 GiB, 4100 types of `COMPONENTS OF` a type of a hundred
   members of ten constraints each, weighs 1 237 000 000 bytes and
   compiles in 1.1 GB. Types that each take in two of the one before them,

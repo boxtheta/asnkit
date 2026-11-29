@@ -10,8 +10,25 @@ security fixes.
 
 ## [Unreleased]
 
+## [2.0.0-rc9] - 2026-11-29
+
 ### Added
 
+- `org.boxtheta:asnkitrt`, the runtime for the JVM, is published to
+  GitHub Packages with each release, at
+  `https://maven.pkg.github.com/boxtheta/asnkit`. A build that depends
+  on it needs a token of GitHub that can `read:packages`, as
+  `packages/asnkitrt-jvm/README.md` tells.
+- `asnkitrt-c`: `include/asnkitrt.hpp`, the runtime for C++17 and
+  later. It is only a header, over `asnkitrt.h` and the same library:
+  `asnkit::spec` and `asnkit::value` free what they hold, a value is
+  copied deeply and moved cheaply, what an accessor gives is a view
+  (`asnkit::value_view`, `std::string_view`, `asnkit::bytes_view`), and
+  an error is thrown as an `asnkit::error`, of a class for each status.
+  `examples/question.cpp` is `examples/question.c` in C++.
+- `asnkitrt-c`: `asnkit_last_error_status()`, the status of the last
+  error of the thread, which tells which error a function that returned
+  a `NULL` handle had.
 - The compiler reads the object fields and object-set fields of
   classes (X.681 9), as `&error ERROR` and `&Errors ERROR OPTIONAL`,
   and keeps `OPTIONAL`, `UNIQUE` and `DEFAULT` of every field in the
@@ -546,6 +563,13 @@ security fixes.
 
 ### Fixed
 
+- `asnkitrt-c`: `asnkit_map_set()` and `asnkit_value_new_choice()` kept
+  the pointer to the name they were given, of the member or of the
+  alternative, rather than a copy of it. A program that gave a name in
+  a buffer it then freed or used again had a value with a name that
+  was freed or changed, and reading or encoding it read freed memory.
+  Names that are string literals were not affected. It was so from
+  2.0.0-rc1 on; the names are now copied.
 - Defaults that are valid ASN.1 were written in a form no runtime used,
   or one that the runtimes did not read as the value it is, in silence:
   - A `REAL` in braces, `{ mantissa 3, base 2, exponent -1 }`, was a
@@ -660,7 +684,7 @@ security fixes.
   that double with each, and met no limit: 18 such types, and 200 types
   of `COMPONENTS OF` a type of a hundred members each a type of a hundred
   members given actual parameters, ran out of memory and aborted
-  (2.0.0-rc9 the same, at 18 and 100). Each type given actual parameters
+  (2.0.0-rc8 the same, at 18 and 100). Each type given actual parameters
   is counted, by what it weighs, with what `COMPONENTS OF` copies, and
   more than the limit, 1 342 177 280 bytes, is an error that names it.
   And the compiled specification of one large type assignment, as such a
@@ -675,9 +699,9 @@ security fixes.
   constraint names was copied into it too, as the constraint was resolved
   and again as its effective constraints were worked out, though no
   runtime uses a single value of a `SEQUENCE OF`: one value of 100 000
-  integers in the constraints of 150 members, which 2.0.0-rc9 compiled in
+  integers in the constraints of 150 members, which 2.0.0-rc8 compiled in
   1845 MB, ran out of memory and aborted, and so did one written in braces
-  in 100 members, which 2.0.0-rc9 compiled in 228 MB. A value in braces
+  in 100 members, which 2.0.0-rc8 compiled in 228 MB. A value in braces
   given so is held once, in a value assignment that the constraints name,
   of a name no ASN.1 can write, and the values of a constraint by
   reference are resolved for what is wrong in them and not kept, but
@@ -687,7 +711,7 @@ security fixes.
   default takes 544 MB. The `.asni` file does not change.
 
 - A type written as the setting of a type field of an object, or as the
-  `DEFAULT` of a type field of a class, was not checked (2.0.0-rc9 the
+  `DEFAULT` of a type field of a class, was not checked (2.0.0-rc8 the
   same): `&T SEQUENCE { b INTEGER DEFAULT TRUE }`, `&T INTEGER
   (0..TRUE)` and `&T SEQUENCE { a INTEGER, a BOOLEAN }` compiled in
   silence, where the type of a type assignment is an error, and so did a
@@ -700,7 +724,7 @@ security fixes.
   actual parameters, which is otherwise told as before.
 
 - A tagged type as an actual parameter, as `P{[2] INTEGER}`, which is a
-  type (X.683 9.1, X.680 31.1), was a syntax error (2.0.0-rc9 the same).
+  type (X.683 9.1, X.680 31.1), was a syntax error (2.0.0-rc8 the same).
   It is read, and its tag is implicit or explicit as the module it is
   written in has it (31.2.7). Given for a dummy parameter that has a tag
   where it is used, written or given by automatic tagging, as `m [1] T`,
@@ -713,7 +737,7 @@ security fixes.
   module that came before it in the files were not made extensible, and
   were in the other order; and it was not applied to an `ENUMERATED`, nor
   to the element of a `SEQUENCE OF` or a `SET OF`, nor to a type given in
-  place as an actual parameter or that of a field of a class (2.0.0-rc9
+  place as an actual parameter or that of a field of a class (2.0.0-rc8
   the same). X.680 13.4: it "is equivalent to the textual insertion of an
   extension marker ("...") in the definition of each type in the module
   for which it is permitted", and an `ENUMERATED` permits one (20.1). The
@@ -728,7 +752,7 @@ security fixes.
   INTEGER }}`, `P{SEQUENCE OF SEQUENCE { e INTEGER }}` or `P{CHOICE { e
   INTEGER, f NULL }}`, in a module of `AUTOMATIC TAGS`, was not tagged
   automatically, and a tag in it was not given the mode of its module
-  (2.0.0-rc9 the same). Its lists are tagged as those of the module it is
+  (2.0.0-rc8 the same). Its lists are tagged as those of the module it is
   written in are: "When the ComponentTypeLists production occurs within
   the definition of a module for which automatic tagging is selected"
   (X.680 25.3), whatever the module of the parameterized type. The BER
@@ -751,7 +775,7 @@ security fixes.
   order they are written, so that a root member after the second
   extension marker was numbered after the additions: in `SEQUENCE { a
   INTEGER, ..., b BOOLEAN, ..., c NULL }`, `b` was `[1]` and `c` `[2]`
-  (2.0.0-rc9 the same). The root members are numbered first, those after
+  (2.0.0-rc8 the same). The root members are numbered first, those after
   the second marker too, and then the additions: "tag value zero for the
   first ComponentType in the RootComponentTypeList, one for the second,
   and so on", and the first addition "one greater than the largest
@@ -766,7 +790,7 @@ security fixes.
   `COMPONENTS OF` from another module, deeper than the type of the member
   itself, as `l SEQUENCE OF P{BOOLEAN}` or `m SEQUENCE { n P{INTEGER} }`,
   was looked up in the module that takes the member in: it was the `P` of
-  that module, in silence, or an error that there is none (2.0.0-rc9 the
+  that module, in silence, or an error that there is none (2.0.0-rc8 the
   same). And a value in the constraints of a type given as an actual
   parameter, as `v` of `P{INTEGER (0..v)}` or `P{SEQUENCE { a INTEGER
   (0..v) }}`, was the `v` of the module of `P`, or an error that there is
@@ -834,7 +858,7 @@ security fixes.
   before, ran out of memory; and at the top of a type it counted the
   members in the types of what it took in, once for each type that took
   them in, so that 700 types each of `COMPONENTS OF W` and a member, of a
-  `W` of a hundred members each of a type of two, which 2.0.0-rc9
+  `W` of a hundred members each of a type of two, which 2.0.0-rc8
   compiled, were refused. What is copied is now counted in all the
   specification, whatever way it is taken in by, as is what is taken in
   of each type, which is held once; and once a name is met twice in the
@@ -843,7 +867,7 @@ security fixes.
   at once. It was counted in parts of members, a member, each constraint
   of its type and its default, each priced at 1.5 KB, what the costliest
   takes, up to 1 048 576 of them, so that 3500 types of `COMPONENTS OF` a
-  type of a hundred members `INTEGER (0..255) DEFAULT 0`, which 2.0.0-rc9
+  type of a hundred members `INTEGER (0..255) DEFAULT 0`, which 2.0.0-rc8
   compiled in 1725 MB, and 1000 of a type of a hundred members of ten
   constraints each, were refused; and a default given a value for a dummy
   value was one part whatever its size, so that 200 types of `COMPONENTS
@@ -854,10 +878,10 @@ security fixes.
   (0.89 to 1.11 MiB for each million bytes) of the memory a specification of members of every kind measured takes
   of them (see the README of `asnkit-compiler`). Every specification of
   `COMPONENTS OF` of the review of this, and of every shape measured,
-  that 2.0.0-rc9 compiled in 2 GiB compiles, the most of it 4100 types of
+  that 2.0.0-rc8 compiled in 2 GiB compiles, the most of it 4100 types of
   `COMPONENTS OF` a type of a hundred members of ten constraints, in 1.1
-  GB, of which 2.0.0-rc9 took 2024 MB; and the 200 types of the default
-  above, which 2.0.0-rc9 compiled only as it did not put the value in the
+  GB, of which 2.0.0-rc8 took 2024 MB; and the 200 types of the default
+  above, which 2.0.0-rc8 compiled only as it did not put the value in the
   default, compile in 1.27 GB, and 2000 of them meet the limit. More is
   an error that names the limit.
 
@@ -878,7 +902,7 @@ security fixes.
   error of the corpus, of `tests/valid` or of 265 sets of published
   modules changes.
 
-- The compiler held more than at 2.0.0-rc9 at its most, a fourth more of a
+- The compiler held more than at 2.0.0-rc8 at its most, a fourth more of a
   wide specification, so that one of 3400 types of a hundred members no
   longer compiled in 2 GiB: the copy of the syntax tree that the checks
   of values and of objects read, and what those checks kept, were still
@@ -887,7 +911,7 @@ security fixes.
   compact form. The copy and the checks are let go of before, and each
   type assignment is written in the compact form and let go of in turn:
   2000 such types take 916 MB at most, where they took 1295 MB at
-  2.0.0-rc9 and 1613 MB before, and 3400 compile in 1590 MB.
+  2.0.0-rc8 and 1613 MB before, and 3400 compile in 1590 MB.
 
 - A real number of very many digits took the compiler a time that grew
   as the square of its length, 15 seconds for four million digits: its
@@ -1197,36 +1221,6 @@ security fixes.
   fields written in one line, is told without counting the characters
   before it in the line, where each place took time that grew with the
   length of the line.
-
-## [2.0.0-rc9] - 2026-11-25
-
-### Added
-
-- `org.boxtheta:asnkitrt`, the runtime for the JVM, is published to
-  GitHub Packages with each release, at
-  `https://maven.pkg.github.com/boxtheta/asnkit`. A build that depends
-  on it needs a token of GitHub that can `read:packages`, as
-  `packages/asnkitrt-jvm/README.md` tells.
-- `asnkitrt-c`: `include/asnkitrt.hpp`, the runtime for C++17 and
-  later. It is only a header, over `asnkitrt.h` and the same library:
-  `asnkit::spec` and `asnkit::value` free what they hold, a value is
-  copied deeply and moved cheaply, what an accessor gives is a view
-  (`asnkit::value_view`, `std::string_view`, `asnkit::bytes_view`), and
-  an error is thrown as an `asnkit::error`, of a class for each status.
-  `examples/question.cpp` is `examples/question.c` in C++.
-- `asnkitrt-c`: `asnkit_last_error_status()`, the status of the last
-  error of the thread, which tells which error a function that returned
-  a `NULL` handle had.
-
-### Fixed
-
-- `asnkitrt-c`: `asnkit_map_set()` and `asnkit_value_new_choice()` kept
-  the pointer to the name they were given, of the member or of the
-  alternative, rather than a copy of it. A program that gave a name in
-  a buffer it then freed or used again had a value with a name that
-  was freed or changed, and reading or encoding it read freed memory.
-  Names that are string literals were not affected. It was so from
-  2.0.0-rc1 on; the names are now copied.
 
 ## [2.0.0-rc8] - 2026-11-14
 

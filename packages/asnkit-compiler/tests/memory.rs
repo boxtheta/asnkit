@@ -147,7 +147,7 @@ fn a_value_in_braces_given_for_a_dummy_is_held_in_few_copies() {
 /// in them were checked in the copy as the modules were resolved; and all
 /// the types were copied again as their constraints were worked out. Each
 /// doubled what the compiler held at most, so that types of `COMPONENTS OF`
-/// that 2.0.0-rc9 compiled in 2 GiB did not compile under its limit.
+/// that 2.0.0-rc8 compiled in 2 GiB did not compile under its limit.
 #[test]
 fn members_taken_in_are_held_once() {
     let _one = ONE_AT_A_TIME
@@ -185,7 +185,7 @@ fn members_taken_in_are_held_once() {
 /// A value given for a dummy value that is put in the constraints of many
 /// members, by reference or in braces, which was copied into each of them,
 /// twice, so that one of 100 000 integers in the constraints of 150 or 100
-/// members ran out of memory (A6 of review 7), where 2.0.0-rc9 compiled
+/// members ran out of memory (A6 of review 7), where 2.0.0-rc8 compiled
 /// them. It is held once.
 #[test]
 fn a_value_given_for_a_dummy_in_constraints_is_held_once() {
@@ -227,7 +227,7 @@ fn a_value_given_for_a_dummy_in_constraints_is_held_once() {
 /// another, which is one large type assignment: the readable form of its
 /// compiled specification was held whole before it was made compact, two
 /// to three times what the compact form takes, so that types that
-/// 2.0.0-rc9 compiled in 1.2 GB took 1.1 GB (A7 of review 7).
+/// 2.0.0-rc8 compiled in 1.2 GB took 1.1 GB (A7 of review 7).
 #[test]
 fn a_large_type_assignment_is_written_compact_at_once() {
     let _one = ONE_AT_A_TIME

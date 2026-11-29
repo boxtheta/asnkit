@@ -560,7 +560,7 @@ fn members_ref(type_: &Type) -> Option<&Vec<MemberItem>> {
 /// counted in all the types and not in each, as two such ways of types,
 /// each within a limit of its own, may need more memory than there is.
 /// What `COMPONENTS OF` takes in of a type is worked out once, and is
-/// counted where it is copied, and once more as it is held. 2.0.0-rc9
+/// counted where it is copied, and once more as it is held. 2.0.0-rc8
 /// compiled at most about 1 237 000 000 bytes of it in 2 GiB (4100 types of
 /// `COMPONENTS OF` a type of a hundred members each of ten constraints),
 /// which compile in 1.1 GB; the limit, a twelfth more, is met at 1.3 GB at
@@ -3552,7 +3552,7 @@ mod tests {
     /// Types given actual parameters in one another, each given the one
     /// before twice, as `P2{T} ::= SEQUENCE { a P1{T}, b P1{T} }`, make
     /// copies of the parameterized types that double with each, which met
-    /// no limit and ran out of memory (A7 of review 7, 2.0.0-rc9 the same).
+    /// no limit and ran out of memory (A7 of review 7, 2.0.0-rc8 the same).
     /// The copies are counted with what COMPONENTS OF takes in, and more
     /// than the limit is an error that names it, here of 4 MiB.
     #[test]
@@ -3608,9 +3608,9 @@ mod tests {
     /// What `COMPONENTS OF` copies is priced at what it takes: of a member
     /// `INTEGER (0..255) DEFAULT 0`, three parts at the worst case of 1.5
     /// KB each, so that 3500 types of COMPONENTS OF a type of a hundred of
-    /// them, which 2.0.0-rc9 compiled in 1725 MB and this compiles in
+    /// them, which 2.0.0-rc8 compiled in 1725 MB and this compiles in
     /// about 500 MB, were refused; and 4100 of a type of a hundred members
-    /// of ten constraints `(1)`, the most of them that 2.0.0-rc9 compiled
+    /// of ten constraints `(1)`, the most of them that 2.0.0-rc8 compiled
     /// in 2 GiB, in 2024 MB (A3 of review 7). A hundredth of them, a
     /// hundred times, is under the limit.
     #[test]
