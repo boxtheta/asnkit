@@ -937,7 +937,9 @@ is not in as few bytes as possible (X.696 8.7.2), a length or an
 `ENUMERATED` in the long form of no bytes, an `INTEGER` of no bytes,
 and a `BIT STRING`, or the presence bits of the additions, with more
 than 7 unused bits, or with unused bits and no byte. A PER or UPER
-decoder rejects an `INTEGER` with no bounds of no bytes.
+decoder rejects an `INTEGER` with no bounds of no bytes, and the index
+of an addition of a `CHOICE` or an `ENUMERATED` of 64 or more of no
+bytes (X.691 11.6.2).
 
 ### Limits of a decoder
 
@@ -951,6 +953,11 @@ UPER therefore has a number of items it may read from the data it is
 given: 8 for each byte of it, and 1024 more. Each element of a
 `SEQUENCE OF` or a `SET OF` and each character of a string is one, and
 data that has more is rejected.
+
+PER and UPER write and read a `SEQUENCE` or a `SET` of no more than
+127 extension additions, the most whose number is a length of one byte
+(X.691 11.9.3.4, 11.9.3.6). A value with additions of one of more, or
+data that tells of more, is an error.
 
 ### Members
 

@@ -74,6 +74,7 @@ TEST_MODULES = [
     "tests.test_constraints_checker",
     "tests.test_robust",
     "tests.test_character_string",
+    "tests.test_per_extensions",
     "tests.test_defaults",
 ]
 

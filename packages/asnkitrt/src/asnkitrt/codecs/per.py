@@ -409,23 +409,38 @@ class Encoder(object):
             chunk_length = length - offset
 
     def append_normally_small_non_negative_whole_number(self, value):
+        """A choice index or an enumeration index of the additions (X.691
+        11.6): a bit 0 and 6 bits up to 63, else a bit 1 and the number as
+        a semi-constrained whole number with its length, which aligned PER
+        pads to a byte (11.7.1, 11.9.3.5).
+
+        """
+
         if value < 64:
             self.append_non_negative_binary_integer(value, 7)
         else:
             self.append_bit(1)
+            self.align()
             length = (value.bit_length() + 7) // 8
             self.append_length_determinant(length)
             self.append_non_negative_binary_integer(value, 8 * length)
 
     def append_normally_small_length(self, value):
+        """The number of the extension additions of a SEQUENCE or a SET
+        (X.691 11.9.3.4): a bit 0 and 6 bits of the number less one up to
+        64, else a bit 1 and the number as a length, which aligned PER pads
+        to a byte (11.9.3.6). More than 127 is not supported.
+
+        """
+
         if value <= 64:
             self.append_non_negative_binary_integer(value - 1, 7)
         elif value <= 127:
-            self.append_non_negative_binary_integer(0x100 | value, 9)
+            self.append_bit(1)
+            self.align()
+            self.append_length_determinant(value)
         else:
-            raise NotImplementedError(
-                "Normally small length number >127 is not yet supported."
-            )
+            raise EncodeError("Normally small length number >127 is not yet supported.")
 
     def append_constrained_whole_number(self, value, minimum, maximum, number_of_bits):
         _range = maximum - minimum + 1
@@ -595,22 +610,35 @@ class Decoder(object):
 
     def read_normally_small_non_negative_whole_number(self):
         if not self.read_bit():
-            decoded = self.read_non_negative_binary_integer(6)
-        else:
-            length = self.read_length_determinant()
-            decoded = self.read_non_negative_binary_integer(8 * length)
+            return self.read_non_negative_binary_integer(6)
 
-        return decoded
+        self.align()
+        length = self.read_length_determinant()
+
+        # A number of 64 or more is of a byte or more (X.691 11.6.2, 11.7.4).
+        if length == 0:
+            raise DecodeError(
+                "Expected a normally small number of a byte or more.",
+                offset=self.number_of_read_bits(),
+            )
+
+        return self.read_non_negative_binary_integer(8 * length)
 
     def read_normally_small_length(self):
         if not self.read_bit():
             return self.read_non_negative_binary_integer(6) + 1
-        elif not self.read_bit():
-            return self.read_non_negative_binary_integer(7)
-        else:
-            raise NotImplementedError(
-                "Normally small length number >64 is not yet supported."
+
+        self.align()
+        length = self.read_non_negative_binary_integer(8)
+
+        # 128 or more is in two bytes or more, with the first bit 1.
+        if length & 0x80:
+            raise DecodeError(
+                "Normally small length number >127 is not yet supported.",
+                offset=self.number_of_read_bits(),
             )
+
+        return length
 
     def read_constrained_whole_number(self, minimum, maximum, number_of_bits):
         _range = maximum - minimum + 1

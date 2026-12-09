@@ -889,7 +889,10 @@ pub fn read_enumerated(
     extensible: bool,
 ) -> Result<core::result::Result<usize, usize>> {
     if extensible && r.bit()? {
-        return Ok(Err(r.normally_small_whole_number()? as usize));
+        // An index beyond a usize is of no addition known.
+        let index = r.normally_small_whole_number()?;
+
+        return Ok(Err(usize::try_from(index).unwrap_or(usize::MAX)));
     }
 
     let index = r.uint(bits_of(root.saturating_sub(1) as u128))? as usize;
