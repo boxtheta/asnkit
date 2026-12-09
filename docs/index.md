@@ -89,7 +89,9 @@ The message of an `EncodeError`, a `DecodeError` and a
 `Question.id: ...`. Where one is made from another exception, as one of
 `json`, that is its `__cause__`. What a codec does not support, as an
 `ANY` in JER, is a `NotImplementedError`, and a file that can not be
-read is an `OSError`.
+read is an `OSError`. A value or data beyond a limit of a codec, as a
+`SEQUENCE` of more than 127 extension additions in PER, is an
+`EncodeError` or a `DecodeError`.
 
 ## What the constraints check
 

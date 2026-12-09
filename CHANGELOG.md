@@ -10,6 +10,36 @@ security fixes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Aligned PER: an index of 64 or more of an addition of a `CHOICE` or
+  of an `ENUMERATED`, and the number of the additions of a
+  `SEQUENCE` or a `SET` that has 65 to 127 of them, were written with
+  no padding between their bit 1 and their length, in every runtime
+  that has PER: those for Rust, Python, C and WebAssembly. That length
+  is octet-aligned (X.691 11.6.2, 11.7.1, 11.9.3.4, 11.9.3.6), and the
+  bytes of such a value change: `x64`, the addition of the index 64, of
+  a `CHOICE`, was `C0 50 00 01 80` and is `C0 01 40 01 80`, and a
+  `SEQUENCE` of 70 additions starts `E0 46` where it started `E8 C0`.
+  What earlier versions wrote of such a value in aligned PER is no
+  longer read as that value: it is a `DecodeError`, or another value.
+  UPER, which does not pad, and the code that `asnkit-gen-rust-codec`
+  makes, which is of UPER, are as they were.
+- PER and UPER: the index of an addition of 64 or more in a length of
+  no bytes, which X.691 11.6.2 does not allow, was read as the index 0,
+  the first addition. It is a `DecodeError`. In the runtimes for Rust,
+  C and WebAssembly, an index of 2^64 or more, or of 2^32 or more where
+  a pointer is of 32 bits, as in WebAssembly, was read as the index it
+  is modulo that number; it is one of an addition of a later version,
+  as any index of no addition known.
+- `asnkitrt` (Python), PER and UPER: a value with additions of a
+  `SEQUENCE` or a `SET` of more than 127 additions, which no runtime
+  writes, is an `EncodeError`, and data that tells of more than 127 a
+  `DecodeError`, as in the runtime for Rust. Each was a
+  `NotImplementedError`, which code that catches `asnkitrt.Error` did not
+  catch. The message of the decoders of both runtimes said more than
+  64, and says more than 127.
+
 ## [2.0.0-rc9] - 2026-11-29
 
 ### Added

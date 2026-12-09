@@ -1,0 +1,264 @@
+{
+ "comment": [
+  "Values of the types of tests/files/per_extensions.asn, compiled to",
+  "tests/files/per_extensions.asni, and what PER and UPER make of them, worked out by hand",
+  "of X.691 (02/2021), as 'why' tells, and not taken from a runtime. JSON values are",
+  "written as in tests/vectors (tests/vectors/values.py). Licensed under the Apache",
+  "License 2.0, see LICENSE-COMPILER."
+ ],
+ "cases": [
+  {
+   "type": "Seq64",
+   "value": {
+    "a": true,
+    "e63": true
+   },
+   "why": "The extension bit 1, a 1, the number of the additions 64 as 0 and 63 in 6 bits (X.691 11.9.3.4), the 64 bits of their presence, of which the last is 1, and in PER padding to a byte, then e63 in an open type, 01 80 (11.2).",
+   "per": "df8000000000000000800180",
+   "uper": "df800000000000000080c000"
+  },
+  {
+   "type": "Seq70",
+   "value": {
+    "a": true,
+    "e69": true
+   },
+   "why": "1, 1, then 70 additions: a bit 1 and 70 as a length (X.691 11.9.3.4, 11.9.3.6), which PER pads to a byte: 111 00000 = E0, 46; UPER: 111 01000110. Then the 70 bits of the presence, the last 1, padding in PER, and 01 80.",
+   "per": "e0460000000000000000040180",
+   "uper": "e8c0000000000000000080c000"
+  },
+  {
+   "type": "Seq70",
+   "value": {
+    "a": true,
+    "e0": true
+   },
+   "why": "As above, with the first bit of the presence 1.",
+   "per": "e0468000000000000000000180",
+   "uper": "e8d0000000000000000000c000"
+  },
+  {
+   "type": "Set70",
+   "value": {
+    "a": true,
+    "e69": true
+   },
+   "why": "As Seq70: the members of a SET are in the order of their tags (X.691 21.2), which AUTOMATIC TAGS give in the order they are written.",
+   "per": "e0460000000000000000040180",
+   "uper": "e8c0000000000000000080c000"
+  },
+  {
+   "type": "Seq127",
+   "value": {
+    "a": true,
+    "e126": true
+   },
+   "why": "127 additions, the most a length of one byte holds (X.691 11.9.3.6): PER E0 7F, then 127 bits of presence, the last 1, and padding, 02; UPER 111 01111111.",
+   "per": "e07f000000000000000000000000000000020180",
+   "uper": "efe0000000000000000000000000000000406000"
+  },
+  {
+   "type": "Choice70",
+   "value": {
+    "$choice": [
+     "x63",
+     true
+    ]
+   },
+   "why": "The extension bit 1, then the index 63 among the additions as 0 and 63 in 6 bits (X.691 11.6.1, 23.8), and x63 in an open type, 01 80.",
+   "per": "bf0180",
+   "uper": "bf0180"
+  },
+  {
+   "type": "Choice70",
+   "value": {
+    "$choice": [
+     "x64",
+     true
+    ]
+   },
+   "why": "1, then the index 64 as a bit 1 and a semi-constrained whole number of one byte with its length (X.691 11.6.2, 11.7, 11.9.3.6), which PER pads to a byte: 11 000000 = C0, 01 40; UPER: 11 00000001 01000000. Then 01 80.",
+   "per": "c001400180",
+   "uper": "c050006000"
+  },
+  {
+   "type": "Choice70",
+   "value": {
+    "$choice": [
+     "x69",
+     true
+    ]
+   },
+   "why": "As x64, with the index 69, 45.",
+   "per": "c001450180",
+   "uper": "c051406000"
+  },
+  {
+   "type": "Enum70",
+   "value": "e63",
+   "why": "The extension bit 1, then the index 63 among the additions as 0 and 63 in 6 bits (X.691 14.3, 11.6.1).",
+   "per": "bf",
+   "uper": "bf"
+  },
+  {
+   "type": "Enum70",
+   "value": "e64",
+   "why": "1, then 64 as a bit 1 and a length 01 and 40, which PER pads to a byte (X.691 11.6.2): C0 01 40; UPER: 11 00000001 01000000.",
+   "per": "c00140",
+   "uper": "c05000"
+  },
+  {
+   "type": "Enum70",
+   "value": "e69",
+   "why": "As e64, with 69, 45.",
+   "per": "c00145",
+   "uper": "c05140"
+  },
+  {
+   "type": "Wrap",
+   "value": {
+    "b": true,
+    "c": {
+     "$choice": [
+      "x64",
+      true
+     ]
+    },
+    "e": "e69",
+    "s": {
+     "a": true,
+     "e69": true
+    },
+    "z": 85
+   },
+   "why": "b 1, then c as Choice70 x64 after it: PER 1 11 00000 = E0, 01 40 01 80; e as Enum70 e69: C0 01 45; s as Seq70: E0 46, 70 bits and padding, 01 80; z in a byte, aligned in PER (X.691 11.5.7.2): 55. UPER has the same fields with no padding.",
+   "per": "e001400180c00145e046000000000000000004018055",
+   "uper": "e0280030180a2f46000000000000000004060154"
+  }
+ ],
+ "decodes": [
+  {
+   "type": "Choice70",
+   "codec": "per",
+   "encoded": "c0090100000000000000000180",
+   "value": {
+    "$choice": [
+     "",
+     null
+    ]
+   },
+   "why": "The index 2^64, in 9 bytes, of no addition known: an alternative of a later version, skipped (X.691 23.8). It is not the index 0."
+  },
+  {
+   "type": "Choice70",
+   "codec": "uper",
+   "encoded": "c2404000000000000000006000",
+   "value": {
+    "$choice": [
+     "",
+     null
+    ]
+   },
+   "why": "The same in UPER."
+  },
+  {
+   "type": "Enum70",
+   "codec": "per",
+   "encoded": "c009010000000000000000",
+   "value": null,
+   "why": "The index 2^64 of no value known, of a later version."
+  },
+  {
+   "type": "Enum70",
+   "codec": "uper",
+   "encoded": "c240400000000000000000",
+   "value": null,
+   "why": "The same in UPER."
+  }
+ ],
+ "errors": [
+  {
+   "type": "Choice70",
+   "codec": "per",
+   "operation": "decode",
+   "encoded": "c000",
+   "why": "An index of 64 or more of no byte: a semi-constrained whole number is of one byte or more (X.691 11.6.2, 11.7.4)."
+  },
+  {
+   "type": "Enum70",
+   "codec": "per",
+   "operation": "decode",
+   "encoded": "c000",
+   "why": "The same of an ENUMERATED."
+  },
+  {
+   "type": "Seq128",
+   "codec": "per",
+   "operation": "encode",
+   "value": {
+    "a": true,
+    "e127": true
+   },
+   "why": "128 additions, which the runtimes do not write."
+  },
+  {
+   "type": "Seq128",
+   "codec": "per",
+   "operation": "decode",
+   "encoded": "e08080",
+   "why": "128 additions, in a length of two bytes, 80 80 (X.691 11.9.3.7), which the runtimes do not read."
+  },
+  {
+   "type": "Choice70",
+   "codec": "uper",
+   "operation": "decode",
+   "encoded": "c000",
+   "why": "An index of 64 or more of no byte: a semi-constrained whole number is of one byte or more (X.691 11.6.2, 11.7.4)."
+  },
+  {
+   "type": "Enum70",
+   "codec": "uper",
+   "operation": "decode",
+   "encoded": "c000",
+   "why": "The same of an ENUMERATED."
+  },
+  {
+   "type": "Seq128",
+   "codec": "uper",
+   "operation": "encode",
+   "value": {
+    "a": true,
+    "e127": true
+   },
+   "why": "128 additions, which the runtimes do not write."
+  },
+  {
+   "type": "Seq128",
+   "codec": "uper",
+   "operation": "decode",
+   "encoded": "f01000",
+   "why": "128 additions, in a length of two bytes, 80 80 (X.691 11.9.3.7), which the runtimes do not read."
+  },
+  {
+   "type": "Choice70",
+   "codec": "per",
+   "operation": "decode",
+   "encoded": "c050000180",
+   "why": "What 2.0.0-rc9 and earlier wrote of x64, with no padding: the length is read from 50, 80 bytes, which are not there."
+  },
+  {
+   "type": "Enum70",
+   "codec": "per",
+   "operation": "decode",
+   "encoded": "c05000",
+   "why": "What 2.0.0-rc9 and earlier wrote of e64."
+  },
+  {
+   "type": "Seq70",
+   "codec": "per",
+   "operation": "decode",
+   "encoded": "e8c00000000000000000800180",
+   "why": "What 2.0.0-rc9 and earlier wrote of Seq70 with e69: the number of the additions is read from C0, a length of two bytes, of 128 or more."
+  }
+ ]
+}

@@ -428,11 +428,16 @@ pub trait BitSink {
         Ok(())
     }
 
+    /// A choice index or an enumeration index of the additions (X.691
+    /// 11.6): a bit 0 and 6 bits up to 63, else a bit 1 and the number
+    /// as a semi-constrained whole number with its length, which aligned
+    /// PER pads to a byte (11.7.1, 11.9.3.5).
     fn normally_small_whole_number(&mut self, value: u128) {
         if value < 64 {
             self.uint(value, 7);
         } else {
             self.bit(true);
+            self.align();
 
             let length = bits_of(value).div_ceil(8);
 
@@ -441,11 +446,17 @@ pub trait BitSink {
         }
     }
 
+    /// The number of the extension additions of a SEQUENCE or a SET
+    /// (X.691 11.9.3.4): a bit 0 and 6 bits of the number less one up to
+    /// 64, else a bit 1 and the number as a length, which aligned PER
+    /// pads to a byte (11.9.3.6). More than 127 is not supported.
     fn normally_small_length(&mut self, value: usize) -> Result<()> {
         if value <= 64 {
             self.uint(value as u128 - 1, 7);
         } else if value <= 127 {
-            self.uint(0x100 | value as u128, 9);
+            self.bit(true);
+            self.align();
+            self.length(value);
         } else {
             return encode_error("Normally small length number >127 is not yet supported.");
         }
@@ -803,27 +814,47 @@ impl<'a> Reader<'a> {
         Ok(Value::from_twos_complement(&bytes))
     }
 
+    /// See `BitSink::normally_small_whole_number`.
     pub fn normally_small_whole_number(&mut self) -> Result<u128> {
         if !self.bit()? {
             self.uint(6)
         } else {
+            self.align();
+
             let length = self.length()?;
+
+            // A number of 64 or more is of a byte or more (X.691 11.6.2,
+            // 11.7.4).
+            if length == 0 {
+                return decode_error(
+                    "Expected a normally small number of a byte or more.",
+                    self.position,
+                );
+            }
 
             self.uint(8 * length)
         }
     }
 
+    /// See `BitSink::normally_small_length`.
     pub fn normally_small_length(&mut self) -> Result<usize> {
         if !self.bit()? {
-            Ok(self.uint(6)? as usize + 1)
-        } else if !self.bit()? {
-            Ok(self.uint(7)? as usize)
-        } else {
-            decode_error(
-                "Normally small length number >64 is not yet supported.",
-                self.position,
-            )
+            return Ok(self.uint(6)? as usize + 1);
         }
+
+        self.align();
+
+        let length = self.uint(8)? as usize;
+
+        // 128 or more is in two bytes or more, with the first bit 1.
+        if length & 0x80 != 0 {
+            return decode_error(
+                "Normally small length number >127 is not yet supported.",
+                self.position,
+            );
+        }
+
+        Ok(length)
     }
 }
 
@@ -2168,7 +2199,8 @@ impl<'a> Coder<'a> {
         let additions = choice_additions(members);
 
         if members.additions.is_some() && r.bit()? {
-            let index = r.normally_small_whole_number()? as usize;
+            // An index beyond a usize is of no addition known.
+            let index = usize::try_from(r.normally_small_whole_number()?).unwrap_or(usize::MAX);
 
             return match additions.get(index) {
                 // One of a later version.
