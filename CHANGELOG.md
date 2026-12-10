@@ -10,6 +10,8 @@ security fixes.
 
 ## [Unreleased]
 
+## [2.0.0-rc91] - 2026-12-10
+
 ### Changed
 
 - JER, in the runtimes for Rust, Python and the JVM, and so in those
@@ -2166,6 +2168,7 @@ WebAssembly runtime on npm.
   `application/vnd.asnkit.asnst+cbor`, guidelines for third-party
   runtimes, a corpus of `.asni` files and more than 5,300 test vectors.
 
+[2.0.0-rc91]: https://github.com/boxtheta/asnkit/releases/tag/v2.0.0-rc91
 [2.0.0-rc9]: https://github.com/boxtheta/asnkit/releases/tag/v2.0.0-rc9
 [2.0.0-rc8]: https://github.com/boxtheta/asnkit/releases/tag/v2.0.0-rc8
 [2.0.0-rc7]: https://github.com/boxtheta/asnkit/releases/tag/v2.0.0-rc7
