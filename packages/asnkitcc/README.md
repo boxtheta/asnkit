@@ -34,8 +34,14 @@ $ echo 300e0201011609497320312b313d333f \
 A type that is in more than one module is given as `Module.Type`.
 `--input-hex` and `--output-hex` read and write the binary codecs as
 hexadecimal digits, and `--lenient` has DER decode what BER allows,
-and BER and DER leave out what follows the members of a `SEQUENCE` or
-a `SET`.
+BER and DER leave out what follows the members of a `SEQUENCE` or a
+`SET`, JER leave out the members of an object that a `SEQUENCE` or a
+`SET` without an extension marker does not have, and XER the elements
+of such a `SEQUENCE` or `SET`, and attributes, namespaces, comments,
+processing instructions and CDATA sections, and read any declaration of
+XML 1.0 in UTF-8, a byte order mark and white-space before the document
+element, and what XER was written as before: a `REAL` as `0.0E0` and an
+item that is a `NULL` named as the items are.
 An `ANY` is
 copied as the bytes it was decoded from, so it can only be converted
 between BER and DER.
@@ -90,6 +96,14 @@ a `REAL` or of a string that may have control characters, which are
 elements in it (X.680 12.15.5). A DTD tells no text at all, as the
 digits of an `INTEGER`, and has a `SET` in the order of its members, as
 asnkit writes it.
+
+An addition that is not `OPTIONAL` or `DEFAULT` must be there only in a
+value that has it, an addition of its group or one after it (X.680
+25.13, 25.15): the JSON Schema requires it then with
+`dependentRequired`, and the XML Schema and the DTD have each addition,
+with those after it, in a sequence that may be left out. An `xs:all`
+has elements only, and so the XML Schema lets such an addition of a
+`SET` be left out in any value.
 
 `compile` and `generate` print warnings on standard error, of what is
 valid ASN.1 but likely to cause trouble, as types that refer to

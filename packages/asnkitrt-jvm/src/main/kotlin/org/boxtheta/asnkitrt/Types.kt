@@ -161,6 +161,18 @@ internal class MemberInfo(
     val mayBeAbsent: Boolean get() = optional || unknownDefault
 }
 
+/** How a member a value does not have is taken: see [Members.missing]. */
+internal enum class Missing {
+    /** It is not in the value. */
+    ABSENT,
+
+    /** It is its default. */
+    DEFAULT,
+
+    /** The value is not one of the type. */
+    ERROR,
+}
+
 internal sealed class Addition {
     class Of(
         val member: MemberInfo,
@@ -196,6 +208,11 @@ internal class Members(
             }
     }
 
+    /** All members, in the order they are defined in: the additions between the root members before and after them. */
+    val defined: List<MemberInfo> by lazy {
+        root.subList(0, root.size - rootAfterAdditions) + additionMembers + root.subList(root.size - rootAfterAdditions, root.size)
+    }
+
     private val byName: Map<String, MemberInfo> by lazy {
         // The first of a name, as a search in order finds it.
         val names = LinkedHashMap<String, MemberInfo>()
@@ -208,6 +225,32 @@ internal class Members(
 
     /** The additions, in the order they are encoded in. */
     val additionMembers: List<MemberInfo> get() = all.subList(root.size, all.size)
+
+    /**
+     * How each member of [all], in that order, is taken if a value does not have it, `present` telling which members
+     * the value has, in JER and XER. The value has the additions up to the last it has as the root members, each
+     * OPTIONAL, DEFAULT or there, those of the group of that one too (X.680 25.13, 25.15), and none after it: it is of
+     * the version before them, in which they are not, and so have no defaults either.
+     */
+    fun missing(present: (MemberInfo) -> Boolean): List<Missing> {
+        fun of(member: MemberInfo): Missing =
+            when {
+                member.mayBeAbsent -> Missing.ABSENT
+                member.default != null -> Missing.DEFAULT
+                else -> Missing.ERROR
+            }
+
+        val units =
+            additions.orEmpty().map {
+                when (it) {
+                    is Addition.Of -> listOf(it.member)
+                    is Addition.Group -> it.members
+                }
+            }
+        val last = units.indexOfLast { unit -> unit.any(present) }
+
+        return root.map(::of) + units.flatMapIndexed { index, unit -> unit.map { if (index <= last) of(it) else Missing.ABSENT } }
+    }
 }
 
 internal sealed class Kind {
@@ -271,15 +314,20 @@ internal sealed class Kind {
         val members: Members,
     ) : Kind()
 
-    /** `elementName` is what an item is called in XER. */
+    /**
+     * `elementName` is what an item is called in XER, and `itemTypeName` the name of the kind of its type, which an
+     * item that is a NULL is called whatever name it is given (X.680 26.4, Table 5).
+     */
     class SequenceOf(
         val element: Int,
         val elementName: String = "",
+        val itemTypeName: String = "",
     ) : Kind()
 
     class SetOf(
         val element: Int,
         val elementName: String = "",
+        val itemTypeName: String = "",
     ) : Kind()
 
     class Str(
@@ -891,8 +939,9 @@ private class Lowering(
                 is Body.Sequence -> Kind.Sequence(lowerMembers(body.items, module))
                 is Body.Set -> Kind.Set(lowerMembers(body.items, module))
                 is Body.Choice -> Kind.Choice(lowerMembers(body.items, module))
-                is Body.SequenceOf -> Kind.SequenceOf(lowerType(body.element, module), elementNameOf(body.element, body.elementName))
-                is Body.SetOf -> Kind.SetOf(lowerType(body.element, module), elementNameOf(body.element, body.elementName))
+                is Body.SequenceOf ->
+                    Kind.SequenceOf(lowerType(body.element, module), elementNameOf(body.element, body.elementName), elementNameOf(body.element, null))
+                is Body.SetOf -> Kind.SetOf(lowerType(body.element, module), elementNameOf(body.element, body.elementName), elementNameOf(body.element, null))
                 is Body.AnyDefinedBy -> Kind.AnyDefinedBy(body.value, body.choices.map { it.value to lowerType(it.type, module) })
             }
 

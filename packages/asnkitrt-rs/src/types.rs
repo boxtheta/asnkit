@@ -303,6 +303,62 @@ impl Members {
             .chain(self.all().skip(self.root.len()))
             .chain(after)
     }
+
+    /// How each member of `all()`, in that order, is taken if a value
+    /// does not have it, `present` telling which members the value has,
+    /// in JER and XER. The value has the additions up to the last it has
+    /// as the root members, each OPTIONAL, DEFAULT or there, those of
+    /// the group of that one too (X.680 25.13, 25.15), and none after
+    /// it: it is of the version before them, in which they are not, and
+    /// so have no defaults either.
+    #[cfg(any(feature = "jer", feature = "xer"))]
+    pub(crate) fn missing(&self, present: impl Fn(&MemberInfo) -> bool) -> Vec<Missing> {
+        fn of(member: &MemberInfo) -> Missing {
+            if member.may_be_absent() {
+                Missing::Absent
+            } else if member.default.is_some() {
+                Missing::Default
+            } else {
+                Missing::Error
+            }
+        }
+
+        let additions: Vec<&[MemberInfo]> = self
+            .additions
+            .iter()
+            .flatten()
+            .map(|addition| match addition {
+                Addition::Member(member) => core::slice::from_ref(member),
+                Addition::Group(group) => group.as_slice(),
+            })
+            .collect();
+        let last = additions
+            .iter()
+            .rposition(|addition| addition.iter().any(&present));
+        let mut missing: Vec<Missing> = self.root.iter().map(of).collect();
+
+        for (index, addition) in additions.iter().enumerate() {
+            missing.extend(addition.iter().map(|member| match last {
+                Some(last) if index <= last => of(member),
+                _ => Missing::Absent,
+            }));
+        }
+
+        missing
+    }
+}
+
+/// How a member a value does not have is taken: see
+/// [`Members::missing`].
+#[cfg(any(feature = "jer", feature = "xer"))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Missing {
+    /// It is not in the value.
+    Absent,
+    /// It is its default.
+    Default,
+    /// The value is not one of the type.
+    Error,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -389,6 +445,10 @@ pub struct TypeNode {
     /// XER. That is the name given to them, or else the name of their
     /// kind, as `INTEGER`, `SEQUENCE` or the name of a type.
     pub element_name: Option<String>,
+    /// For a SEQUENCE OF and a SET OF: the name of the kind of their
+    /// elements, which those of a NULL are called whatever name they are
+    /// given (X.680 26.4, Table 5).
+    pub item_type_name: Option<String>,
 }
 
 /// The IEEE 754 formats a REAL can be restricted to.
@@ -727,6 +787,7 @@ fn placeholder() -> TypeNode {
         begins_with_any: false,
         canonical: None,
         element_name: None,
+        item_type_name: None,
     }
 }
 
@@ -1305,6 +1366,7 @@ impl<'a> Lowering<'a> {
                 element_name,
             } => {
                 node.element_name = Some(element_name_of(element, element_name.as_deref()));
+                node.item_type_name = Some(element_name_of(element, None));
 
                 Kind::SequenceOf(self.lower_type(element, module)?)
             }
@@ -1313,6 +1375,7 @@ impl<'a> Lowering<'a> {
                 element_name,
             } => {
                 node.element_name = Some(element_name_of(element, element_name.as_deref()));
+                node.item_type_name = Some(element_name_of(element, None));
 
                 Kind::SetOf(self.lower_type(element, module)?)
             }

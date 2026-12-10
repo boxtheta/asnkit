@@ -31,7 +31,9 @@ use asnkit_compiler::Input;
 use asnkitrt::container::{self, Checks};
 use asnkitrt::node::Const;
 use asnkitrt::runtime::{Options, Specification};
-use asnkitrt::types::{Codec, Constraints, Kind, MemberInfo, Members, StrKind, TypeId, Types};
+use asnkitrt::types::{
+    Addition, Codec, Constraints, Kind, MemberInfo, Members, StrKind, TypeId, Types,
+};
 
 /// How deep types are nested in each other, at most, as the codecs have it.
 const MAX_DEPTH: usize = 256;
@@ -365,6 +367,47 @@ const CONTROLS: [&str; 32] = [
     "si", "dle", "dc1", "dc2", "dc3", "dc4", "nak", "syn", "etb", "can", "em", "sub", "esc", "is4",
     "is3", "is2", "is1",
 ];
+
+/// The additions of a SEQUENCE or a SET, each a member or a group, in
+/// the order they are defined in.
+fn addition_units(members: &Members) -> Vec<&[MemberInfo]> {
+    members
+        .additions
+        .iter()
+        .flatten()
+        .map(|addition| match addition {
+            Addition::Member(member) => core::slice::from_ref(member),
+            Addition::Group(group) => group.as_slice(),
+        })
+        .collect()
+}
+
+/// If a member must be there in a value that has it as a member.
+fn mandatory(member: &MemberInfo) -> bool {
+    !member.optional && !member.has_default()
+}
+
+/// If an addition must be there, which it is only in a value of a version
+/// that has it: one with it, or a member of its group, or an addition after
+/// it (X.680 25.13, 25.15). A model of each member on its own, as in the
+/// root, does not tell this.
+fn additions_nest(members: &Members) -> bool {
+    addition_units(members).into_iter().flatten().any(mandatory)
+}
+
+/// The name of the elements of the items of the SEQUENCE OF or SET OF
+/// `id`, of type `item`, in XER: the identifier they are given, or the
+/// name of their type, which a NULL always has, as its value is empty
+/// (X.680 26.4, 26.9, 26.10, Table 5).
+fn item_name(types: &Types, id: TypeId, item: TypeId) -> String {
+    let node = types.node(types.node(id).concrete);
+
+    match types.kind(item) {
+        Kind::Null => node.item_type_name.clone(),
+        _ => node.element_name.clone(),
+    }
+    .unwrap_or_default()
+}
 
 // JSON Schema.
 
@@ -758,7 +801,7 @@ impl JsonSchema<'_> {
         let mut required = Vec::new();
         let mut conditions = Vec::new();
 
-        for member in members.all() {
+        for (index, member) in members.all().enumerate() {
             let inner = format!("{path}.{}", member.name);
             let schema = match self.types.kind(member.ty) {
                 Kind::AnyDefinedBy { value, choices } if !choices.is_empty() => {
@@ -772,8 +815,33 @@ impl JsonSchema<'_> {
 
             properties.push((member.name.clone(), schema));
 
-            if !member.optional && !member.has_default() {
+            if index < members.root.len() && mandatory(member) {
                 required.push(text(&member.name));
+            }
+        }
+
+        // An addition that must be there is so if it or an addition of its
+        // group, or one after it, is (X.680 25.13, 25.15).
+        let mut dependent = Vec::new();
+        let mut before: Vec<&str> = Vec::new();
+
+        for unit in addition_units(members) {
+            before.extend(
+                unit.iter()
+                    .filter(|member| mandatory(member))
+                    .map(|member| member.name.as_str()),
+            );
+
+            for member in unit {
+                let names: Vec<Json> = before
+                    .iter()
+                    .filter(|name| **name != member.name)
+                    .map(|name| text(name))
+                    .collect();
+
+                if !names.is_empty() {
+                    dependent.push((member.name.clone(), Json::Array(names)));
+                }
             }
         }
 
@@ -784,6 +852,10 @@ impl JsonSchema<'_> {
 
         if !required.is_empty() {
             schema.push("required", Json::Array(required));
+        }
+
+        if !dependent.is_empty() {
+            schema.push("dependentRequired", Json::Object(dependent));
         }
 
         if members.additions.is_none() {
@@ -1261,7 +1333,9 @@ impl Dtd<'_> {
             | Kind::CharacterString(members) => {
                 let mut particles = Vec::new();
 
-                for member in members.all() {
+                // Those of a SEQUENCE in the order they are defined in (X.680
+                // 25.20). A DTD has no way to tell those of a SET in any.
+                for member in members.defined() {
                     self.declare(
                         &member.name,
                         member.ty,
@@ -1276,6 +1350,26 @@ impl Dtd<'_> {
                     });
                 }
 
+                // Each addition, with those after it, left out or there as
+                // one, as a value of a version before it or of one after
+                // (X.680 25.13, 25.15).
+                if additions_nest(members) {
+                    let after = particles.split_off(particles.len() - members.root_after_additions);
+                    let mut additions =
+                        particles.split_off(members.root.len() - members.root_after_additions);
+                    let mut nested = None;
+
+                    for unit in addition_units(members).iter().rev() {
+                        let mut unit_particles = additions.split_off(additions.len() - unit.len());
+
+                        unit_particles.extend(nested.take());
+                        nested = Some(format!("({})?", unit_particles.join(", ")));
+                    }
+
+                    particles.extend(nested);
+                    particles.extend(after);
+                }
+
                 if particles.is_empty() {
                     "EMPTY".to_string()
                 } else {
@@ -1288,11 +1382,7 @@ impl Dtd<'_> {
                     Some(size) if !size.extensible && size.min.is_some_and(|min| min > 0) => '+',
                     _ => '*',
                 };
-                let name = types
-                    .node(types.node(id).concrete)
-                    .element_name
-                    .clone()
-                    .unwrap_or_default();
+                let name = item_name(types, id, *item);
 
                 format!(
                     "({}){repeat}",
@@ -1817,7 +1907,8 @@ impl XmlSchema<'_> {
                         .map(|(name, _)| empty_element(name)),
                 ),
             ),
-            // The members of a SET in any order (X.693 9.3.5).
+            // The members of a SEQUENCE in the order they are defined in
+            // (X.680 25.20), those of a SET in any (X.680 27.9).
             Kind::Sequence(members)
             | Kind::Set(members)
             | Kind::External(members)
@@ -1829,8 +1920,47 @@ impl XmlSchema<'_> {
                 };
                 let mut particles = Vec::new();
 
-                for member in members.all() {
+                for member in members.defined() {
                     particles.push(self.particle(member, path, depth)?);
+                }
+
+                // Each addition, with those after it, left out or there as
+                // one, as a value of a version before it or of one after
+                // (X.680 25.13, 25.15). An `all` has elements only, and so
+                // has an addition of a SET that must be there as one that
+                // may be left out.
+                if additions_nest(members) {
+                    let after = particles.split_off(particles.len() - members.root_after_additions);
+                    let mut additions =
+                        particles.split_off(members.root.len() - members.root_after_additions);
+
+                    if group == "all" {
+                        for (particle, member) in additions
+                            .iter_mut()
+                            .zip(addition_units(members).into_iter().flatten())
+                        {
+                            if mandatory(member) {
+                                particle.attributes.push(("minOccurs", "0".to_string()));
+                            }
+                        }
+
+                        particles.extend(additions);
+                    } else {
+                        let mut nested = None;
+
+                        for unit in addition_units(members).iter().rev() {
+                            let mut unit_particles =
+                                additions.split_off(additions.len() - unit.len());
+
+                            unit_particles.extend(nested.take());
+                            nested =
+                                Some(xs("sequence").with("minOccurs", 0).children(unit_particles));
+                        }
+
+                        particles.extend(nested);
+                    }
+
+                    particles.extend(after);
                 }
 
                 if particles.is_empty() {
@@ -1844,11 +1974,7 @@ impl XmlSchema<'_> {
                     Some(size) if !size.extensible => (size.min.unwrap_or(0), size.max),
                     _ => (0, None),
                 };
-                let name = types
-                    .node(types.node(id).concrete)
-                    .element_name
-                    .clone()
-                    .unwrap_or_default();
+                let name = item_name(types, id, *item);
                 let inner = format!("{path}[]");
                 // A BOOLEAN, an ENUMERATED and a CHOICE have no element of
                 // their own as an item (X.693 9.3.6): the item is what is in

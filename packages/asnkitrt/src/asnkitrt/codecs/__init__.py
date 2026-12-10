@@ -103,7 +103,19 @@ class ErrorWithLocation(Exception):
 
     @property
     def location_str(self) -> str:
-        return ".".join(loc.name for loc in self.location[::-1] if loc.name)
+        # An item of a SEQUENCE OF or a SET OF is after what it is in, as
+        # L[1], as the other runtimes have it.
+        text = ""
+
+        for loc in self.location[::-1]:
+            if not loc.name:
+                continue
+            elif text and not loc.name.startswith("["):
+                text += "."
+
+            text += loc.name
+
+        return text
 
     def __str__(self) -> str:
         if self.location:
@@ -116,6 +128,84 @@ class EncodeError(ErrorWithLocation, _EncodeError):
     """General ASN.1 encode error."""
 
     pass
+
+
+class Item(BaseType):
+    """The item `index` of a SEQUENCE OF or a SET OF, as a location of an
+    error.
+
+    """
+
+    def __init__(self, index: int) -> None:
+        super().__init__("[{}]".format(index), "item")
+
+
+def in_items(code: Any, items: Any) -> List[Any]:
+    """`code` of each of `items`, with the index of the one an error is
+    of in its location.
+
+    """
+
+    done = []
+
+    for index, item in enumerate(items):
+        try:
+            done.append(code(item))
+        except ErrorWithLocation as e:
+            e.add_location(Item(index))
+            raise e
+
+    return done
+
+
+def read_or(message: str, read: Any, *args: Any) -> Any:
+    """What `read` makes of `args`, a text of a value it reads, of which
+    what is not one of a value is a `DecodeError` of `message`, as in the
+    other runtimes, and not the error it gives.
+
+    """
+
+    try:
+        return read(*args)
+    except _DecodeError:
+        raise
+    except (ValueError, OverflowError, Error):
+        raise DecodeError(message) from None
+
+
+def missing_members(members: Any, units: Any, present: Any) -> List[str]:
+    """How each of `members` is taken if a value does not have it,
+    `present` telling which names the value has, in JER and XER:
+    "absent", "default" or "error". `units` are the indexes in `members`
+    of each addition, of a member or of the members of a group. The value
+    has the additions up to the last it has as the root members, each
+    OPTIONAL, DEFAULT or there, those of the group of that one too (X.680
+    25.13, 25.15), and none after it: it is of the version before them,
+    in which they are not, and so have no defaults either.
+
+    """
+
+    def of(member: Any) -> str:
+        if member.optional or (member.has_default() and not member.has_known_default()):
+            return "absent"
+        elif member.has_known_default():
+            return "default"
+        else:
+            return "error"
+
+    taken = [of(member) for member in members]
+    last = None
+
+    for number, unit in enumerate(units):
+        if any(members[index].name in present for index in unit):
+            last = number
+
+    for number, unit in enumerate(units):
+        if last is None or number > last:
+            for index in unit:
+                taken[index] = "absent"
+
+    return taken
 
 
 class NamedNumbersMixin(object):

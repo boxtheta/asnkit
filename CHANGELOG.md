@@ -10,8 +10,256 @@ security fixes.
 
 ## [Unreleased]
 
+### Changed
+
+- JER, in the runtimes for Rust, Python and the JVM, and so in those
+  for C and WebAssembly and in `asnkitcc convert`: the decoder rejects
+  what X.697 does not write of the type, which it took, and of which it
+  left out or chose a part. The READMEs of the runtimes told of this
+  leniency as a known limit. Each is a
+  `DecodeError` (`Error::Decode`, `DecodeException`), with the location
+  of what is wrong, as `E.c` or `S.zzz`, where it was decoded:
+  - An object of a `CHOICE` with more than one member (X.697 31.3.1).
+    `{"c":{"x":1,"y":true}}` of `E ::= SEQUENCE { c C }`, with
+    `C ::= CHOICE { x INTEGER, y BOOLEAN }`, was `{"c":{"x":1}}`, and
+    is an error at `E.c`.
+  - A member of an object of a `SEQUENCE` or a `SET` without an
+    extension marker that the type does not have (X.697 27.3.1, 29):
+    `{"a":1,"zzz":2}` of `S ::= SEQUENCE { a INTEGER }` was `{"a":1}`,
+    and is an error at `S.zzz`, as the JSON Schema of `asnkitcc schema`
+    had it with `"additionalProperties": false`. `lenient` has the
+    decoder leave out such a member, as BER leaves out what is after
+    the members; JER did not look at `lenient`. A member that a type
+    with an extension marker does not have is an addition of a later
+    version, which a decoder does not take as an error (X.680 6, 7.1),
+    and is still left out.
+  - A name given more than once in an object, which no object of X.697
+    has (27.3.1, 31.3.1, 24.3), lenient or not. The last of a name was
+    taken: `{"a":1,"a":2}` was `{"a":2}`.
+  - A member of the object of a `BIT STRING` but `value` and `length`
+    (X.697 24.3).
+  - A value that is not a string of an `ENUMERATED` with an extension
+    marker (X.697 22.1), as `5`, which was an item of a later version.
+  - `NaN`, `Infinity` and `-Infinity` outside a string, which are not
+    JSON (ECMA-404 8), and which were the special values of a `REAL`.
+    They are the strings `"NaN"`, `"INF"` and `"-INF"` (X.697 23.2).
+    The error says `Expected a JSON value.` in each runtime.
+  - A JSON integer of more than 4300 digits, which the runtimes for Rust
+    and the JVM refused already, is `A JSON integer with too many
+    digits.` in that for Python too, where it was `Malformed data:
+    ValueError: ...`.
+- JER, in the same runtimes: an `OPTIONAL` or `DEFAULT` member that is
+  not there may be given as `null` (X.697 27.3.4), which was an error
+  unless the type of the member was `NULL`. `{"p":1,"q":null}` of
+  `Base ::= SEQUENCE { p INTEGER, q BOOLEAN OPTIONAL }` is `{"p":1}`, and
+  a `DEFAULT` member given as `null` is its default. Of a member of type
+  `NULL` or of an open type, `null` is still its value, and
+  `{"q":null,"q":true}` is still a name given twice.
+- JER and XER, in the same runtimes: an addition group is there or not
+  as a whole (X.680 25.13), and a value of an addition has the additions
+  before it (X.680 25.15). Of
+  `MG ::= SEQUENCE { a INTEGER, ..., [[ b INTEGER, d BOOLEAN OPTIONAL ]],
+  e INTEGER OPTIONAL, ..., c INTEGER }`, `{"a":1,"c":3}` and
+  `<MG><a>1</a><c>3</c></MG>`, which were refused by the encoders and the
+  decoders for the missing `b`, are written and read; `{"a":1,"e":5,"c":3}`
+  is still an error, at `MG.b`. A `DEFAULT` addition is its default only
+  when an addition after it is there: of
+  `D ::= SEQUENCE { a INTEGER, ..., b INTEGER DEFAULT 7, c INTEGER
+  OPTIONAL }`, `{"a":1}` was `{"a":1,"b":7}` and is `{"a":1}`, a value
+  of the version before the additions, as PER decodes it; `{"a":1,"c":2}`
+  is `{"a":1,"b":7,"c":2}`. `asnkitcc schema` has it so: the JSON Schema
+  requires such an addition with `dependentRequired` only when it, an
+  addition of its group or one after it is there, where it was required
+  always, and the XML Schema and the DTD have each addition, with those
+  after it, in a sequence that may be left out, as
+  `(a, (b, d?, (e?)?)?, c)`. The XML Schema of a `SET` lets such an
+  addition be left out, as an `xs:all` has elements only. The schemas of
+  types without such an addition are as they were.
+- JER, in the same runtimes: a member that is missing is an error at
+  that member, as `MG.b`, where it was at the type, and an error of an
+  item of a `SEQUENCE OF` or a `SET OF` tells its index in the runtime
+  for Python too, as `L[1]`, as it did in the others. The messages of
+  the runtime for Python are those of the others: `Expected one
+  alternative of the CHOICE, not more.` (was `..., but got 2.`),
+  `Expected a name of an alternative of the CHOICE.`, `Expected an
+  enumeration value.` and `Expected a JSON string.` for an `ENUMERATED`
+  that is not a string, `A member is not found in the object.`, and
+  `Expected a date or a time.` and `Invalid DURATION.`, which were
+  `Malformed data: ValueError: ...` and an `EncodeError`. The runtime
+  for the JVM says `a float of 64 bits here` of a `REAL`, where it said
+  `a double here`.
+- JER, in the runtimes for Rust and the JVM: the members of a `SEQUENCE`
+  with two extension markers are written in the order they are defined
+  in, as XER writes them and the runtime for Python wrote them:
+  `{"a":1,"b":2,"c":3}` of
+  `M ::= SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL, ..., c INTEGER }`
+  was `{"a":1,"c":3,"b":2}`. The order of the members of an object is
+  not a part of its value, and the decoders read both.
+- JER, `REAL`, in the same runtimes: a number is the value it denotes
+  (X.697 23.3), and is never read as another value.
+  - A number with a minus sign that is 0, as `-0.0` or `-0e0`, was read
+    as minus zero, and written again as `"-0"`, where `-0` was read as
+    0. Both are the number 0, and minus zero is only the string `"-0"`
+    (X.697 23.1.1, 23.2): each is read as 0, and written again as `0.0`.
+  - A number too large for a float of 64 bits, as `1e400`, was read as
+    PLUS-INFINITY, or MINUS-INFINITY, and one too close to 0, as
+    `1e-400`, as 0 or minus zero. They are a `DecodeError`, which says
+    that a `REAL` is a float of 64 bits in the runtime. An integer of
+    that size, as 10<sup>400</sup>, was an `EncodeError` of the
+    decoder in the runtimes for Rust and the JVM and infinite in that
+    for Python, and is a `DecodeError` too.
+- JER, `REAL` given to the encoder as an integer, in the same runtimes:
+  it is written as that integer if a float of 64 bits holds it, if
+  only to the nearest one, as 2<sup>60</sup> + 1, written
+  `1152921504606846977` and read as 2<sup>60</sup>. One that no float
+  holds, as 10<sup>400</sup>, which the runtimes for Rust and the JVM
+  wrote as it is, and which no decoder read, and for which that for
+  Python raised an `OverflowError`, is an `EncodeError` in each: `The
+  integer is too large for a REAL.` `docs/file_formats.md` tells that a
+  `REAL` decoded is a float, so that `40` decoded as a `REAL` is written
+  again as `40.0`.
+- XER, in the runtimes for Rust, Python and the JVM, and so in those
+  for C and WebAssembly and in `asnkitcc convert`: the decoder rejects
+  what BASIC-XER (X.693 8) does not have of the type, which it took,
+  and of which it left out or chose a part, as JER now does. The
+  READMEs told of this leniency as a known limit. Each is a
+  `DecodeError` (`Error::Decode`, `DecodeException`), with the location
+  of what is wrong, as `E.c` or `S.zzz`:
+  - An element of a `CHOICE` with more than one alternative in it
+    (X.680 29.11). `<E><c><x>1</x><y><true/></y></c></E>` of
+    `E ::= SEQUENCE { c C }`, with `C ::= CHOICE { x INTEGER, y
+    BOOLEAN }`, was `{"c":{"x":1}}`, and is an error at `E.c`, lenient
+    or not, as is `<E><c></c></E>`.
+  - An element of a member that a `SEQUENCE` or a `SET` without an
+    extension marker does not have: `<S><a>1</a><zzz>2</zzz></S>` of
+    `S ::= SEQUENCE { a INTEGER }` was `{"a":1}`, and is an error at
+    `S.zzz`, as the XML Schema of `asnkitcc schema` has it. `lenient`
+    has the decoder leave it out; XER did not look at `lenient`. Of a
+    type with an extension marker it is an addition of a later version
+    (X.693 8.6.2) and still left out, but only where additions are: in
+    a `SEQUENCE`, not among the root members before the marker.
+  - A member given twice, lenient or not: `<S><a>1</a><a>2</a></S>` was
+    `{"a":1}`, and is an error at `S.a`. So is `<E><c>..</c><c>..</c></E>`.
+  - The members of a `SEQUENCE` in another order than they are defined
+    in (X.680 25.20), which were taken in any order, lenient or not:
+    `<O><c>3</c><a>1</a></O>` is an error at `O.a`. A `SET` is still in
+    any order (X.680 27.9). A mandatory member that is missing is an
+    error at that member, as `O.c`, where it was at the type.
+  - The document element not named after the type (X.693 8.3.1), and an
+    item of a `SEQUENCE OF` or a `SET OF` in an element not named as the
+    items of its type are (X.680 26.3 to 26.10), as `<L><X>2</X></L>`
+    of `L ::= SEQUENCE OF INTEGER`. Both were taken whatever their name.
+  - An attribute, a namespace (`xmlns` or a prefix), a comment and a
+    processing instruction, which BASIC-XER does not have (X.693
+    8.1.2), and which were left out. `lenient` has the decoder leave
+    them out still. The runtime for Python took an element of a prefix,
+    as `<xml:zz/>`, and refused one of a prefix not declared even when
+    lenient; it is as the others: `XER has no namespaces.`, and read by
+    its local name when lenient.
+  - A CDATA section, which BASIC-XER does not have (X.693 8.1.2): `XER
+    has no CDATA sections.`, and its text when lenient. Text that reads
+    as `<!DOCTYPE`, which the runtime for Python refused anywhere, as in
+    `&lt;!DOCTYPE`, is taken.
+  - Anything before the document element but the declaration
+    `<?xml version="1.0" encoding="UTF-8"?>`, spelled so, and white
+    space after it (X.693 8.2.1, 8.2.2): another declaration, as
+    `<?xml version="1.0"?>` or one with `standalone`, a byte order mark,
+    and white space with no declaration, which were taken. A decoder
+    told to be lenient takes them. A declaration of another version of
+    XML than 1.0 or of another encoding than UTF-8, which was taken and
+    read as UTF-8, is an error even then: `The document is not of XML
+    1.0.`, `The document is not in UTF-8.` A document type declaration
+    is `A document type declaration is not supported.` in each runtime,
+    where those for Rust and the JVM said `Bad XML.`
+  - A `REAL` that is not a `realnumber` (X.680 12.9): with a 0 before
+    another digit but before a point and a fraction that is not all 0,
+    as `00`, `01.5`, `0.0E0` and `-0.0E5`, or a 0 before the first digit
+    of its exponent, as `1E05` (X.693 9.2.4). A decoder told to be
+    lenient reads them, as earlier versions wrote 0 as `0.0E0`.
+  - An item of a `SEQUENCE OF` or a `SET OF` of `NULL` named as the
+    items are given, as `<z />` of `SEQUENCE OF z NULL`: it is the empty
+    element of the name of its type, `<NULL />`, whatever name the items
+    are given (X.680 26.4, 26.9, 26.10, Table 5). A decoder told to be
+    lenient reads the other name, as earlier versions wrote it.
+  - Text where there are elements, as `<E><c>x<x>1</x></c></E>`, an
+    element where there is text, as `<I><x/>1</I>`, a `NULL` with text,
+    as `<N><n>x</n></N>`, an `ENUMERATED` with more than one item or an
+    item that is not empty (X.693 8.3.7), and an item not of a type
+    without an extension marker. The text was left out, and the first
+    item taken. An item of a later version of an `ENUMERATED`, and an
+    alternative of a later version of a `CHOICE`, with an extension
+    marker, decode to nothing (X.693 8.6.3, 8.6.4), also as items of a
+    `SEQUENCE OF`, where they were errors.
+  - An `INTEGER` with `+`, a 0 before another digit or `-0`, as `+1`,
+    `01` and `-0`, which XMLSignedNumber does not have (X.680 19.9,
+    12.8).
+- XER, `REAL`, in the same runtimes: a number too large for a float of
+  64 bits, as `1E400`, was read as PLUS-INFINITY, or MINUS-INFINITY,
+  and one too close to 0, as `1E-400`, as 0 or minus zero. They are a
+  `DecodeError`, which says that a `REAL` is a float of 64 bits in the
+  runtime. `-0` is still minus zero, which `-` before a number is in
+  XER (X.680 21.8), unlike in JER.
+- XER, in the same runtimes: the encoders write 0 as `0` and minus zero
+  as `-0` (X.680 21.6, X.693 9.2.1), where they wrote `0.0E0` and
+  `-0.0E0`, which are no `realnumber` (X.680 12.9) and which a decoder
+  now reads only when lenient. Every other `REAL` is written as it was.
+- XER, in the same runtimes: an item of a `SEQUENCE OF` or a `SET OF`
+  that is a `NULL` is written as the empty element of the name of its
+  type (X.680 26.4, Table 5), whatever name the items are given:
+  `[null]` of `SEQUENCE OF z NULL` was `<nn><z /></nn>` and is
+  `<nn><NULL /></nn>`, and so `asnkitcc schema` has it in the XML Schema
+  and the DTD. Every other kind of item was written as X.680 26 has it
+  already.
+- XER, in the same runtimes: white space around the text of an `OBJECT
+  IDENTIFIER`, a `DATE`, a `TIME-OF-DAY`, a `DATE-TIME` and a `DURATION`,
+  which may be around lexical items (X.680 12.1.4), as `<oid> 1.2 </oid>`,
+  was an error, and is taken. That of a `UTCTime` and a
+  `GeneralizedTime` is a character of the `xmlcstring`, and still an
+  error.
+- XER, in the runtime for Python: the messages are those of the other
+  runtimes: `Expected a name of an alternative of the CHOICE.`,
+  `Expected an enumeration value.`, `Expected an integer.`, `Expected an
+  OBJECT IDENTIFIER.`, and `Expected a date or a time.` and `Invalid
+  DURATION.`, which were an `asnkitrt.Error` that is not a
+  `DecodeError` for a `UTCTime` and a `GeneralizedTime`, `Malformed data:
+  ValueError: ...` for a `DATE`, a `TIME-OF-DAY` and a `DATE-TIME`, and an
+  `EncodeError` for a `DURATION`. An error of an item tells its index,
+  as `L[1]`. A `REAL` given as an `int` that no float holds is an
+  `EncodeError`, where it raised an `OverflowError`.
+- XER, in the same runtimes, and `asnkitcc schema`: the members of a
+  `SEQUENCE` with two extension markers are written in the order they
+  are defined in, the additions before the root members after the
+  second marker (X.680 25.20), as the decoder now wants them. The
+  runtime for Python wrote them so, and those for Rust and the JVM, and
+  the XML Schema and the DTD, had the root members first:
+  `M ::= SEQUENCE { a INTEGER, ..., b INTEGER, ..., c INTEGER }` was
+  `<M><a>1</a><c>3</c><b>2</b></M>` and is `<M><a>1</a><b>2</b><c>3</c></M>`.
+  What 2.0.0-rc9 of the runtimes for Rust and the JVM, and so of those
+  for C and WebAssembly and `asnkitcc convert`, wrote of such a
+  `SEQUENCE` with a member after the second marker and an addition is
+  no longer read: `<M><a>1</a><c>3</c><b>2</b></M>` is an error at `M.b`,
+  also when lenient, as a member out of order is of the type and is not
+  left out. Write it again with this version, or put its members in
+  their order.
+
 ### Fixed
 
+- `asnkitrt` (Python), XER: a text of a character string with a tab, a
+  line feed or a carriage return on its own between control characters,
+  or as the whole text, was written as an element `<ctl-- />`, which no
+  decoder read: `"\n"` was `<u><ctl-- /></u>` and is `<u>\n</u>`, and
+  `"\r"` is `<u>&#13;</u>`, as the other runtimes write them.
+- A `REAL` given as an integer of 2<sup>127</sup> or more, in the
+  runtimes for Rust and the JVM, and so in those for C and WebAssembly:
+  the float of it was not always the nearest one, as the bytes of the
+  integer were added up as floats. It is the nearest, of two as near the
+  one of an even significand, as Python makes it, of any size, and an
+  integer that no float holds is an error. `653925317980096086571593740921824897764`
+  was 6.5392531798009605e+38 and is 6.539253179800961e+38. It is so
+  when JER reads such a number as a `REAL`, and when an integer is given
+  as a `REAL` to the encoders of BER, DER, PER, UPER, OER, XER and GSER
+  of the runtime for Rust, and of BER, DER, JER and XER of that for the
+  JVM, which wrote the other float.
 - Aligned PER: an index of 64 or more of an addition of a `CHOICE` or
   of an `ENUMERATED`, and the number of the additions of a
   `SEQUENCE` or a `SET` that has 65 to 127 of them, were written with

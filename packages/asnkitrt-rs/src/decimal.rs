@@ -262,16 +262,21 @@ pub(crate) fn float_repr(value: f64) -> String {
     }
 }
 
-/// A finite float as an XER `realnumber` (X.680 12.9), with an
-/// exponent: the float as `float_repr()` has it and `E0` if it is 0 or
-/// at least 0.0001 and less than 10, else its fewest digits with one
-/// before the point. The digits are those of the float, so it reads
-/// back as the same float.
+/// A finite float as an XER `realnumber` (X.680 12.9), after `-` or
+/// not: 0 as `0` and minus zero as `-0` (X.680 21.6, X.693 9.2.1), and
+/// any other with an exponent, the float as `float_repr()` has it and
+/// `E0` if it is at least 0.0001 and less than 10, else its fewest
+/// digits with one before the point. The digits are those of the float,
+/// so it reads back as the same float.
 #[cfg(feature = "xer")]
 pub(crate) fn xml_real(value: f64) -> String {
     let repr = float_repr(value);
 
-    if value == 0.0 || (value.abs() < 10.0 && !repr.contains('e')) {
+    if value == 0.0 {
+        return String::from(if value.is_sign_negative() { "-0" } else { "0" });
+    }
+
+    if value.abs() < 10.0 && !repr.contains('e') {
         return format!("{repr}E0");
     }
 
@@ -287,9 +292,13 @@ pub(crate) fn xml_real(value: f64) -> String {
 }
 
 /// If the text is an XER real number: a `realnumber` (X.680 12.9),
-/// after a `-` or not (X.680 21.9).
+/// after a `-` or not (X.680 21.6). Its first digit is 0 only if it is
+/// its only digit or is before a point and a fraction that is not all
+/// 0, and the exponent has no 0 before its first digit (X.693 9.2.4),
+/// but if `lenient`, which takes any digits, as `0.0E0`, which XER was
+/// written with.
 #[cfg(feature = "xer")]
-pub(crate) fn is_xml_real(text: &str) -> bool {
+pub(crate) fn is_xml_real(text: &str, lenient: bool) -> bool {
     fn digits(text: &[u8]) -> usize {
         text.iter().take_while(|c| c.is_ascii_digit()).count()
     }
@@ -303,22 +312,35 @@ pub(crate) fn is_xml_real(text: &str) -> bool {
     }
 
     let mut rest = &text[whole..];
+    let mut fraction: &[u8] = &[];
 
     if let Some(after) = rest.strip_prefix(b".") {
-        rest = &after[digits(after)..];
+        fraction = &after[..digits(after)];
+        rest = &after[fraction.len()..];
     }
 
-    if let Some(after) = rest.strip_prefix(b"e").or_else(|| rest.strip_prefix(b"E")) {
-        let after = after
-            .strip_prefix(b"-")
-            .or_else(|| after.strip_prefix(b"+"))
-            .unwrap_or(after);
-        let exponent = digits(after);
+    let exponent = match rest.strip_prefix(b"e").or_else(|| rest.strip_prefix(b"E")) {
+        Some(after) => {
+            let after = after
+                .strip_prefix(b"-")
+                .or_else(|| after.strip_prefix(b"+"))
+                .unwrap_or(after);
 
-        exponent > 0 && exponent == after.len()
-    } else {
-        rest.is_empty()
-    }
+            if digits(after) == 0 || digits(after) != after.len() {
+                return false;
+            }
+
+            Some(after)
+        }
+        None if rest.is_empty() => None,
+        None => return false,
+    };
+
+    lenient
+        || ((text[0] != b'0'
+            || (whole == 1 && fraction.iter().any(|c| *c != b'0'))
+            || (whole == 1 && fraction.is_empty() && exponent.is_none()))
+            && exponent.is_none_or(|exponent| exponent.len() == 1 || exponent[0] != b'0'))
 }
 
 #[cfg(test)]
@@ -329,8 +351,8 @@ mod tests {
     #[test]
     fn xml_reals() {
         for (value, text) in [
-            (0.0, "0.0E0"),
-            (-0.0, "-0.0E0"),
+            (0.0, "0"),
+            (-0.0, "-0"),
             (1.0, "1.0E0"),
             (0.5, "0.5E0"),
             (0.001, "0.001E0"),
@@ -343,7 +365,7 @@ mod tests {
             (5e-324, "5.0E-324"),
         ] {
             assert_eq!(xml_real(value), text);
-            assert!(is_xml_real(&xml_real(value)));
+            assert!(is_xml_real(&xml_real(value), false));
             assert_eq!(xml_real(value).parse::<f64>(), Ok(value));
         }
 
@@ -356,15 +378,26 @@ mod tests {
     #[test]
     fn xml_real_text() {
         for text in [
-            "1", "-1", "1.", "1.5", "007.50", "1e5", "1E-5", "1.e+5", "-0",
+            "0", "-0", "0.", "1", "-1", "1.", "1.5", "10.50", "1e5", "1E-5", "1.e+5", "0.5",
+            "-0.05E3", "1E0", "1E-0", "100",
         ] {
-            assert!(is_xml_real(text), "{text}");
+            assert!(is_xml_real(text, false), "{text}");
+            assert!(is_xml_real(text, true), "{text}");
+        }
+
+        // A 0 before another digit, as XER was written with.
+        for text in [
+            "00", "01", "007.50", "0.0", "0.0E0", "-0.0E0", "0E0", "0.E5", "1E05", "1e-07",
+        ] {
+            assert!(!is_xml_real(text, false), "{text}");
+            assert!(is_xml_real(text, true), "{text}");
         }
 
         for text in [
-            "", "-", ".5", "+1", "1.5.", "1e", "1e+", "inf", "NaN", "INF", "1 ", "--1",
+            "", "-", ".5", "+1", "1.5.", "1e", "1e+", "inf", "NaN", "INF", "1 ", "--1", "1x",
         ] {
-            assert!(!is_xml_real(text), "{text}");
+            assert!(!is_xml_real(text, false), "{text}");
+            assert!(!is_xml_real(text, true), "{text}");
         }
     }
 

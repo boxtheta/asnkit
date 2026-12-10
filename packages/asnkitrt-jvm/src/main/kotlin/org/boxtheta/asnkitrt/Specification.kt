@@ -14,8 +14,13 @@ public data class Options(
     /** ENUMERATED values are numbers and not names. */
     public val numericEnums: Boolean = false,
     /**
-     * DER decodes what BER allows, and BER and DER leave out what is after the members of a
-     * SEQUENCE or a SET, and after what is tagged. No other codec looks at it.
+     * DER decodes what BER allows, BER and DER leave out what is after the members of a SEQUENCE
+     * or a SET, and after what is tagged, JER leaves out the members of an object that a SEQUENCE
+     * or a SET without an extension marker does not have, and XER the elements of such a SEQUENCE
+     * or SET, and attributes, namespaces, comments, processing instructions and CDATA sections,
+     * and reads any declaration of XML 1.0 in UTF-8, a byte order mark and white-space before the
+     * document element, and what XER was written as before: a REAL as `0.0E0` and an item that is
+     * a NULL named as the items are. No other codec looks at it.
      */
     public val lenient: Boolean = false,
 )

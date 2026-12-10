@@ -21,17 +21,21 @@ live in the same
 limitations.
 
 Decoding is strict: data that is not what the codec writes for the
-type is a ``DecodeError``, and DER reads only DER unless the
-specification is loaded with ``lenient=True``. Every error of the
-package is an ``asnkitrt.Error``.
+type is a ``DecodeError``, and DER reads only DER, JER no member of an
+object that a ``SEQUENCE`` or a ``SET`` does not have, but those of a
+type with an extension marker, and XER no such element of one, and no
+attribute, namespace, comment, processing instruction, CDATA section or
+XML declaration but that of XER, unless the specification is loaded
+with ``lenient=True``. Every error of the package is an
+``asnkitrt.Error``.
 
 Known limits:
 
-- The decoders of JER and XER are lenient: they leave out members of a
-  ``SEQUENCE`` or a ``SET`` they do not know, take the last of a member
-  given twice, the first of two alternatives of a ``CHOICE`` given, and
-  the text in the element of a ``NULL``, as ``<fixed>x</fixed>``. A
-  ``data-value-descriptor`` of a ``CHARACTER STRING`` is refused.
+- The decoders of JER and XER refuse a ``data-value-descriptor`` of a
+  ``CHARACTER STRING``. The decoder of JER does not read the
+  ``base10Value`` of a ``REAL`` that X.697 23.4 allows with an encoding
+  instruction, which the runtimes do not have, and reads JSON integers
+  of up to 4300 digits.
 - Constraints are checked as they are written in a compiled
   specification, those visible to PER (X.691 10.3); a value outside the
   root of one with an extension marker is taken, of every type (X.680

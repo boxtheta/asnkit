@@ -59,14 +59,20 @@ class TextTest {
         assertEquals(Json.Float(15.0), parse("1.5e1"))
         assertEquals(Json.Str("a\u00e9\ud83d\ude00\n"), parse("\"a\\u00e9\\ud83d\\ude00\\n\""))
         assertEquals(
-            Json.Object(linkedMapOf("a" to Json.Integer(BigInteger.TWO), "c" to Json.Str(""))),
+            Json.Object(linkedMapOf("a" to Json.Integer(BigInteger.TWO), "c" to Json.Str("")), "a"),
             parse("{\"a\":[1,{\"b\":null}],\"a\":2,\"c\":\"\"}"),
         )
-        assertTrue((parse("NaN") as Json.Float).value.isNaN())
+        assertEquals(Json.Object(linkedMapOf("a" to Json.Null)), parse("{\"a\":null}"))
+        assertEquals(Json.Unheld(true), parse("1e400"))
+        assertEquals(Json.Unheld(true), parse("-1e400"))
+        assertEquals(Json.Unheld(false), parse("1e-400"))
+        assertEquals(Json.Float(-0.0), parse("-0.0e-400"))
+        assertEquals(Json.Float(0.0), parse("0e400"))
+        assertEquals(Json.Float(4.9e-324), parse("5e-324"))
 
         for (bad in listOf(
             "", "{", "[1,]", "{\"a\":1,}", "01", "1.", ".5", "+1", "\"\\x\"", "\"a", "nul", "[] []",
-            "\"\u0001\"", "\"\\ud800\"", "{1:2}", "'a'", "1 2", "[".repeat(130) + "]".repeat(130),
+            "\"\u0001\"", "\"\\ud800\"", "{1:2}", "'a'", "1 2", "NaN", "Infinity", "-Infinity", "[".repeat(130) + "]".repeat(130),
         )) {
             assertThrows<DecodeException>(bad) { parse(bad) }
         }

@@ -1,0 +1,495 @@
+{
+ "comment": [
+  "JSON given to a JER decoder as types of tests/files/jer_decoding.asn, compiled to",
+  "tests/files/jer_decoding.asni: what it decodes to, and what JER writes of that value",
+  "again, in 'decodes', and what is an error, in 'errors', worked out by hand of X.697 and",
+  "X.680, as 'why' tells, and not taken from a runtime. 'lenient' is how the specification",
+  "is loaded, false if it is not there. Values are written as in tests/vectors",
+  "(tests/vectors/values.py), and 'reencoded', when there is one, is the text JER writes",
+  "of the value decoded. An error has the 'location' of what is wrong, with the index of an",
+  "item in [], and the 'message' the runtimes give.",
+  "Licensed under the Apache License 2.0, see LICENSE-COMPILER."
+ ],
+ "decodes": [
+  {
+   "type": "E",
+   "jer": "{\"c\":{\"x\":1}}",
+   "value": {"c": {"$choice": ["x", 1]}},
+   "reencoded": "{\"c\":{\"x\":1}}",
+   "why": "A CHOICE is an object of exactly one member, the alternative (X.697 31.3)."
+  },
+  {
+   "type": "CX",
+   "jer": "{\"z\":[1,{}]}",
+   "value": {"$choice": ["", null]},
+   "why": "An alternative a CHOICE with an extension marker does not have is one of a later version, which a decoder never takes as an error (X.680 6, 7.2)."
+  },
+  {
+   "type": "SX",
+   "jer": "{\"zzz\":2,\"a\":1}",
+   "value": {"a": 1},
+   "reencoded": "{\"a\":1}",
+   "why": "A member a SEQUENCE with an extension marker does not have is an addition of a later version, which a decoder never takes as an error (X.680 6, 7.1); the runtimes leave it out."
+  },
+  {
+   "type": "SX",
+   "jer": "{\"a\":1,\"b\":true}",
+   "value": {"a": 1, "b": true},
+   "reencoded": "{\"a\":1,\"b\":true}",
+   "why": "An addition the decoder knows."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":1,\"zzz\":2}",
+   "lenient": true,
+   "value": {"a": 1},
+   "reencoded": "{\"a\":1}",
+   "why": "Told to be lenient, a decoder leaves out a member the type does not have, as BER leaves out what is after the members."
+  },
+  {
+   "type": "T",
+   "jer": "{\"zzz\":2,\"a\":1}",
+   "lenient": true,
+   "value": {"a": 1},
+   "reencoded": "{\"a\":1}",
+   "why": "The same of a SET (X.697 29)."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":-0}",
+   "value": {"r": 0.0},
+   "reencoded": "{\"r\":0.0}",
+   "why": "A number is the value it denotes (X.697 23.3), and -0 is the digits of 0 (ECMA-404 8). Minus zero is only the string \"-0\" (X.697 23.1.1, 23.2)."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":-0.0}",
+   "value": {"r": 0.0},
+   "reencoded": "{\"r\":0.0}",
+   "why": "The same number as -0, so the same value."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":-0e5}",
+   "value": {"r": 0.0},
+   "reencoded": "{\"r\":0.0}",
+   "why": "The same number as -0, so the same value."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":0e400}",
+   "value": {"r": 0.0},
+   "reencoded": "{\"r\":0.0}",
+   "why": "0, whatever its exponent."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":\"-0\"}",
+   "value": {"r": {"$float": "-0.0"}},
+   "reencoded": "{\"r\":\"-0\"}",
+   "why": "Minus zero (X.697 23.2, Table 2)."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":40}",
+   "value": {"r": 40.0},
+   "reencoded": "{\"r\":40.0}",
+   "why": "A number with no fraction is a REAL too (X.697 23.3). The runtimes hold a REAL they decode as a float, which JER writes with a fraction."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":4e1}",
+   "value": {"r": 40.0},
+   "reencoded": "{\"r\":40.0}",
+   "why": "The same number as 40."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":5e-324}",
+   "value": {"r": 5e-324},
+   "reencoded": "{\"r\":5e-324}",
+   "why": "The float nearest to 0 that is not 0."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":1.7976931348623157e308}",
+   "value": {"r": 1.7976931348623157e308},
+   "reencoded": "{\"r\":1.7976931348623157e+308}",
+   "why": "The largest float."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":123456789012345678901234567890}",
+   "value": {"r": 1.2345678901234568e29},
+   "reencoded": "{\"r\":1.2345678901234568e+29}",
+   "why": "Digits more than a float has are rounded to the nearest float, as any number of JSON is read."
+  },
+  {
+   "type": "B",
+   "jer": "{\"length\":4,\"value\":\"40\"}",
+   "value": {"$bits": ["40", 4]},
+   "reencoded": "{\"value\":\"40\",\"length\":4}",
+   "why": "A BIT STRING of no fixed size is an object of value and length (X.697 24.3)."
+  },
+  {
+   "type": "N",
+   "jer": "\"c\"",
+   "value": null,
+   "why": "An item an ENUMERATED with an extension marker does not have is one of a later version (X.680 6, 7.2)."
+  },
+  {
+   "type": "P",
+   "jer": "{\"a\":null,\"d\":null,\"n\":null}",
+   "value": {"d": 5, "n": null},
+   "reencoded": "{\"d\":5,\"n\":null}",
+   "why": "An OPTIONAL or DEFAULT member that is not there may be given as null if its type has no value that is null (X.697 27.3.4), and one of a DEFAULT member is then its default. That of a NULL is its value."
+  },
+  {
+   "type": "P",
+   "jer": "{\"c\":null,\"z\":null}",
+   "value": {"d": 5},
+   "reencoded": "{\"d\":5}",
+   "why": "The value of a CHOICE is an object (X.697 31.3.1), also of one that has a NULL alternative, so null is that it is not there (X.697 27.3.4)."
+  },
+  {
+   "type": "G",
+   "jer": "{\"a\":1,\"c\":3}",
+   "value": {"a": 1, "c": 3},
+   "reencoded": "{\"a\":1,\"c\":3}",
+   "why": "A group of additions is there or not as a whole (X.680 25.13): with none of its members it is not, though b is not OPTIONAL, and a value of no addition is of the version before them."
+  },
+  {
+   "type": "G",
+   "jer": "{\"a\":1,\"b\":2,\"c\":3}",
+   "value": {"a": 1, "b": 2, "c": 3},
+   "reencoded": "{\"a\":1,\"b\":2,\"c\":3}",
+   "why": "A group that is there has its members that are not OPTIONAL."
+  },
+  {
+   "type": "D",
+   "jer": "{\"a\":1}",
+   "value": {"a": 1},
+   "reencoded": "{\"a\":1}",
+   "why": "A value of no addition is of the version before them, in which b is not, so it has no default, as PER decodes it."
+  },
+  {
+   "type": "D",
+   "jer": "{\"a\":1,\"c\":2}",
+   "value": {"a": 1, "b": 7, "c": 2},
+   "reencoded": "{\"a\":1,\"b\":7,\"c\":2}",
+   "why": "A value of a later addition has those before it, so b, not given, is its default."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":170141183460469231731687303715884105727}",
+   "value": {"r": 1.7014118346046923e38},
+   "reencoded": "{\"r\":1.7014118346046923e+38}",
+   "why": "A number is the value it denotes (X.697 23.3), and a REAL here the float nearest to it, as of 2**127 - 1, 2**127."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":170141183460469250621153235194464960512}",
+   "value": {"r": 1.7014118346046923e38},
+   "reencoded": "{\"r\":1.7014118346046923e+38}",
+   "why": "2**127 + 2**74 is as near 2**127 as 2**127 + 2**75, and of the two the float is the one of an even significand."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":170141183460469250621153235194464960513}",
+   "value": {"r": 1.7014118346046927e38},
+   "reencoded": "{\"r\":1.7014118346046927e+38}",
+   "why": "2**127 + 2**74 + 1 is nearer 2**127 + 2**75."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":-170141183460469250621153235194464960513}",
+   "value": {"r": -1.7014118346046927e38},
+   "reencoded": "{\"r\":-1.7014118346046927e+38}",
+   "why": "And below 0."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":170141183460469288400085098151626670080}",
+   "value": {"r": 1.701411834604693e38},
+   "reencoded": "{\"r\":1.701411834604693e+38}",
+   "why": "2**127 + 3 * 2**74 is as near 2**127 + 2**75 as 2**127 + 2**76, of which the significand is even."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497791}",
+   "value": {"r": 1.7976931348623157e308},
+   "reencoded": "{\"r\":1.7976931348623157e+308}",
+   "why": "2**1024 - 2**970 - 1 is nearer the largest float than 2**1024."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":1152921504606846977}",
+   "value": {"r": 1.152921504606847e18},
+   "reencoded": "{\"r\":1.152921504606847e+18}",
+   "why": "2**60 + 1, which a float holds only to the nearest one, 2**60."
+  }
+ ],
+ "errors": [
+  {
+   "type": "E",
+   "jer": "{\"c\":{\"x\":1,\"y\":true}}",
+   "location": "E.c",
+   "message": "Expected one alternative of the CHOICE, not more.",
+   "why": "A CHOICE is an object of exactly one member (X.697 31.3.1), not two."
+  },
+  {
+   "type": "E",
+   "jer": "{\"c\":{\"x\":1,\"y\":true}}",
+   "lenient": true,
+   "location": "E.c",
+   "message": "Expected one alternative of the CHOICE, not more.",
+   "why": "Also when the decoder is told to be lenient, which is about members a type does not have."
+  },
+  {
+   "type": "E",
+   "jer": "{\"c\":{}}",
+   "location": "E.c",
+   "message": "Expected an alternative of the CHOICE.",
+   "why": "Nor none (X.697 31.3.1)."
+  },
+  {
+   "type": "E",
+   "jer": "{\"c\":{\"z\":1}}",
+   "location": "E.c",
+   "message": "Expected a name of an alternative of the CHOICE.",
+   "why": "An alternative a CHOICE with no extension marker does not have."
+  },
+  {
+   "type": "E",
+   "jer": "{\"c\":{\"x\":1,\"x\":2}}",
+   "location": "E.c.x",
+   "message": "The name is given more than once in the object.",
+   "why": "A name twice in an object (X.697 31.3.1)."
+  },
+  {
+   "type": "CX",
+   "jer": "{\"x\":1,\"z\":2}",
+   "location": "CX",
+   "message": "Expected one alternative of the CHOICE, not more.",
+   "why": "A CHOICE with an extension marker is an object of one member too (X.697 31.3.1)."
+  },
+  {
+   "type": "CX",
+   "jer": "{\"z\":1,\"z\":2}",
+   "location": "CX.z",
+   "message": "The name is given more than once in the object.",
+   "why": "An alternative of a later version given twice."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":1,\"zzz\":2}",
+   "location": "S.zzz",
+   "message": "The type has no member of this name.",
+   "why": "A member a SEQUENCE with no extension marker does not have: its object has one member for each component that is there (X.697 27.3.1)."
+  },
+  {
+   "type": "T",
+   "jer": "{\"a\":1,\"zzz\":2}",
+   "location": "T.zzz",
+   "message": "The type has no member of this name.",
+   "why": "The same of a SET (X.697 29)."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":1,\"a\":2}",
+   "location": "S.a",
+   "message": "The name is given more than once in the object.",
+   "why": "A member given twice (X.697 27.3.1): which one is the value?"
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":1,\"a\":2}",
+   "lenient": true,
+   "location": "S.a",
+   "message": "The name is given more than once in the object.",
+   "why": "Also when the decoder is told to be lenient."
+  },
+  {
+   "type": "SX",
+   "jer": "{\"a\":1,\"a\":1}",
+   "location": "SX.a",
+   "message": "The name is given more than once in the object.",
+   "why": "A member given twice, of the same value."
+  },
+  {
+   "type": "SX",
+   "jer": "{\"a\":1,\"zzz\":1,\"zzz\":2}",
+   "location": "SX.zzz",
+   "message": "The name is given more than once in the object.",
+   "why": "An addition of a later version given twice."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":null}",
+   "location": "S.a",
+   "message": "Expected a JSON integer.",
+   "why": "null is no INTEGER, and the member is not OPTIONAL (X.697 21, 27.3.4)."
+  },
+  {
+   "type": "S",
+   "jer": "{}",
+   "location": "S.a",
+   "message": "A member is not found in the object.",
+   "why": "A member that is not OPTIONAL and has no default is not there (X.697 27.3.1)."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":1e400}",
+   "location": "R.r",
+   "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "why": "A finite REAL that a float of 64 bits does not hold, and that the runtimes would make PLUS-INFINITY."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":-1e400}",
+   "location": "R.r",
+   "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "why": "One the runtimes would make MINUS-INFINITY."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":1.7976931348623159e308}",
+   "location": "R.r",
+   "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "why": "Larger than the largest float by more than half of its last digit, so infinite as a float."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":1e-400}",
+   "location": "R.r",
+   "message": "The number is not 0 and too close to 0 for a REAL, a float of 64 bits here.",
+   "why": "A REAL that is not 0, that the runtimes would make 0."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":-1e-400}",
+   "location": "R.r",
+   "message": "The number is not 0 and too close to 0 for a REAL, a float of 64 bits here.",
+   "why": "One the runtimes would make minus zero."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":2e-324}",
+   "location": "R.r",
+   "message": "The number is not 0 and too close to 0 for a REAL, a float of 64 bits here.",
+   "why": "Nearer to 0 than to the float nearest to 0 that is not 0."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}",
+   "location": "R.r",
+   "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "why": "10 to the power of 400, as an integer."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}",
+   "location": "R.r",
+   "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "why": "Minus 10 to the power of 400, as an integer."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":NaN}",
+   "location": "R",
+   "message": "Expected a JSON value.",
+   "why": "No JSON (ECMA-404 8): NOT-A-NUMBER is the string \"NaN\" (X.697 23.2)."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":Infinity}",
+   "location": "R",
+   "message": "Expected a JSON value.",
+   "why": "No JSON: PLUS-INFINITY is the string \"INF\" (X.697 23.2)."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":-Infinity}",
+   "location": "R",
+   "message": "Expected a JSON value.",
+   "why": "No JSON: MINUS-INFINITY is the string \"-INF\" (X.697 23.2)."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":1,\"r\":2}",
+   "location": "R.r",
+   "message": "The name is given more than once in the object.",
+   "why": "A member given twice."
+  },
+  {
+   "type": "B",
+   "jer": "{\"value\":\"40\",\"length\":4,\"zzz\":1}",
+   "location": "B.zzz",
+   "message": "A BIT STRING has no member of this name.",
+   "why": "A BIT STRING of no fixed size is an object of value and length (X.697 24.3), and nothing else."
+  },
+  {
+   "type": "B",
+   "jer": "{\"value\":\"40\",\"value\":\"4F\",\"length\":4}",
+   "location": "B.value",
+   "message": "The name is given more than once in the object.",
+   "why": "value given twice."
+  },
+  {
+   "type": "N",
+   "jer": "5",
+   "location": "N",
+   "message": "Expected a JSON string.",
+   "why": "An ENUMERATED is a string (X.697 22), also of an item of a later version."
+  },
+  {
+   "type": "N",
+   "jer": "null",
+   "location": "N",
+   "message": "Expected a JSON string.",
+   "why": "null is no ENUMERATED."
+  },
+  {
+   "type": "R",
+   "jer": "{\"r\":179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792}",
+   "location": "R.r",
+   "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "why": "2**1024 - 2**970 is as near the largest float as 2**1024, which a float does not hold, as of an even significand."
+  },
+  {
+   "type": "L",
+   "jer": "[11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111]",
+   "location": "L",
+   "message": "A JSON integer with too many digits.",
+   "why": "The runtimes read JSON integers of up to 4300 digits."
+  },
+  {
+   "type": "L",
+   "jer": "[1,true]",
+   "location": "L[1]",
+   "message": "Expected a JSON integer.",
+   "why": "An item is of the type of the items."
+  },
+  {
+   "type": "P",
+   "jer": "{\"a\":null,\"a\":1}",
+   "location": "P.a",
+   "message": "The name is given more than once in the object.",
+   "why": "Also when it is null, as it is not there (X.697 27.3.1)."
+  },
+  {
+   "type": "G",
+   "jer": "{\"a\":1,\"e\":5,\"c\":3}",
+   "location": "G.b",
+   "message": "A member is not found in the object.",
+   "why": "A value of an addition has those before it, and so the group, which has b, that is not OPTIONAL (X.680 25.13)."
+  },
+  {
+   "type": "G",
+   "jer": "{\"a\":1,\"d\":true,\"c\":3}",
+   "location": "G.b",
+   "message": "A member is not found in the object.",
+   "why": "A group that is there has its members that are not OPTIONAL (X.680 25.13)."
+  }
+ ]
+}

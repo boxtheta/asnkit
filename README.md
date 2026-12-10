@@ -128,6 +128,28 @@ leave out whatever is there. Neither takes a tag number in more bytes
 than it needs, or a value that ends after the contents it is in,
 lenient or not.
 
+The JER decoder does not take a member of an object that a `SEQUENCE`
+or a `SET` does not have, unless the type has an extension marker, when
+it is an addition of a later version and is left out (X.680 6).
+`lenient` has it leave out such a member of any `SEQUENCE` or `SET`. A
+`CHOICE` with more or fewer than one member, a name given twice in an
+object, and a `REAL` that a float does not hold, as `1e400`, are
+errors, lenient or not.
+
+The XER decoder does not take an element that a `SEQUENCE` or a `SET`
+does not have either, on the same terms, nor an attribute, a namespace,
+a comment, a processing instruction, a CDATA section or an XML
+declaration but `<?xml version="1.0" encoding="UTF-8"?>`, which
+BASIC-XER does not have (X.693 8.1.2, 8.2.1); `lenient` has it leave
+them out, read any declaration of XML 1.0 in UTF-8, and read what XER
+was written as before: a `REAL` as `0.0E0` and an item that is a `NULL`
+named as the items are. The members of a
+`SEQUENCE` are in the order they are defined in (X.680 25.20). A
+`CHOICE` of more or fewer than one element, a member given twice, text
+where there are elements and an element where there is text, a `NULL`
+that is not empty, and a `REAL` that a float does not hold are errors,
+lenient or not.
+
 Every decoder refuses data that its codec does not write, with a
 decoding error and nothing else, in time and memory proportional to the
 data. [What the nodes mean](docs/file_formats.md#what-the-nodes-mean)

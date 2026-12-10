@@ -17,11 +17,13 @@ use alloc::vec::Vec;
 use crate::decimal;
 use crate::json::{self, Json};
 use crate::time::{self, iso};
-use crate::types::{Kind, MemberInfo, Members, TypeId, Types, clean_bits};
+use crate::types::{Kind, MemberInfo, Members, Missing, TypeId, Types, clean_bits};
 use crate::value::Value;
 use crate::{Error, Result};
 
 const MAX_DEPTH: usize = 128;
+
+const TOO_LARGE_FOR_REAL: &str = "The number is too large for a REAL, a float of 64 bits here.";
 
 fn encode_error<T>(what: &'static str) -> Result<T> {
     Err(Error::encode(what))
@@ -140,7 +142,14 @@ impl<'a> Coder<'a> {
 
                     Ok(())
                 }
-                Value::Integer(_) | Value::BigInteger(_) => self.write_integer(value, out),
+                // An integer is written as it is, if a float of 64 bits
+                // holds it, if only to the nearest one, as the decoder
+                // reads it.
+                Value::Integer(_) => self.write_integer(value, out),
+                Value::BigInteger(bytes) => {
+                    crate::ber::twos_complement_to_f64(bytes)?;
+                    self.write_integer(value, out)
+                }
                 _ => encode_error("Expected data of type float or int."),
             },
             Kind::Null => match value {
@@ -351,10 +360,18 @@ impl<'a> Coder<'a> {
             return encode_error("Expected data of type dict.");
         };
         let mut first = true;
+        let missing = members.missing(|member| map.iter().any(|(name, _)| name == &member.name));
 
         out.push('{');
 
-        for member in members.all() {
+        // In the order they are defined in, as XER writes them, the
+        // additions before the root members after them.
+        for member in members.defined() {
+            let missing = members
+                .all()
+                .position(|other| core::ptr::eq(other, member))
+                .map_or(Missing::Absent, |index| missing[index]);
+
             match map.iter().find(|(name, _)| name == &member.name) {
                 Some((_, value)) => {
                     if !first {
@@ -371,7 +388,7 @@ impl<'a> Coder<'a> {
                     self.encode(ty, value, out, depth + 1)
                         .map_err(|error| error.in_member(&member.name))?;
                 }
-                None if member.optional || member.has_default() => {}
+                None if missing != Missing::Error => {}
                 None => return encode_error("A member is not found in the SEQUENCE or SET."),
             }
         }
@@ -399,11 +416,24 @@ impl<'a> Coder<'a> {
                 _ => decode_error("Expected a JSON integer."),
             },
             Kind::Real => match json {
+                // A number is the value it denotes (X.697 23.3), and the
+                // digits of -0 or -0.0 that of 0: minus zero is only the
+                // string "-0" (X.697 23.1.1, 23.2).
+                Json::Float(value) if *value == 0.0 => Ok(Value::Real(0.0)),
                 Json::Float(value) => Ok(Value::Real(*value)),
                 Json::Int(Value::Integer(value)) => Ok(Value::Real(*value as f64)),
                 Json::Int(Value::BigInteger(bytes)) => {
-                    Ok(Value::Real(crate::ber::twos_complement_to_f64(bytes)?))
+                    match crate::ber::twos_complement_to_f64(bytes) {
+                        Ok(value) => Ok(Value::Real(value)),
+                        Err(_) => decode_error(TOO_LARGE_FOR_REAL),
+                    }
                 }
+                // A REAL is a float of 64 bits here, which never becomes
+                // another value.
+                Json::Unheld { large: true } => decode_error(TOO_LARGE_FOR_REAL),
+                Json::Unheld { large: false } => decode_error(
+                    "The number is not 0 and too close to 0 for a REAL, a float of 64 bits here.",
+                ),
                 Json::Str(text) => match text.as_str() {
                     "INF" => Ok(Value::Real(f64::INFINITY)),
                     "-INF" => Ok(Value::Real(f64::NEG_INFINITY)),
@@ -421,6 +451,19 @@ impl<'a> Coder<'a> {
                 let (hex, bits) = match (self.fixed_size(id), json) {
                     (Some(size), Json::Str(hex)) => (hex, size),
                     (None, Json::Object(_)) => {
+                        // These two members only (X.697 24.3).
+                        if let Some(name) = object(json)?
+                            .iter()
+                            .map(|(name, _)| name)
+                            .find(|name| *name != "value" && *name != "length")
+                        {
+                            return Err(Error::decode(
+                                "A BIT STRING has no member of this name.",
+                                0,
+                            )
+                            .in_member(name));
+                        }
+
                         let (Some(Json::Str(hex)), Some(Json::Int(Value::Integer(length)))) =
                             (json.get("value"), json.get("length"))
                         else {
@@ -463,18 +506,19 @@ impl<'a> Coder<'a> {
                 _ => decode_error("Expected a JSON string."),
             },
             Kind::Enumerated { root, additions } => {
-                let found = match json {
-                    Json::Str(name) => names(root, additions)
-                        .find(|(candidate, _)| candidate == name)
-                        .map(|(name, number)| {
-                            if self.types.numeric_enums {
-                                Value::Integer(i128::from(*number))
-                            } else {
-                                Value::Text(Cow::Borrowed(name))
-                            }
-                        }),
-                    _ => None,
+                // A string, also of an item of a later version (X.697 22).
+                let Json::Str(name) = json else {
+                    return decode_error("Expected a JSON string.");
                 };
+                let found = names(root, additions)
+                    .find(|(candidate, _)| candidate == name)
+                    .map(|(name, number)| {
+                        if self.types.numeric_enums {
+                            Value::Integer(i128::from(*number))
+                        } else {
+                            Value::Text(Cow::Borrowed(name))
+                        }
+                    });
 
                 match found {
                     Some(value) => Ok(value),
@@ -544,11 +588,11 @@ impl<'a> Coder<'a> {
                 _ => decode_error("Expected a JSON string."),
             },
             Kind::Choice(members) => {
-                let Json::Object(entries) = json else {
-                    return decode_error("Expected a JSON object.");
-                };
-                let Some((name, inner)) = entries.first() else {
-                    return decode_error("Expected an alternative of the CHOICE.");
+                // An object of exactly one member (X.697 31.3.1).
+                let (name, inner) = match object(json)? {
+                    [] => return decode_error("Expected an alternative of the CHOICE."),
+                    [(name, inner)] => (name, inner),
+                    _ => return decode_error("Expected one alternative of the CHOICE, not more."),
                 };
 
                 match members.all().find(|member| &member.name == name) {
@@ -558,6 +602,7 @@ impl<'a> Coder<'a> {
                             .map_err(|error| error.in_member(name))?
                             .into(),
                     )),
+                    // An alternative of a later version (X.680 6, 7.2).
                     None if members.additions.is_some() => {
                         Ok(Value::Choice(Cow::Borrowed(""), Value::Null.into()))
                     }
@@ -573,15 +618,34 @@ impl<'a> Coder<'a> {
     }
 
     fn decode_members(&self, members: &'a Members, json: &Json, depth: usize) -> Result<Value<'a>> {
-        if !matches!(json, Json::Object(_)) {
-            return decode_error("Expected a JSON object.");
+        // A member for each component that is there (X.697 27.3.1, 29).
+        // One of no member of a type with an extension marker is an
+        // addition of a later version, which is left out (X.680 6, 7.1).
+        // Of one without, it is left out only when the decoder is told
+        // to be lenient, as BER leaves out what is after the members.
+        let given = object(json)?;
+
+        if members.additions.is_none()
+            && !self.types.lenient
+            && let Some((name, _)) = given
+                .iter()
+                .find(|(name, _)| !members.all().any(|member| &member.name == name))
+        {
+            return Err(Error::decode("The type has no member of this name.", 0).in_member(name));
         }
 
         let mut map = Vec::new();
+        let missing = members.missing(|member| {
+            json.get(&member.name)
+                .is_some_and(|inner| !self.null_is_absent(member, inner))
+        });
 
-        for member in members.all() {
+        for (member, missing) in members.all().zip(missing) {
             match json.get(&member.name) {
-                Some(inner) => {
+                // An OPTIONAL or DEFAULT member that is not there may be
+                // given as null, if its type has no value that is null
+                // (X.697 27.3.4).
+                Some(inner) if !self.null_is_absent(member, inner) => {
                     let ty = self
                         .member_type(member, &map)
                         .ok_or_else(|| Error::decode("Bad AnyDefinedBy choice.", 0))?;
@@ -592,11 +656,32 @@ impl<'a> Coder<'a> {
 
                     map.push((Cow::Borrowed(member.name.as_str()), value));
                 }
-                None => self.missing(member, &mut map)?,
+                _ => match (missing, &member.default) {
+                    (Missing::Default, Some(default)) => {
+                        map.push((Cow::Borrowed(member.name.as_str()), default.reborrow()));
+                    }
+                    (Missing::Error, _) => {
+                        return Err(Error::decode("A member is not found in the object.", 0)
+                            .in_member(&member.name));
+                    }
+                    _ => {}
+                },
             }
         }
 
         Ok(Value::Map(map))
+    }
+
+    /// Whether `json` is null as the value of a member that is not
+    /// there: one that is OPTIONAL or DEFAULT, of a type no value of
+    /// which is null, as a NULL and an open type have (X.697 27.3.4).
+    fn null_is_absent(&self, member: &MemberInfo, json: &Json) -> bool {
+        matches!(json, Json::Null)
+            && (member.optional || member.has_default())
+            && !matches!(
+                self.types.kind(member.ty),
+                Kind::Null | Kind::Any | Kind::AnyDefinedBy { .. } | Kind::OpenType
+            )
     }
 
     /// The type of a member, which for an ANY DEFINED BY with choices is
@@ -611,21 +696,20 @@ impl<'a> Coder<'a> {
             .defined_by(member.ty, map)
             .unwrap_or(Some(member.ty))
     }
+}
 
-    fn missing(
-        &self,
-        member: &'a MemberInfo,
-        map: &mut Vec<(Cow<'a, str>, Value<'a>)>,
-    ) -> Result<()> {
-        if member.may_be_absent() {
-            Ok(())
-        } else if let Some(default) = &member.default {
-            map.push((Cow::Borrowed(member.name.as_str()), default.reborrow()));
+/// The members of an object, which has each name once (X.697 27.3.1,
+/// 31.3.1, 24.3).
+fn object(json: &Json) -> Result<&[(String, Json)]> {
+    let Json::Object(members) = json else {
+        return decode_error("Expected a JSON object.");
+    };
 
-            Ok(())
-        } else {
-            decode_error("A member is not found in the object.")
+    match Json::twice(members) {
+        Some(name) => {
+            Err(Error::decode("The name is given more than once in the object.", 0).in_member(name))
         }
+        None => Ok(members),
     }
 }
 

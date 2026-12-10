@@ -1372,8 +1372,8 @@ JER writes a value in one form of those X.697 allows:
   of its UTF-16 code units.
 
 - The members of a `SEQUENCE` and a `SET` in the order they are
-  declared in, the additions last, and a `CHOICE` as an object with the
-  name of the alternative.
+  defined in, the additions before the root members after them, and a
+  `CHOICE` as an object with the name of the alternative.
 
 - An `INTEGER` as a number, of any size. A `REAL` as the shortest
   number that reads back as the same float, as `repr()` of Python
@@ -1381,9 +1381,19 @@ JER writes a value in one form of those X.697 allows:
   least 0.0001 and less than 10<sup>16</sup>, as `1.0` and `0.0001`,
   and else with one digit before the `.`, if more, then `e`, the sign
   of the exponent and at least two of its digits, as `1e-05` and
-  `1.5e+16`. A `REAL` given as an integer is written as one. Minus
-  zero, the infinities and NaN are the strings `"-0"`, `"-INF"`,
-  `"INF"` and `"NaN"` (X.697 23.2).
+  `1.5e+16`. A `REAL` given to the encoder as an integer, an `int` in
+  Python, a `Value::Integer` or a `Value::BigInteger` in Rust, a
+  `Value.Integer` on the JVM or a `bigint` in WebAssembly, is written
+  as that integer if a float of 64 bits holds it, if only to the
+  nearest one: `40` as `40`, and 2<sup>60</sup> + 1 as
+  `1152921504606846977`, which a decoder reads as the nearest float,
+  2<sup>60</sup>. One a float does not hold, as 10<sup>400</sup>, is an
+  error of encoding. A `number` of JavaScript is always a float. A
+  `REAL` that is decoded is always a float, so JSON `40` read as a
+  `REAL` is written again as `40.0`. Minus zero, the infinities and NaN
+  are the strings `"-0"`, `"-INF"`, `"INF"` and `"NaN"` (X.697 23.2). A
+  `REAL` is never written as the `base10Value` of X.697 23.4, which is
+  only with an encoding instruction, and a decoder does not read one.
 
 - An `OCTET STRING` as a string of hexadecimal digits in upper case. A
   `BIT STRING` with a size of one value as the digits of the bytes of
@@ -1395,15 +1405,51 @@ JER writes a value in one form of those X.697 allows:
 - An `ENUMERATED` as the name of its item, also when the runtime is
   told to give numbers (X.697 22).
 
-A decoder ignores the members of an object that are not those of the
-type, and rejects an object without a member that is not `OPTIONAL` and
-has no default. It reads a `REAL` from any JSON number, also one with
-no fraction, as `1`, and from `"-0"`, `"-INF"`, `"INF"` and `"NaN"`.
-It rejects a value that is not of the kind of JSON its type is written
-as: an `INTEGER` is a number with no fraction and no exponent, and not
-a string or a boolean, a `SEQUENCE OF` is an array, and so on.
-Hexadecimal digits are those only, and a `BIT STRING` has as many bytes
-as its length takes.
+A decoder rejects what X.697 does not write of the type:
+
+- An object of a `SEQUENCE` or a `SET` with a member its type does not
+  have (X.697 27.3.1, 29), unless the type has an extension marker: the
+  member may then be an addition of a later version, which a decoder
+  does not take as an error (X.680 6, 7.1), and it is left out. A
+  decoder told to be lenient leaves out such a member of a type without
+  an extension marker too, as BER leaves out what is after the members.
+- An object of a `SEQUENCE` or a `SET` without a member that is not
+  `OPTIONAL` and has no default. An `OPTIONAL` or `DEFAULT` member may
+  be given as `null` for not being there, unless its type has a value
+  that is `null`, a `NULL` or an open type (X.697 27.3.4): a `DEFAULT`
+  one is then its default, and a `null` given twice is still a name
+  given twice. A group of additions is there or not as a whole (X.680
+  25.13), so one with none of its members is not there, though it has
+  members that are not `OPTIONAL`, and an object with an addition has
+  every addition before it that is not `OPTIONAL`. One with no addition
+  after a `DEFAULT` one is of the version before it, and so has no
+  default of it, as PER decodes it.
+- An object of a `CHOICE` without exactly one member (X.697 31.3.1), and
+  one whose member is not an alternative of a `CHOICE` without an
+  extension marker. An alternative of a later version, of a `CHOICE`
+  with one, decodes to nothing, with no name.
+- An object with a name given more than once, which no object of X.697
+  has (27.3.1, 31.3.1, 24.3), lenient or not.
+- An object of a `BIT STRING` with any member but `value` and `length`
+  (X.697 24.3).
+- `NaN`, `Infinity` and `-Infinity` outside a string, which are not
+  JSON (ECMA-404 8).
+
+It reads a `REAL` from any JSON number, also one with no fraction, as
+`1`, and from `"-0"`, `"-INF"`, `"INF"` and `"NaN"`. A number is the
+value it denotes (X.697 23.3), as the float nearest to it, of two as
+near the one of an even significand, of any size: `-0` and
+`-0.0` are 0, as minus zero is only `"-0"` (X.697 23.1.1, 23.2). A
+number that a float of 64 bits does not hold, as `1e400`, which would
+be infinite, or `1e-400`, which would be 0, is rejected, and never read
+as another value. It rejects a value that is not of the kind of JSON
+its type is written as: an `INTEGER` is a number with no fraction and
+no exponent, and not a string or a boolean, an `ENUMERATED` a string,
+also of an item of a later version, a `SEQUENCE OF` an array, and so
+on. Hexadecimal digits are those only, and a `BIT STRING` has as many
+bytes as its length takes. A JSON integer has 4300 digits at most, and
+an error of an item of a `SEQUENCE OF` or a `SET OF` tells its index,
+as `L[1]`.
 
 ### XER
 
@@ -1429,13 +1475,15 @@ XER writes a value in one form of those X.693 allows:
 
 - A `BOOLEAN` as `<true />` or `<false />` and an `ENUMERATED` as the
   element of the name of its item, in the element of the value. `NULL`
-  as an empty element.
+  as an empty element, which as an item of a `SEQUENCE OF` or a `SET OF`
+  is named as its type, `<NULL />` or the name of the type it is
+  defined as, whatever name the items are given (X.680 26.4, Table 5).
 
-- An `INTEGER` in decimal. A finite `REAL` as the digits that JER
-  writes, then `E0`, if it is 0, or less than 10 away from 0 and JER
-  writes it with no `e`, as `1.5E0`, `0.0E0` and, for minus zero,
-  `-0.0E0`.
-  Any other as the fewest digits that read back as the same float, with
+- An `INTEGER` in decimal. A finite `REAL` as `0`, and minus zero as
+  `-0` (X.680 21.6, X.693 9.2.1). Any other as the digits that JER
+  writes, then `E0`, if it is less than 10 away from 0 and JER writes it
+  with no `e`, as `1.5E0`, and else as the fewest digits that read back
+  as the same float, with
   one before the `.` and at least one after it, then `E` and the
   exponent, as `1.0E-5` and `1.2345E4`. The infinities and NaN as
   `<PLUS-INFINITY />`, `<MINUS-INFINITY />` and `<NOT-A-NUMBER />`.
@@ -1443,12 +1491,77 @@ XER writes a value in one form of those X.693 allows:
 - An `OCTET STRING` as hexadecimal digits in upper case, and a `BIT
   STRING` as its bits, each `0` or `1`.
 
-A decoder rejects a document with a document type declaration, so
-that there are no entities but the five of XML, an element with a name
-that is not one of XML, and a `SEQUENCE` or a `SET` without a member
-that is not `OPTIONAL` and has no default. It reads an `INTEGER` as
-decimal digits, after a sign or not, with white space around them or
-not.
+A decoder reads any of the forms of BASIC-XER (X.693 7.3), with white
+space between elements (X.693 8.1.4, 8.3.4), and rejects what X.693
+does not have of the type:
+
+- A document with a document type declaration, so that there are no
+  entities but the five of XML, and an element with a name that is not
+  one of XML, lenient or not.
+- Anything before the document element but the XML declaration
+  `<?xml version="1.0" encoding="UTF-8"?>`, spelled so, and white space
+  after it (X.693 8.2.1, 8.2.2), and so a byte order mark, another
+  declaration and white space without one, unless the decoder is told
+  to be lenient, when it reads them. A declaration of another version of
+  XML or another encoding than UTF-8 is an error even then, as the text
+  is read otherwise.
+- An attribute, a namespace, a comment, a processing instruction and a
+  CDATA section, which BASIC-XER does not have (X.693 8.1.2), unless the
+  decoder is told to be lenient, when it leaves them out, takes the
+  local name of an element, of a prefix declared or not, and the text of
+  a CDATA section.
+- A document element not named after the type that is decoded (X.693
+  8.3.1).
+- An element in a `SEQUENCE` or a `SET` of a member its type does not
+  have, unless the type has an extension marker and the element is
+  where an addition of a later version is (X.693 8.6.2, X.680 6, 7.1):
+  in a `SET` anywhere, in a `SEQUENCE` after the root members before
+  the additions and the additions themselves, and before those after
+  them. It is left out. A decoder told to be lenient leaves out such an
+  element of any `SEQUENCE` or `SET`.
+- A member given twice, the members of a `SEQUENCE` in another order
+  than they are defined in (X.680 25.20), and a `SEQUENCE` or a `SET`
+  without a member that is not `OPTIONAL` and has no default, lenient
+  or not. The error is at the member. Additions are as in JER: a group
+  is there or not as a whole (X.680 25.13), an addition has those that
+  are not `OPTIONAL` before it, and a value with no addition after a
+  `DEFAULT` one has no default of it.
+- A `CHOICE` without exactly one element in it (X.680 29.11), and one
+  whose element is not an alternative of a `CHOICE` without an
+  extension marker. An alternative of a later version, of a `CHOICE`
+  with one, decodes to nothing, with no name (X.693 8.6.3).
+- An `ENUMERATED` without exactly one empty element in it (X.693 8.3.7),
+  and one of an item it does not have, unless it has an extension
+  marker, when it decodes to nothing (X.693 8.6.4). A `BOOLEAN` is
+  likewise `<true/>` or `<false/>` (X.693 8.3.5).
+- An item of a `SEQUENCE OF` or a `SET OF` in an element not named as
+  [Values](#values) tells, but for a `BOOLEAN`, an `ENUMERATED` and a
+  `CHOICE`, which have none, and a `NULL`, which is named as its type
+  (X.680 26.3 to 26.10). A decoder told to be lenient reads a `NULL`
+  named as the items are too, as XER was written before. The error
+  tells the index of the item, as `L[1]`.
+- Text where there are elements, as in a `SEQUENCE`, a `CHOICE` or an
+  `ENUMERATED`, but white space, and elements where there is text, as in
+  an `INTEGER` or a string, but the control characters of X.680
+  12.15.5. A `NULL` with anything in it but white space (X.680 24.3).
+- An `INTEGER` but decimal digits, after `-` or not, with no `+`, no 0
+  before another digit and no `-0` (X.680 19.9, 12.8), with white
+  space around them or not, of 4300 digits at most. White space is
+  taken around the text of an `OBJECT IDENTIFIER`, a `DATE`, a
+  `TIME-OF-DAY`, a `DATE-TIME` and a `DURATION` too, which is around
+  lexical items (X.680 12.1.4), and not around that of a `UTCTime` or a
+  `GeneralizedTime`, an `xmlcstring` of which it is a character.
+- A `REAL` that is not a `realnumber` (X.680 12.9): one with a 0 before
+  its first digit but before a point and a fraction that is not all 0,
+  as `00`, `01.5` or `0.0E0`, and one with a 0 before the first digit
+  of its exponent, as `1E05` (X.693 9.2.4). A decoder told to be lenient
+  reads them, as XER was written with `0.0E0`.
+- A `REAL` that a float of 64 bits does not hold, as `1E400`, which
+  would be infinite, or `1E-400`, which would be 0, rejected and never
+  read as another value. `-0` is minus zero (X.680 21.8), unlike in JER,
+  where minus zero is only `"-0"`. The infinities and NaN are only the
+  empty elements (X.693 8.3.8), with white space around them or not,
+  and not `INF` or `NaN`.
 
 ### Where the runtimes differ from the standards
 

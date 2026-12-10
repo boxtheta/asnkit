@@ -58,8 +58,11 @@ internal class XmlElement(
  *
  * A document type declaration is refused, so there are no entities to grow
  * and none that are fetched, and how deep elements are and how many events
- * there are is limited. Attributes and namespaces are dropped: a name is the
- * local name of the element, what comes after its first `:`.
+ * there are is limited. BASIC-XER has no attributes, namespaces, comments,
+ * processing instructions or CDATA sections, and no XML declaration but one
+ * (X.693 8.1.2, 8.2.1, 8.3.1), so each is an error, but to a lenient reader,
+ * which leaves them out, takes the local name of an element, what comes after
+ * its first `:`, as its name, and takes any declaration of XML 1.0 in UTF-8.
  */
 internal object XmlText {
     /** How many events a document may have. */
@@ -90,18 +93,90 @@ internal object XmlText {
             setProperty(XMLInputFactory.SUPPORT_DTD, false)
             setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false)
             setProperty(XMLInputFactory.IS_NAMESPACE_AWARE, false)
-            setProperty(XMLInputFactory.IS_COALESCING, true)
+            // Not coalescing, so a CDATA section is an event of its own, which is
+            // an error but to a lenient reader; text is added up as it comes.
+            setProperty(XMLInputFactory.IS_COALESCING, false)
+            setProperty("http://java.sun.com/xml/stream/properties/report-cdata-event", true)
             setProperty(XMLInputFactory.IS_REPLACING_ENTITY_REFERENCES, true)
             setProperty(WstxInputProperties.P_MAX_ELEMENT_DEPTH, MAX_DEPTH + 1)
         }
 
     private fun bad(): Nothing = decodeError("Bad XML.", 0)
 
+    /** The XML declaration of XER (X.693 8.2.1, 8.2.2). */
+    const val DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+
+    private fun isSpace(c: Char): Boolean = c == ' ' || c == '\t' || c == '\r' || c == '\n'
+
+    /** The value of the pseudo-attribute `name` of an XML declaration, if it has it. */
+    private fun pseudoAttribute(
+        declaration: String,
+        name: String,
+    ): String? {
+        val at = declaration.indexOf(name)
+
+        if (at < 0) return null
+
+        var rest = declaration.substring(at + name.length).trimStart(::isSpace)
+
+        if (!rest.startsWith('=')) return null
+
+        rest = rest.substring(1).trimStart(::isSpace)
+
+        val quote = rest.firstOrNull()?.takeIf { it == '"' || it == '\'' } ?: return null
+        val end = rest.indexOf(quote, 1)
+
+        return if (end < 0) null else rest.substring(1, end)
+    }
+
+    /**
+     * What comes before the document element (X.693 8.2): nothing, or the declaration of XER and
+     * white-space, or if `lenient`, a byte order mark, white-space, and any declaration of XML 1.0
+     * in UTF-8. Another version or encoding would be read as another text, and is an error even
+     * then. Returns the text after the byte order mark.
+     */
+    internal fun prolog(
+        whole: String,
+        lenient: Boolean,
+    ): String {
+        var text = whole
+
+        if (text.startsWith('\uFEFF')) {
+            if (!lenient) decodeError("XER has no byte order mark.", 0)
+
+            text = text.substring(1)
+        }
+
+        val declared = text.startsWith("<?xml") && (text.getOrNull(5)?.let(::isSpace) == true || text.startsWith("?>", 5))
+
+        if (declared) {
+            val end = text.indexOf("?>")
+            val declaration = if (end < 0) text else text.substring(0, end + 2)
+
+            if (pseudoAttribute(declaration, "version") != "1.0") decodeError("The document is not of XML 1.0.", 0)
+
+            if (pseudoAttribute(declaration, "encoding")?.equals("UTF-8", ignoreCase = true) == false) {
+                decodeError("The document is not in UTF-8.", 0)
+            }
+
+            if (!lenient && !text.startsWith(DECLARATION)) {
+                decodeError("The XML declaration of XER is <?xml version=\"1.0\" encoding=\"UTF-8\"?>.", 0)
+            }
+        } else if (!lenient && text.firstOrNull()?.let(::isSpace) == true) {
+            decodeError("XER has white-space before the document element only after the XML declaration.", 0)
+        }
+
+        return text
+    }
+
     private fun isXmlChar(code: Int): Boolean =
         code == 0x9 || code == 0xa || code == 0xd || code in 0x20..0xd7ff || code in 0xe000..0xfffd || code in 0x10000..0x10ffff
 
-    /** Reads the document in `data`, which is UTF-8. */
-    fun parse(data: ByteArray): XmlElement {
+    /** Reads the document in `data`, which is UTF-8, leaving out what XER does not have if `lenient`. */
+    fun parse(
+        data: ByteArray,
+        lenient: Boolean,
+    ): XmlElement {
         val text =
             try {
                 Charsets.UTF_8
@@ -114,11 +189,13 @@ internal object XmlText {
                 decodeError("Expected UTF-8.", 0)
             }
 
+        val body = prolog(text, lenient)
+
         return try {
-            val reader = factory.createXMLStreamReader(StringReader(text))
+            val reader = factory.createXMLStreamReader(StringReader(body))
 
             try {
-                read(reader)
+                read(reader, lenient)
             } finally {
                 reader.close()
             }
@@ -133,7 +210,10 @@ internal object XmlText {
         }
     }
 
-    private fun read(reader: XMLStreamReader): XmlElement {
+    private fun read(
+        reader: XMLStreamReader,
+        lenient: Boolean,
+    ): XmlElement {
         val stack = ArrayList<XmlElement>()
         var root: XmlElement? = null
         var events = 0
@@ -175,6 +255,11 @@ internal object XmlText {
                 XMLStreamConstants.START_ELEMENT -> {
                     if (root != null || stack.size >= MAX_DEPTH) bad()
 
+                    // A namespace is declared with an attribute.
+                    if (!lenient && reader.attributeCount > 0) decodeError("XER has no attributes.", 0)
+
+                    if (!lenient && ':' in reader.localName) decodeError("XER has no namespaces.", 0)
+
                     stack.add(XmlElement(reader.localName.substringAfter(':')))
                 }
                 XMLStreamConstants.END_ELEMENT -> {
@@ -183,11 +268,15 @@ internal object XmlText {
 
                     if (parent != null) parent.children.add(done) else root = done
                 }
-                XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA, XMLStreamConstants.SPACE -> add(reader.text)
+                XMLStreamConstants.CHARACTERS, XMLStreamConstants.SPACE -> add(reader.text)
+                XMLStreamConstants.CDATA -> if (lenient) add(reader.text) else decodeError("XER has no CDATA sections.", 0)
                 // A document type declaration, and so any entity but the five XML has.
-                XMLStreamConstants.DTD, XMLStreamConstants.ENTITY_REFERENCE, XMLStreamConstants.ENTITY_DECLARATION -> bad()
+                XMLStreamConstants.DTD -> decodeError("A document type declaration is not supported.", 0)
+                XMLStreamConstants.ENTITY_REFERENCE, XMLStreamConstants.ENTITY_DECLARATION -> bad()
                 XMLStreamConstants.END_DOCUMENT -> break
-                // An XML declaration, a comment and a processing instruction.
+                XMLStreamConstants.COMMENT -> if (!lenient) decodeError("XER has no comments.", 0)
+                XMLStreamConstants.PROCESSING_INSTRUCTION -> if (!lenient) decodeError("XER has no processing instructions.", 0)
+                // An XML declaration.
                 else -> {}
             }
         }
@@ -291,9 +380,18 @@ private fun isXmlSpace(c: Char): Boolean = c == ' ' || c == '\t' || c == '\n' ||
 /** Whether `text` is nothing but white-space in XML. */
 private fun isBlank(text: String?): Boolean = text.orEmpty().all(::isXmlSpace)
 
-/** If the text is an XER real number: a `realnumber` (X.680 12.9), after a `-` or not (X.680 21.9). */
-internal fun isXmlReal(text: String): Boolean {
-    var at = if (text.startsWith('-')) 1 else 0
+/**
+ * If the text is an XER real number: a `realnumber` (X.680 12.9), after a `-` or not (X.680 21.6),
+ * of which the first digit is 0 only if it is its only digit or is before a point and a fraction
+ * that is not all 0, and of which the exponent has no 0 before its first digit (X.693 9.2.4). If
+ * `lenient`, any digits, as XER was written with, as `0.0E0`.
+ */
+internal fun isXmlReal(
+    text: String,
+    lenient: Boolean = false,
+): Boolean {
+    val start = if (text.startsWith('-')) 1 else 0
+    var at = start
 
     fun digits(): Int {
         val from = at
@@ -303,34 +401,106 @@ internal fun isXmlReal(text: String): Boolean {
         return at - from
     }
 
-    if (digits() == 0) return false
+    val whole = digits()
+
+    if (whole == 0) return false
+
+    var fraction = ""
 
     if (at < text.length && text[at] == '.') {
         at += 1
+
+        val from = at
+
         digits()
+        fraction = text.substring(from, at)
     }
+
+    var exponent: String? = null
 
     if (at < text.length && (text[at] == 'e' || text[at] == 'E')) {
         at += 1
 
         if (at < text.length && (text[at] == '-' || text[at] == '+')) at += 1
 
-        return digits() > 0 && at == text.length
+        val from = at
+
+        if (digits() == 0 || at != text.length) return false
+
+        exponent = text.substring(from, at)
     }
 
-    return at == text.length
+    if (at != text.length) return false
+
+    return lenient ||
+        (
+            (text[start] != '0' || (whole == 1 && fraction.any { it != '0' }) || (whole == 1 && fraction.isEmpty() && exponent == null)) &&
+                (exponent == null || exponent.length == 1 || exponent[0] != '0')
+        )
+}
+
+private const val TOO_LARGE_FOR_REAL = "The number is too large for a REAL, a float of 64 bits here."
+
+/**
+ * The REAL of an XER real number, which has to be one a double holds: a number
+ * too large is not infinite, and one not 0 is not 0. A `-` before the number is
+ * that of minus zero too (X.680 21.8).
+ */
+private fun xmlRealValue(
+    text: String,
+    lenient: Boolean,
+): Double {
+    if (!isXmlReal(text, lenient)) decodeError("Expected a real.", 0)
+
+    val value = text.toDouble()
+
+    return when {
+        value.isInfinite() -> decodeError(TOO_LARGE_FOR_REAL, 0)
+        value == 0.0 && text.substringBefore('e').substringBefore('E').any { it in '1'..'9' } ->
+            decodeError("The number is not 0 and too close to 0 for a REAL, a float of 64 bits here.", 0)
+        else -> value
+    }
 }
 
 /**
- * A finite REAL as XER writes it: the digits of JER then `E0` if it is 0, or
- * less than 10 away from 0 and JER writes it with no `e`, and else the fewest
- * digits that read back, with one before the `.` and one after it at least,
- * then `E` and the exponent.
+ * If `text` is an `XMLSignedNumber` (X.693 8.3.6): a `number`, with no zero
+ * before its first digit (X.680 12.8), after a `-` or not, but `-0` (X.680
+ * 19.9, 19.13).
+ */
+private fun isXmlInteger(text: String): Boolean {
+    val digits = text.removePrefix("-")
+
+    return digits.isNotEmpty() && digits.all { it in '0'..'9' } && (digits.length == 1 || digits[0] != '0') && text != "-0"
+}
+
+/**
+ * That `element` has no text but white-space, before, between and after its
+ * elements, as a value of elements has (X.680 16.2, X.693 8.3.4).
+ */
+private fun onlyElements(element: XmlElement) {
+    if (!isBlank(element.text) || !element.children.all { isBlank(it.tail) }) decodeError("Expected elements, not text.", 0)
+}
+
+/** That `element` is empty, as an element of a value that is its name. */
+private fun empty(
+    element: XmlElement,
+    what: String,
+) {
+    if (!element.isEmpty) decodeError(what, 0)
+}
+
+/**
+ * A finite REAL as XER writes it: 0 as `0` and minus zero as `-0` (X.680 21.6,
+ * X.693 9.2.1), the digits of JER then `E0` if it is less than 10 away from 0
+ * and JER writes it with no `e`, and else the fewest digits that read back,
+ * with one before the `.` and one after it at least, then `E` and the exponent.
  */
 internal fun xmlReal(value: Double): String {
     val repr = floatRepr(value)
 
-    if (value == 0.0 || (Math.abs(value) < 10.0 && 'e' !in repr)) return repr + "E0"
+    if (value == 0.0) return if (1.0 / value < 0) "-0" else "0"
+
+    if (Math.abs(value) < 10.0 && 'e' !in repr) return repr + "E0"
 
     val (digits, exponent) = shortestDigits(value)
     val sign = if (value < 0) "-" else ""
@@ -355,10 +525,43 @@ internal class Xer(
         return out.toString().toByteArray(Charsets.US_ASCII)
     }
 
+    /**
+     * Decodes `data` as the type `id`.
+     *
+     * What is not of the type is an error: an element a SEQUENCE or a SET does
+     * not have, but one of an addition of a later version if it has an
+     * extension marker (X.693 8.6), or one it has out of order or twice, an
+     * alternative of a CHOICE after the first, text where there are elements,
+     * an element where there is text, and a REAL that a double does not hold.
+     * Told to be lenient, a decoder leaves out the elements a SEQUENCE or a SET
+     * does not have, and attributes, namespaces, comments and processing
+     * instructions.
+     */
     fun decode(
         id: Int,
         data: ByteArray,
-    ): Value = decode(id, XmlText.parse(data), 0)
+    ): Value {
+        val root = XmlText.parse(data, types.lenient)
+
+        // The document element is named after the type (X.693 8.3.1).
+        if (root.name != nameOf(id).replace(' ', '_')) error("The document element is not named as the type is.")
+
+        return decode(id, root, 0)
+    }
+
+    /**
+     * The name of the elements of the items of a SEQUENCE OF or a SET OF: a NULL is named as its
+     * type, whatever name the items are given, as its value is empty (X.680 26.4, 26.9, 26.10,
+     * Table 5), and any other as they are given.
+     */
+    private fun itemName(
+        kind: Kind,
+        item: Int,
+    ): String =
+        when {
+            types.kind(item) is Kind.Null -> (kind as? Kind.SequenceOf)?.itemTypeName ?: (kind as Kind.SetOf).itemTypeName
+            else -> (kind as? Kind.SequenceOf)?.elementName ?: (kind as Kind.SetOf).elementName
+        }
 
     /** The name a type is given at the top, that of its definition. */
     private fun nameOf(id: Int): String =
@@ -484,11 +687,18 @@ internal class Xer(
             is Kind.Sequence, is Kind.Set, is Kind.External, is Kind.CharacterString -> {
                 if (value !is Value.Map) encodeError("Expected data of type dict.")
 
-                for (member in kind.mapMembers!!.all) {
+                // The members of a SEQUENCE in the order they are defined in (X.680
+                // 25.20), the additions before the root members after them; those of
+                // a SET in any (X.680 27.9).
+                val mapMembers = kind.mapMembers!!
+                val members = if (kind is Kind.Set) mapMembers.all else mapMembers.defined
+                val missing = mapMembers.missing { value.members.containsKey(it.name) }
+
+                for (member in members) {
                     val found = value.members[member.name]
 
                     if (found == null) {
-                        if (member.optional || member.hasDefault) continue
+                        if (missing[mapMembers.all.indexOfFirst { it === member }] != Missing.ERROR) continue
 
                         encodeError("A member is not found in the SEQUENCE or SET.")
                     }
@@ -501,11 +711,8 @@ internal class Xer(
             is Kind.SequenceOf, is Kind.SetOf -> {
                 if (value !is Value.List) encodeError("Expected data of type list.")
 
-                val (item, itemName) =
-                    when (kind) {
-                        is Kind.SequenceOf -> kind.element to kind.elementName
-                        else -> (kind as Kind.SetOf).element to kind.elementName
-                    }
+                val item = (kind as? Kind.SequenceOf)?.element ?: (kind as Kind.SetOf).element
+                val itemName = itemName(kind, item)
 
                 value.items.forEachIndexed { index, entry ->
                     element.children.add(inElement(index) { encodeOf(item, itemName, entry, depth + 1) })
@@ -563,7 +770,19 @@ internal class Xer(
             error("Expected a date or a time.")
         }
 
-    private fun text(element: XmlElement): String = element.text ?: error("Expected text in the XML element.")
+    /** The text of `element`, which has no elements in it. */
+    private fun text(element: XmlElement): String {
+        if (element.children.isNotEmpty()) error("Expected text, not elements.")
+
+        return element.text ?: error("Expected text in the XML element.")
+    }
+
+    /** The text of `element`, which has no elements in it, or nothing. */
+    private fun textOrNothing(element: XmlElement): String {
+        if (element.children.isNotEmpty()) error("Expected text, not elements.")
+
+        return element.text.orEmpty()
+    }
 
     /** A BOOLEAN, `<true/>` or `<false/>` (X.680 18.3): an empty element and nothing else. */
     private fun boolean(element: XmlElement): Value.Boolean =
@@ -588,22 +807,112 @@ internal class Xer(
         return text.toString()
     }
 
-    /** Decodes an item of a SEQUENCE OF or a SET OF. */
+    /**
+     * Decodes an item of a SEQUENCE OF or a SET OF, named `name` but for a
+     * BOOLEAN, an ENUMERATED and a CHOICE, which are their value (X.680 26.5,
+     * Table 5).
+     */
     private fun decodeOf(
         id: Int,
+        name: String,
         element: XmlElement,
         depth: Int,
     ): Value =
         when (val kind = types.kind(id)) {
             is Kind.Boolean -> boolean(element)
-            is Kind.Enumerated -> enumerationValue(kind.items.firstOrNull { it.first == element.name } ?: error("Expected an enumeration value."))
-            is Kind.Choice -> {
-                val member = kind.members.named(element.name) ?: error("Expected a name of an alternative of the CHOICE.")
+            is Kind.Enumerated -> {
+                empty(element, "Expected an enumeration value.")
 
-                Value.Choice(member.name, inMember(member.name) { decode(member.type, element, depth + 1) })
+                val found = kind.items.firstOrNull { it.first == element.name }
+
+                when {
+                    found != null -> enumerationValue(found)
+                    kind.additions != null -> Value.Null
+                    else -> error("Expected an enumeration value.")
+                }
             }
-            else -> decode(id, element, depth)
+            is Kind.Choice -> {
+                val member = kind.members.named(element.name)
+
+                when {
+                    member != null -> Value.Choice(member.name, inMember(member.name) { decode(member.type, element, depth + 1) })
+                    kind.members.additions != null -> Value.Choice("", Value.Null)
+                    else -> error("Expected a name of an alternative of the CHOICE.")
+                }
+            }
+            else -> {
+                if (element.name != name.replace(' ', '_')) error("Expected an element named as the items of the type are.")
+
+                decode(id, element, depth)
+            }
         }
+
+    /**
+     * The members of a SEQUENCE or a SET: an element for each one that is there,
+     * those of a SEQUENCE in the order they are defined in (X.680 25.20), those of
+     * a SET in any (X.680 27.9). An element the type does not have is an addition
+     * of a later version if the type has an extension marker, which is left out
+     * (X.693 8.6.2, X.680 7.1): in a SEQUENCE, after the root members before the
+     * additions and before those after them. It is an error otherwise, but to a
+     * lenient decoder, which leaves it out too.
+     */
+    private fun decodeMembers(
+        members: Members,
+        set: Boolean,
+        element: XmlElement,
+        depth: Int,
+    ): Value {
+        onlyElements(element)
+
+        val defined = members.defined
+        // Where the root members after the additions begin.
+        val after = defined.size - members.rootAfterAdditions
+        val found = arrayOfNulls<XmlElement>(defined.size)
+        // Where the next member of a SEQUENCE may be.
+        var next = 0
+
+        for (child in element.children) {
+            val index = defined.indexOfFirst { it.name == child.name }
+
+            when {
+                index >= 0 -> {
+                    if (found[index] != null) inMember(child.name) { error("The member is given more than once.") }
+
+                    if (!set && index < next) inMember(child.name) { error("The member is out of the order of the SEQUENCE.") }
+
+                    found[index] = child
+                    next = index + 1
+                }
+                types.lenient -> {}
+                members.additions != null && (set || next <= after) -> next = maxOf(next, after)
+                else -> inMember(child.name) { error("The type has no member of this name.") }
+            }
+        }
+
+        val map = LinkedHashMap<String, Value>()
+        val foundOf = { member: MemberInfo -> found[defined.indexOfFirst { it === member }] }
+        val missing = members.missing { foundOf(it) != null }
+
+        // In the order of the members the runtime has, in which the member an ANY
+        // DEFINED BY is defined by is before it.
+        for ((index, member) in members.all.withIndex()) {
+            val inner = foundOf(member)
+
+            if (inner != null) {
+                val type = memberType(member, map) ?: error("Bad AnyDefinedBy choice.")
+
+                map[member.name] = inMember(member.name) { decode(type, inner, depth + 1) }
+            } else {
+                when (missing[index]) {
+                    Missing.ABSENT -> {}
+                    Missing.DEFAULT -> map[member.name] = member.default!!
+                    Missing.ERROR -> inMember(member.name) { error("A member is not found in the element.") }
+                }
+            }
+        }
+
+        return Value.Map(map)
+    }
 
     private fun decode(
         id: Int,
@@ -621,11 +930,11 @@ internal class Xer(
 
                 boolean(value)
             }
+            // Space around it is white-space of XML only (X.693 8.3.4).
             is Kind.Integer -> {
-                val text = text(element).trim(::isUnicodeSpace)
-                val digits = text.removePrefix("-").let { if (it.length == text.length) it.removePrefix("+") else it }
+                val text = text(element).trim(::isXmlSpace)
 
-                if (digits.isEmpty() || digits.length > MAX_DIGITS || !digits.all { it in '0'..'9' }) error("Expected an integer.")
+                if (!isXmlInteger(text) || text.removePrefix("-").length > MAX_DIGITS) error("Expected an integer.")
 
                 Value.Integer(BigInteger(text))
             }
@@ -633,14 +942,9 @@ internal class Xer(
                 val special = element.children.singleOrNull()
 
                 when {
-                    element.children.isEmpty() -> {
-                        val text = text(element).trim(::isUnicodeSpace)
-
-                        if (!isXmlReal(text)) error("Expected a real.")
-
-                        Value.Real(text.toDouble())
-                    }
-                    special != null && element.text.orEmpty().trim(::isUnicodeSpace).isEmpty() && special.isEmpty ->
+                    element.children.isEmpty() -> Value.Real(xmlRealValue(text(element).trim(::isXmlSpace), types.lenient))
+                    // The special values are empty elements (X.693 8.3.8).
+                    special != null && isBlank(element.text) && isBlank(special.tail) && special.isEmpty ->
                         Value.Real(
                             when (special.name) {
                                 "PLUS-INFINITY" -> Double.POSITIVE_INFINITY
@@ -652,10 +956,11 @@ internal class Xer(
                     else -> error("Expected a real.")
                 }
             }
-            is Kind.Null -> Value.Null
+            // Nothing, but white-space (X.680 24.3, X.693 8.3.4).
+            is Kind.Null -> if (element.children.isEmpty() && isBlank(element.text)) Value.Null else error("Expected nothing in the element of a NULL.")
             // An `xmlbstring` may have space in it (X.680 12.10).
             is Kind.BitString -> {
-                val text = element.text.orEmpty().filterNot(::isXmlSpace)
+                val text = textOrNothing(element).filterNot(::isXmlSpace)
                 val bytes = ByteArray((text.length + 7) / 8)
 
                 text.forEachIndexed { bit, c ->
@@ -671,19 +976,34 @@ internal class Xer(
             // An `xmlhstring` may have space in it (X.680 12.12), and an odd
             // number of digits is ended by a zero (X.680 22.3).
             is Kind.OctetString -> {
-                val text = element.text.orEmpty().filterNot(::isXmlSpace)
+                val text = textOrNothing(element).filterNot(::isXmlSpace)
 
                 Value.Bytes(hexDecode(if (text.length % 2 == 1) text + "0" else text) ?: error("Expected hex."))
             }
             is Kind.ObjectIdentifier ->
                 try {
-                    Value.ObjectIdentifier.parse(text(element))
+                    // White-space may be around a lexical item (X.680 12.1.4, X.693 8.3.4), as
+                    // around the numbers of an OBJECT IDENTIFIER (X.680 32.3).
+                    Value.ObjectIdentifier.parse(text(element).trim(::isXmlSpace))
                 } catch (_: EncodeException) {
                     error("Expected an OBJECT IDENTIFIER.")
                 }
             is Kind.Str -> Value.Text(string(element))
+            // One empty element, of the item (X.693 8.3.7), which is one of a later
+            // version if the type has an extension marker and does not have it
+            // (X.693 8.6.4).
             is Kind.Enumerated -> {
-                val inner = element.children.firstOrNull() ?: error("Expected an enumeration value.")
+                onlyElements(element)
+
+                val inner =
+                    when (element.children.size) {
+                        0 -> error("Expected an enumeration value.")
+                        1 -> element.children[0]
+                        else -> error("Expected one enumeration value, not more.")
+                    }
+
+                empty(inner, "Expected an enumeration value.")
+
                 val found = kind.items.firstOrNull { it.first == inner.name }
 
                 when {
@@ -698,34 +1018,39 @@ internal class Xer(
                     error("A CHARACTER STRING has no data-value-descriptor.")
                 }
 
-                val map = LinkedHashMap<String, Value>()
-
-                for (member in kind.mapMembers!!.all) {
-                    val inner = element.child(member.name)
-
-                    if (inner != null) {
-                        val type = memberType(member, map) ?: error("Bad AnyDefinedBy choice.")
-
-                        map[member.name] = inMember(member.name) { decode(type, inner, depth + 1) }
-                    } else if (!member.mayBeAbsent) {
-                        map[member.name] = member.default ?: error("A member is not found in the element.")
-                    }
-                }
-
-                Value.Map(map)
+                decodeMembers(kind.mapMembers!!, kind is Kind.Set, element, depth)
             }
             is Kind.SequenceOf, is Kind.SetOf -> {
                 val item = (kind as? Kind.SequenceOf)?.element ?: (kind as Kind.SetOf).element
+                val itemName = itemName(kind, item)
+                // Named as an item that is a NULL was written before, the name the items are
+                // given, which a lenient decoder still reads.
+                val oldName = ((kind as? Kind.SequenceOf)?.elementName ?: (kind as Kind.SetOf).elementName).replace(' ', '_')
 
-                Value.List(element.children.mapIndexed { index, child -> inElement(index) { decodeOf(item, child, depth + 1) } })
+                onlyElements(element)
+
+                Value.List(
+                    element.children.mapIndexed { index, child ->
+                        inElement(index) {
+                            if (types.lenient && types.kind(item) is Kind.Null && child.name == oldName) {
+                                decode(item, child, depth + 1)
+                            } else {
+                                decodeOf(item, itemName, child, depth + 1)
+                            }
+                        }
+                    },
+                )
             }
             is Kind.Utc -> time { utcTimeFromString(text(element), false) }
             is Kind.Generalized -> time { generalizedTimeFromString(text(element), false) }
-            is Kind.Date -> Value.Date(time { Iso.dateFromString(text(element)) })
-            is Kind.TimeOfDay -> Value.Time(time { Iso.timeFromString(text(element)) })
-            is Kind.DateTime -> Value.DateTime(time { Iso.dateTimeFromString(text(element)) })
+            // An `xmltstring`, with no white-space around it (X.680 12.1.4, 38.3.2), but
+            // not the `xmlcstring` of a UTCTime and a GeneralizedTime, of which it is a
+            // character.
+            is Kind.Date -> Value.Date(time { Iso.dateFromString(text(element).trim(::isXmlSpace)) })
+            is Kind.TimeOfDay -> Value.Time(time { Iso.timeFromString(text(element).trim(::isXmlSpace)) })
+            is Kind.DateTime -> Value.DateTime(time { Iso.dateTimeFromString(text(element).trim(::isXmlSpace)) })
             is Kind.Duration -> {
-                val text = text(element)
+                val text = text(element).trim(::isXmlSpace)
 
                 try {
                     validateDuration(text)
@@ -735,8 +1060,18 @@ internal class Xer(
 
                 Value.Text(text)
             }
+            // One element, of the alternative (X.680 29.11), which is one of a later
+            // version if the type has an extension marker and does not have it
+            // (X.693 8.6.3).
             is Kind.Choice -> {
-                val inner = element.children.firstOrNull() ?: error("Expected an alternative of the CHOICE.")
+                onlyElements(element)
+
+                val inner =
+                    when (element.children.size) {
+                        0 -> error("Expected an alternative of the CHOICE.")
+                        1 -> element.children[0]
+                        else -> error("Expected one alternative of the CHOICE, not more.")
+                    }
                 val member = kind.members.named(inner.name)
 
                 when {
