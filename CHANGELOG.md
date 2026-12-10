@@ -104,6 +104,21 @@ security fixes.
 
 ### Changed
 
+- The compiler tells encoding instructions (X.680 31.3, 13.5 and 54),
+  as the JER instructions of X.697 and the XER instructions of X.693,
+  are not supported, with the encoding reference and where it is: an
+  encoding prefix, as `[JER:UNWRAPPED]` before a type, a default
+  encoding reference in the header of a module, as `XER INSTRUCTIONS`,
+  and an encoding control section, as `ENCODING-CONTROL XER` before
+  `END`. Each was an `Invalid ASN.1 syntax` that did not tell why, as
+  `Expected UNIVERSAL or APPLICATION or PRIVATE or number or
+  identifier` for the prefix, and is a `ParseError` that does, as `The
+  encoding prefix '[JER: ...]' gives an encoding instruction of JER,
+  and encoding instructions are not supported (X.680 31.3)`. An
+  encoding reference that X.680 Annex E does not list is refused the
+  same way, and not left out with a warning as X.680 31.3.2 NOTE 2
+  recommends. An encoding control section of `TAG` is an error, as
+  X.680 54.3 says.
 - JER, in the runtimes for Rust, Python and the JVM, and so in those
   for C and WebAssembly and in `asnkitcc convert`: the decoder rejects
   what X.697 does not write of the type, which it took, and of which it
@@ -386,6 +401,11 @@ security fixes.
 
 ### Fixed
 
+- The compiler reads a tag written with its encoding reference, as
+  `[TAG: APPLICATION 3]` (X.680 31.2.2), as the same tag without it,
+  and takes `TAG INSTRUCTIONS` in the header of a module, the default
+  encoding reference when none is given (X.680 13.5). Each was an
+  `Invalid ASN.1 syntax`.
 - `asnkitrt` (Python), XER: a text of a character string with a tab, a
   line feed or a carriage return on its own between control characters,
   or as the whole text, was written as an element `<ctl-- />`, which no

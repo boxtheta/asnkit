@@ -159,6 +159,15 @@ tells what each codec reads.
 
 - `EMBEDDED PDV` is not supported yet.
 
+- Encoding instructions (X.680 31.3, 13.5 and 54), as the JER
+  instructions of X.697 and the XER instructions of X.693, are not
+  supported. The compiler recognises them and refuses them with an
+  error that names the encoding reference: an encoding prefix, as
+  `[JER:UNWRAPPED]` before a type, a default encoding reference, as
+  `XER INSTRUCTIONS` in the header of a module, and an encoding control
+  section, as `ENCODING-CONTROL XER` before `END`. A tag written with
+  its encoding reference, as `[TAG: APPLICATION 3]`, is a tag.
+
 - `ANY` and `ANY DEFINED BY` are raw encoded bytes, which BER and DER
   write as they are and PER, UPER and OER as an open type. The bytes are
   in the codec's own encoding, so a value decoded with BER can't be

@@ -1152,6 +1152,74 @@ const BUILTIN_TYPE_NAMES: [&str; 30] = [
     "VisibleString",
 ];
 
+/// `[A-Z][A-Z0-9-]*`, but not one of the reserved words: an encoding
+/// reference (X.680 12.25), as a type reference with no lower-case
+/// letter.
+fn encoding_reference(i: &mut Input) -> R<(String, usize)> {
+    let offset = here(i);
+
+    if is_reserved(i) {
+        return fail(i, offset, "encodingreference");
+    }
+
+    match peek_char(i) {
+        Some(c) if c.is_ascii_uppercase() => {
+            let name = take_while_chars(i, |c| {
+                c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-'
+            });
+
+            Ok((name, offset))
+        }
+        _ => fail(i, offset, "encodingreference"),
+    }
+}
+
+/// The `encodingreference ":"` that may start what is in the brackets of
+/// a prefix (X.680 31.2.1, 31.3.1), and where it is, if there is one.
+fn prefix_encoding_reference(i: &mut Input) -> Option<(String, usize)> {
+    quietly(i, |i| {
+        let reference = encoding_reference(i)?;
+
+        if continues_word(i) {
+            return backtrack();
+        }
+
+        lit(i, ":")?;
+
+        if peek_char(i) == Some(':') {
+            return backtrack();
+        }
+
+        Ok(reference)
+    })
+}
+
+/// What `parser` gives if it matches. If it does not, the parse is where
+/// it was, and what `parser` did not match is left out of what a syntax
+/// error tells was expected: it looks for what is not supported, to tell
+/// so, which a syntax error would not name as expected.
+fn quietly<T>(i: &mut Input, parser: impl FnOnce(&mut Input) -> R<T>) -> Option<T> {
+    let checkpoint = i.checkpoint();
+    let farthest = i.state.farthest;
+    let expected = i.state.expected.clone();
+    let last_failure = LAST_FAILURE.with(|cell| cell.get());
+
+    match parser(i) {
+        Ok(value) => Some(value),
+        Err(_) => {
+            i.reset(&checkpoint);
+            i.state.farthest = farthest;
+            i.state.expected = expected;
+            LAST_FAILURE.with(|cell| cell.set(last_failure));
+
+            None
+        }
+    }
+}
+
+/// A tag, `[1]`, or the encoding prefix of an encoding instruction,
+/// `[JER:UNWRAPPED]`, which is not supported (X.680 31.3). A tag may be
+/// written with its encoding reference, `[TAG: 1]` (X.680 31.2.2).
 fn tag(i: &mut Input) -> R<Option<Tag>> {
     let checkpoint = i.checkpoint();
 
@@ -1159,6 +1227,19 @@ fn tag(i: &mut Input) -> R<Option<Tag>> {
         i.reset(&checkpoint);
 
         return Ok(None);
+    }
+
+    if let Some((reference, offset)) = prefix_encoding_reference(i) {
+        if reference != "TAG" {
+            return conversion_error_at(
+                i,
+                format!(
+                    "The encoding prefix '[{reference}: ...]' gives an encoding instruction of \
+                     {reference}, and encoding instructions are not supported (X.680 31.3)"
+                ),
+                offset,
+            );
+        }
     }
 
     let mut class = None;
@@ -4416,6 +4497,28 @@ pub fn parse_modules(i: &mut Input) -> R<Vec<Module>> {
             ..Module::default()
         };
 
+        // The default encoding reference (X.680 13.5), which is TAG if it
+        // is not given. Any other is of encoding instructions.
+        if let Some((reference, offset)) = quietly(i, |i| {
+            let reference = encoding_reference(i)?;
+            kw(i, "INSTRUCTIONS")?;
+
+            Ok(reference)
+        }) {
+            if reference != "TAG" {
+                return conversion_error_at(
+                    i,
+                    format!(
+                        "Module '{}' has the default encoding reference '{reference} \
+                         INSTRUCTIONS', of encoding instructions of {reference}, and encoding \
+                         instructions are not supported (X.680 13.5)",
+                        module.name
+                    ),
+                    offset,
+                );
+            }
+        }
+
         if kw(i, "AUTOMATIC").is_ok() {
             module.tags = Some("AUTOMATIC".to_string());
             commit(kw(i, "TAGS"))?;
@@ -4436,6 +4539,8 @@ pub fn parse_modules(i: &mut Input) -> R<Vec<Module>> {
         imports(i, &mut module)?;
 
         loop {
+            encoding_control_section(i)?;
+
             let checkpoint = i.checkpoint();
 
             match assignment(i, &mut module) {
@@ -4453,6 +4558,36 @@ pub fn parse_modules(i: &mut Input) -> R<Vec<Module>> {
     }
 
     Ok(modules)
+}
+
+/// An error for an encoding control section, `ENCODING-CONTROL JER ...`
+/// before `END` (X.680 54.1), which assigns encoding instructions, which
+/// are not supported. `ENCODING-CONTROL` is a reserved word (X.680 12.38),
+/// which is followed by an encoding reference.
+fn encoding_control_section(i: &mut Input) -> R<()> {
+    let Some(offset) = quietly(i, |i| {
+        let offset = here(i);
+        kw(i, "ENCODING-CONTROL")?;
+
+        Ok(offset)
+    }) else {
+        return Ok(());
+    };
+
+    let (reference, _) = commit(encoding_reference(i))?;
+
+    let message = if reference == "TAG" {
+        "The encoding reference of an encoding control section shall not be TAG (X.680 54.3)"
+            .to_string()
+    } else {
+        format!(
+            "The encoding control section 'ENCODING-CONTROL {reference}' assigns encoding \
+             instructions of {reference}, and encoding instructions are not supported \
+             (X.680 54)"
+        )
+    };
+
+    conversion_error_at(i, message, offset)
 }
 
 fn module_reference_at(i: &mut Input) -> R<(String, usize)> {
