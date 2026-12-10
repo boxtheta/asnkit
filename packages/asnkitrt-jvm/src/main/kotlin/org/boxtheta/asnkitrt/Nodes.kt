@@ -620,6 +620,16 @@ internal data class Type(
     val table: Table?,
     /** The module the type is found in, if it is not the one it is used in. */
     val moduleName: String?,
+    /**
+     * The single values of a restricted character string type, of version
+     * 2.2, which no runtime checks: read only to refuse a set of none.
+     */
+    val singleValues: List<Element>? = null,
+    /**
+     * The values of a REAL as the compiler works them out, of version 2.2,
+     * which no runtime checks: read only to refuse a set of none.
+     */
+    val realValues: List<Element>? = null,
 )
 
 private fun readType(item: Cbor): Type {
@@ -676,6 +686,9 @@ private fun readType(item: Cbor): Type {
         // `parameters` and `actual_parameters` are never in a compiled
         // specification.
         moduleName = node.optionalText(first + 9),
+        // Nor is `constraints`, of a syntax tree.
+        singleValues = readElements(node.get(first + 11)),
+        realValues = readElements(node.get(first + 12)),
     )
 }
 

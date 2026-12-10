@@ -378,12 +378,18 @@ pub fn parse(input: &Input) -> Result<Value, Error> {
 /// The syntax tree of an input, and the names of its files, if it is
 /// files.
 fn parse_tree(input: &Input) -> Result<(ast::SyntaxTree, Option<Vec<String>>), Error> {
-    with_stack(|| parse_tree_here(input)).map(|(tree, names, _)| (tree, names))
+    with_stack(|| parse_tree_here(input)).map(|(tree, names, ..)| (tree, names))
 }
 
-/// The syntax tree of an input, the names of its files, and the warnings
-/// of the real numbers that ask for a precision a double does not have.
-type Parsed = (ast::SyntaxTree, Option<Vec<String>>, Vec<Warning>);
+/// The syntax tree of an input, the names of its files, the warnings of
+/// the real numbers that ask for a precision a double does not have, and
+/// the bits of their doubles.
+type Parsed = (
+    ast::SyntaxTree,
+    Option<Vec<String>>,
+    Vec<Warning>,
+    std::collections::HashSet<u64>,
+);
 
 /// How many of the warnings of a limit are told, before how many more
 /// there are.
@@ -502,9 +508,12 @@ fn parse_tree_here(input: &Input) -> Result<Parsed, Error> {
     // What asks for a precision a double does not have is told, the first
     // of them, and how many more.
     let mut reals = Vec::new();
+    let mut imprecise = std::collections::HashSet::new();
 
     for (offset, number, double) in source::imprecise_reals(&stripped) {
         let (source, line, column, _) = locator.locate_error(offset);
+
+        imprecise.insert(double.abs().to_bits());
 
         let number = source::shown_number(number);
 
@@ -523,7 +532,7 @@ fn parse_tree_here(input: &Input) -> Result<Parsed, Error> {
 
     match grammar::parse_all(&mut grammar_input) {
         Ok(mut tree) => match pragma::attach(&mut tree, &pragmas, &stripped, &locator) {
-            Ok(()) => Ok((tree, names, warnings)),
+            Ok(()) => Ok((tree, names, warnings, imprecise)),
             Err(error) => {
                 let (source, line, column, marked) = locator.locate_error(error.offset);
 
@@ -646,7 +655,7 @@ fn compile_all_here(
         kind: "CompileError".to_string(),
         message,
     };
-    let (tree, files, real_warnings) = parse_tree_here(input)?;
+    let (tree, files, real_warnings, imprecise) = parse_tree_here(input)?;
     // What the objects are read from, as resolving leaves them out.
     let parsed = tree.modules.clone();
     let mut compiler = compile::Compiler {
@@ -658,6 +667,7 @@ fn compile_all_here(
         taken_in: std::cell::Cell::new(0),
         copy_limit: crate::compile::TAKEN_IN_BYTES,
         shared_values: Default::default(),
+        imprecise,
     };
 
     // What is written is checked: a value that is not of its type; and

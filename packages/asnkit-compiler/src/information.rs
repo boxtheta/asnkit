@@ -2860,7 +2860,8 @@ impl<'a> Builder<'a> {
                     Err(
                         Problem::Unresolved(why)
                         | Problem::Unfollowed(why)
-                        | Problem::NotEnforced(why),
+                        | Problem::NotEnforced(why)
+                        | Problem::Unchecked(why, _),
                     ) => skipped(self, problems, &why, None, why.clone()),
                     Err(Problem::Imported(why, from)) => {
                         skipped(self, problems, &why, Some(&from), why.clone())

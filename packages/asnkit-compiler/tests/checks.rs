@@ -240,11 +240,49 @@ fn constraints_that_permit_no_value_are_an_error() {
             "Type 'S' in module 'Foo' permits no value, as its constraints have none in \
              common, at line 2, column 1.",
         ),
+        // Single values of a string, of which none is of its size or of
+        // its alphabet.
+        (
+            "U ::= UTF8String (\"abc\") (SIZE (1))",
+            "Type 'U' in module 'Foo' permits no value, as its constraints have none in \
+             common, at line 2, column 1.",
+        ),
+        (
+            "V ::= IA5String ((\"a\" | \"b\") ^ FROM (\"c\"))",
+            "Type 'V' in module 'Foo' permits no value, as its constraints have none in \
+             common, at line 2, column 1.",
+        ),
         // In a member, where it is.
         (
             "T ::= SEQUENCE {\n  a INTEGER,\n  b SEQUENCE OF INTEGER (1..2 ^ 3..4)\n}",
             "The type of 'T.b[]' in module 'Foo' permits no value, as its constraints have \
              none in common, at line 4, column 3.",
+        ),
+        // In a WITH COMPONENTS, of a component each value has: one that
+        // is not OPTIONAL, or is PRESENT, as an OPTIONAL one is in a full
+        // specification (X.680 51.8.10.3), or the one alternative a CHOICE
+        // has left.
+        (
+            "S ::= SEQUENCE { s IA5String } (WITH COMPONENTS { s (\"a\" ^ \"b\") })",
+            "Type 'S' in module 'Foo' permits no value, as its constraints have none in \
+             common, at line 2, column 1.",
+        ),
+        (
+            "T0 ::= SEQUENCE { n INTEGER OPTIONAL }\n\
+             T ::= T0 (WITH COMPONENTS { n (1 ^ 2) })",
+            "Type 'T' in module 'Foo' permits no value, as its constraints have none in \
+             common, at line 3, column 1.",
+        ),
+        (
+            "C ::= CHOICE { a INTEGER, b BOOLEAN } (WITH COMPONENTS { a (1 ^ 2) })",
+            "Type 'C' in module 'Foo' permits no value, as its constraints have none in \
+             common, at line 2, column 1.",
+        ),
+        (
+            "W ::= SEQUENCE { i SEQUENCE { n INTEGER } }\n\
+             (WITH COMPONENTS { i (WITH COMPONENTS { n (1 ^ 2) }) })",
+            "Type 'W' in module 'Foo' permits no value, as its constraints have none in \
+             common, at line 2, column 1.",
         ),
         // In a field of an object class, which the types that use it take.
         (
@@ -262,7 +300,27 @@ fn constraints_that_permit_no_value_are_an_error() {
     // A root that has none but is extensible permits what is not in it,
     // and an empty SEQUENCE OF is a value.
     assert!(warnings_of("I ::= INTEGER (5..1, ...)").is_empty());
+    assert!(
+        warnings_of("U ::= UTF8String (\"a\" ^ \"b\", ...)")
+            .iter()
+            .all(|warning| warning.message.contains("which no runtime checks"))
+    );
     assert!(warnings_of("L ::= SEQUENCE (SIZE (0)) OF INTEGER").is_empty());
+
+    // A component that may be absent, an alternative of a CHOICE that
+    // may not be the one, another alternative of the WITH COMPONENTS, and
+    // elements of which there may be none, leave values.
+    for types in [
+        "T ::= SEQUENCE { n INTEGER OPTIONAL } (WITH COMPONENTS { ..., n (1 ^ 2) })",
+        "C ::= CHOICE { a INTEGER, b BOOLEAN } (WITH COMPONENTS { ..., a (1 ^ 2) })",
+        "U ::= SEQUENCE { n INTEGER } (WITH COMPONENTS { n (1 ^ 2) } | WITH COMPONENTS { n \
+         (3) })",
+        "L ::= SEQUENCE OF INTEGER\nM ::= L (WITH COMPONENT (1 ^ 2))",
+    ] {
+        let text = format!("Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{types}\nEND\n");
+
+        assert!(compile(&Input::String(text)).is_ok(), "{types}");
+    }
 }
 
 #[test]

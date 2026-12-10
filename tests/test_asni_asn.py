@@ -65,8 +65,8 @@ MEMBER_LIST_ITEMS = {
 # a type, V a value, B a bound of a range, E an element of a constraint,
 # M an item of a list of members, C an alternative of WITH COMPONENTS,
 # W one of WITH COMPONENT, N an item of an enumeration, S an item of the
-# syntax of an object class, a kind of node is that node, and a list of
-# any is [it].
+# syntax of an object class, X a single value, a kind of node is that
+# node, and a list of any is [it].
 TYPE_FIELDS: dict[str, Any] = {
     "tag": "Tag",
     "size": ["E"],
@@ -75,6 +75,7 @@ TYPE_FIELDS: dict[str, Any] = {
     "with_components": ["C"],
     "with_component": ["W"],
     "table": "TableConstraint",
+    "single_values": ["X"],
 }
 
 CONSTRAINT_FIELDS: dict[str, Any] = {
@@ -84,6 +85,7 @@ CONSTRAINT_FIELDS: dict[str, Any] = {
     "with_components": ["C"],
     "with_component": ["W"],
     "containing": "T",
+    "single_values": ["X"],
 }
 
 FIELDS: dict[str, Any] = {
@@ -163,6 +165,8 @@ def read_kinds() -> dict[int, tuple[str, list[str]]]:
                     "parameters",
                     "actual_parameters",
                     "module_name",
+                    "constraints",
+                    "single_values",
                 ]
             elif field == "*constraint fields*":
                 fields += list(CONSTRAINT_FIELDS)
@@ -252,6 +256,12 @@ def convert(shape: Any, item: Any) -> Any:
 
         return ("optional-group", convert_node(item))
 
+    if shape == "X":
+        if isinstance(item, str):
+            return ("text", item)
+
+        return ("extension-marker", convert_node(item))
+
     assert KINDS[item[0]][0] == shape, (item, shape)
 
     return convert_node(item)
@@ -284,7 +294,7 @@ def convert_node(node: list[Any]) -> dict[str, Any]:
     values = {}
 
     for name, item in zip(fields, node[1:]):
-        if name in ("parameters", "actual_parameters"):
+        if name in ("parameters", "actual_parameters", "constraints"):
             assert item is None
 
             continue

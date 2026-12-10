@@ -22,7 +22,26 @@
 //! an ANY and an open type, of which JER and XER need the actual type,
 //! in an XML Schema, root elements of one name in two modules, and, in a
 //! DTD, which has one declaration for each name of an element, two
-//! elements of the same name with other contents.
+//! elements of the same name with other contents. What a schema can not
+//! tell of the constraints of a type that it otherwise tells is told as a
+//! warning: in an XML Schema, those of a string that may have control
+//! characters, which XER writes as elements, and the numbers a REAL
+//! permits, of which it tells only the special values, in a DTD, which
+//! tells no text, the single values of a string and the constraints of a
+//! REAL, and in all of them the `WITH COMPONENTS` of a REAL.
+//!
+//! The values of a REAL are those the compiler worked out (`.asni` 2.2),
+//! in the order of X.680 51.4.2 NOTE, in which NOT-A-NUMBER is the
+//! greatest: `REAL (0<..MAX)` permits PLUS-INFINITY and NOT-A-NUMBER, and
+//! `REAL (0<..<PLUS-INFINITY)` the positive numbers alone. Of a file of
+//! an earlier version, which has the constraint as it is written, they
+//! are not told, which is told.
+//!
+//! The JSON Schema has the default of each member that has one, as its
+//! JER, as the annotation `default`, which changes neither what is valid
+//! nor what is encoded. An XML Schema has none: a `default` of XSD is
+//! put in an element that is present and empty, where XER leaves out a
+//! member of its default.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -32,7 +51,8 @@ use asnkitrt::container::{self, Checks};
 use asnkitrt::node::Const;
 use asnkitrt::runtime::{Options, Specification};
 use asnkitrt::types::{
-    Addition, Codec, Constraints, Kind, MemberInfo, Members, StrKind, TypeId, Types,
+    Addition, Codec, Constraints, Kind, MemberInfo, Members, RealEnd, RealValue, RealValues,
+    StrKind, TypeId, Types,
 };
 
 /// How deep types are nested in each other, at most, as the codecs have it.
@@ -118,6 +138,9 @@ pub struct Schema {
     /// The types that are left out, by their names in the schema, with
     /// why, when `skip_unsupported` is asked for.
     pub skipped: Vec<(String, String)>,
+    /// What the schema does not tell of the constraints of the types it
+    /// has, each with where in the types it is.
+    pub warnings: Vec<String>,
 }
 
 impl Format {
@@ -167,17 +190,40 @@ pub fn generate(request: &Request<'_>) -> Result<Schema, String> {
     let roots = roots(types, request.types)?;
     let comment = comment_of(request.comments, &roots, &sources);
     let mut skipped = Vec::new();
+    let mut warnings = Vec::new();
 
     let text = match request.format {
-        Format::JsonSchema => json_schema(types, &roots, request, &comment, &mut skipped)?,
-        Format::Xsd => xml_schema(types, &roots, request, &comment, &mut skipped)?,
-        Format::Dtd => dtd(types, &roots, request, &comment, &mut skipped)?,
+        Format::JsonSchema => json_schema(
+            types,
+            &roots,
+            request,
+            &comment,
+            &mut skipped,
+            &mut warnings,
+        )?,
+        Format::Xsd => xml_schema(
+            types,
+            &roots,
+            request,
+            &comment,
+            &mut skipped,
+            &mut warnings,
+        )?,
+        Format::Dtd => dtd(
+            types,
+            &roots,
+            request,
+            &comment,
+            &mut skipped,
+            &mut warnings,
+        )?,
     };
 
     Ok(Schema {
         text,
         types: roots.len() - skipped.len(),
         skipped,
+        warnings,
     })
 }
 
@@ -325,6 +371,26 @@ fn size_bounds(constraints: &Constraints, factor: i128) -> Bounds {
         .collect()
 }
 
+/// The single values of a string, if it has a root of them that is not
+/// extensible, as any value is otherwise in it, as of a size or a range.
+fn single_values(constraints: &Constraints) -> Option<&[String]> {
+    constraints
+        .single_values
+        .as_ref()
+        .filter(|values| !values.extensible)
+        .map(|values| values.root.as_slice())
+}
+
+/// Whether a string has a character that XER writes as an empty element
+/// (X.680 12.15.5).
+fn has_control(text: &str) -> bool {
+    text.chars().any(|c| {
+        CONTROLS
+            .get(c as usize)
+            .is_some_and(|name| !name.is_empty())
+    })
+}
+
 fn range_bounds(constraints: &Constraints) -> Bounds {
     let text = |bound: Option<i128>| bound.map(|bound| bound.to_string());
 
@@ -357,6 +423,131 @@ fn range_bounds(constraints: &Constraints) -> Bounds {
         }
         _ => Vec::new(),
     }
+}
+
+/// The values a REAL may have, as the compiler has worked them out, if
+/// they are not extensible, as any value is otherwise in them.
+fn real_values(constraints: &Constraints) -> Option<&RealValues> {
+    constraints
+        .real_values
+        .as_ref()
+        .filter(|values| !values.extensible)
+}
+
+/// Why the values of a REAL are not told, if it has a constraint of them
+/// and not the values the compiler works them out to: it is of an
+/// `.asni` file of a version before 2.2, which does not have them.
+fn real_values_missing(types: &Types, id: TypeId, path: &str, format: &str) -> Option<String> {
+    let constraints = types.constraints(id);
+
+    (constraints.real_values.is_none()
+        && (constraints.range.is_some() || types.node(id).effective_inner.is_some()))
+    .then(|| {
+        format!(
+            "{path}: the {format} does not tell the values of the REAL, as the specification \
+             is of a version of .asni before 2.2, which does not have them; compile it again."
+        )
+    })
+}
+
+/// The warning of the values of a REAL in a JSON Schema that may be more
+/// than those of the REAL.
+fn real_inexact(path: &str) -> String {
+    format!(
+        "{path}: the JSON Schema may permit values the REAL does not, of those the compiler \
+         could not tell apart: a value it does not read, a WITH COMPONENTS, of which it has only \
+         that the REAL is a number but zero (X.680 21.5 NOTE 2), a number left out with EXCEPT, \
+         which leaves in the same number of the other base (X.680 21.3, 21.8), or a number \
+         written with more digits than the double it is held as, which is that of numbers near \
+         it too."
+    )
+}
+
+/// Whether a span of values of a REAL has a value.
+fn real_span_has(lower: &RealEnd, upper: &RealEnd, value: RealValue) -> bool {
+    let above = lower.value < value || (lower.value == value && !lower.open);
+    let below = value < upper.value || (value == upper.value && !upper.open);
+
+    above && below
+}
+
+/// The special values of a REAL that are in its values, as JER writes
+/// them (X.697 23.2), and the name of the empty element XER writes, if it
+/// writes one (X.680 21.6), in the order of `REAL_SPECIALS`.
+fn real_specials(spans: &[(RealEnd, RealEnd)]) -> Vec<(&'static str, Option<&'static str>)> {
+    REAL_SPECIALS
+        .into_iter()
+        .filter(|(value, _, _)| {
+            spans
+                .iter()
+                .any(|(lower, upper)| real_span_has(lower, upper, *value))
+        })
+        .map(|(_, jer, xer)| (jer, xer))
+        .collect()
+}
+
+const REAL_SPECIALS: [(RealValue, &str, Option<&str>); 4] = [
+    (RealValue::Number(-0.0), "-0", None),
+    (RealValue::PlusInfinity, "INF", Some("PLUS-INFINITY")),
+    (RealValue::MinusInfinity, "-INF", Some("MINUS-INFINITY")),
+    (RealValue::NotANumber, "NaN", Some("NOT-A-NUMBER")),
+];
+
+/// Whether the values of a REAL have every number but minus zero.
+fn real_has_all_numbers(spans: &[(RealEnd, RealEnd)]) -> bool {
+    spans.iter().any(|(lower, upper)| {
+        lower.value == RealValue::MinusInfinity && upper.value >= RealValue::PlusInfinity
+    })
+}
+
+/// A number of a REAL as a JSON number: its shortest digits that are read
+/// as the same double, with an exponent if it is very large or very
+/// small.
+fn real_text(number: f64) -> String {
+    let size = number.abs();
+
+    if size == 0.0 {
+        "0".to_string()
+    } else if (1e-6..1e16).contains(&size) {
+        format!("{number}")
+    } else {
+        format!("{number:e}")
+    }
+}
+
+/// The bounds of the numbers but minus zero of a span of values of a
+/// REAL, each a number and if it is left out, of which `None` is no
+/// bound, or `None` if it has no such number. Minus zero is not a JSON
+/// number in JER (X.697 23.2), and zero is plus zero.
+type RealBound = Option<(f64, bool)>;
+
+fn real_number_bounds(lower: &RealEnd, upper: &RealEnd) -> Option<(RealBound, RealBound)> {
+    let low = match lower.value {
+        RealValue::MinusInfinity => None,
+        // From minus zero, plus zero is in it.
+        RealValue::Number(number) if number == 0.0 && number.is_sign_negative() => {
+            Some((0.0, false))
+        }
+        RealValue::Number(number) => Some((number, lower.open)),
+        RealValue::PlusInfinity | RealValue::NotANumber => return None,
+    };
+    let high = match upper.value {
+        RealValue::PlusInfinity | RealValue::NotANumber => None,
+        // Up to minus zero, plus zero is not.
+        RealValue::Number(number) if number == 0.0 && number.is_sign_negative() => {
+            Some((0.0, true))
+        }
+        RealValue::Number(number) => Some((number, upper.open)),
+        RealValue::MinusInfinity => return None,
+    };
+
+    if let (Some((low, low_open)), Some((high, high_open))) = (low, high)
+        && (low > high || (low == high && (low_open || high_open)))
+    {
+        return None;
+    }
+
+    Some((low, high))
 }
 
 /// The names of the control characters in an `xmlcstring`, by their
@@ -420,6 +611,8 @@ enum Json {
     Str(String),
     Array(Vec<Json>),
     Object(Vec<(String, Json)>),
+    /// JSON written by a codec, as it is.
+    Raw(String),
 }
 
 fn text(value: &str) -> Json {
@@ -483,7 +676,7 @@ impl Json {
 
         match self {
             Json::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
-            Json::Number(digits) => out.push_str(digits),
+            Json::Number(digits) | Json::Raw(digits) => out.push_str(digits),
             Json::Str(value) => write_string(out, value),
             Json::Array(items)
                 if items
@@ -630,15 +823,110 @@ fn string_pattern(pattern: &str) -> Json {
     object([("type", text("string")), ("pattern", text(pattern))])
 }
 
+/// The values of a REAL in JER: for each span, the numbers in it but
+/// minus zero, with their bounds, and its special values, as strings,
+/// all of them as one if there are more than one.
+fn real_schema(spans: &[(RealEnd, RealEnd)]) -> Json {
+    let mut parts = Vec::new();
+
+    for (lower, upper) in spans {
+        let Some((low, high)) = real_number_bounds(lower, upper) else {
+            continue;
+        };
+        let mut part = object([("type", text("number"))]);
+
+        if let Some((low, open)) = low {
+            let name = if open { "exclusiveMinimum" } else { "minimum" };
+
+            part.push(name, Json::Number(real_text(low)));
+        }
+
+        if let Some((high, open)) = high {
+            let name = if open { "exclusiveMaximum" } else { "maximum" };
+
+            part.push(name, Json::Number(real_text(high)));
+        }
+
+        parts.push(part);
+    }
+
+    let specials: Vec<Json> = real_specials(spans)
+        .into_iter()
+        .map(|(jer, _)| text(jer))
+        .collect();
+
+    match specials.as_slice() {
+        [] => {}
+        [only] => parts.push(object([("const", only.clone())])),
+        _ => parts.push(object([("enum", Json::Array(specials))])),
+    }
+
+    match parts.len() {
+        // No value, which the compiler refuses.
+        0 => Json::Bool(false),
+        1 => parts.remove(0),
+        _ => object([("anyOf", Json::Array(parts))]),
+    }
+}
+
 struct JsonSchema<'a> {
     types: &'a Types,
     /// The name in `$defs` of each type that has one.
     keys: BTreeMap<TypeId, String>,
     /// Those that what is made refers to.
     refs: BTreeSet<String>,
+    /// What it does not tell of the constraints and the defaults of the
+    /// types, each with the name of the type it is told in the definition
+    /// of.
+    warnings: Vec<(String, String)>,
+    /// The name of the type being defined.
+    defining: String,
 }
 
 impl JsonSchema<'_> {
+    fn warn(&mut self, warning: String) {
+        self.warnings.push((self.defining.clone(), warning));
+    }
+
+    /// The JER of the default of a member, which is a value of its type,
+    /// as an annotation of the schema of the member, or a warning of why
+    /// it is not written. The default is not written in the documents,
+    /// as it is not encoded: this changes nothing of them. One that the
+    /// schema of the member does not permit is not written, though the
+    /// compiler refuses a default that is not of its type: the values of
+    /// a REAL, which it checks apart from those the schema has.
+    fn default_of(&mut self, member: &MemberInfo, schema: &mut Json, path: &str) {
+        let types = self.types;
+        let outside = |value: &asnkitrt::value::Value| match (
+            value,
+            real_values(types.constraints(member.ty)),
+        ) {
+            (asnkitrt::value::Value::Real(number), Some(values)) => !values
+                .root
+                .iter()
+                .any(|(lower, upper)| real_span_has(lower, upper, RealValue::of(*number))),
+            _ => false,
+        };
+        let why = match (&member.default, &*schema) {
+            (None, _) => "the runtimes do not know its value".to_string(),
+            (Some(_), Json::Bool(_)) => "its type has no schema of its own".to_string(),
+            (Some(value), _) if outside(value) => {
+                "the values of its REAL the JSON Schema has do not have it".to_string()
+            }
+            (Some(value), _) => match asnkitrt::jer::encode(self.types, member.ty, value) {
+                Ok(bytes) => {
+                    schema.push("default", Json::Raw(String::from_utf8_lossy(&bytes).into()));
+
+                    return;
+                }
+                Err(error) => format!("JER does not write it: {error}"),
+            },
+        };
+
+        self.warn(format!(
+            "{path}: the JSON Schema does not have the default of the member, as {why}."
+        ));
+    }
     /// The schema of a type in another one: a reference to it if it has a
     /// name.
     fn reference(&mut self, id: TypeId, path: &str, depth: usize) -> Result<Json, String> {
@@ -682,17 +970,30 @@ impl JsonSchema<'_> {
                 schema
             }
             // Any number, and the strings of minus zero, the infinities and
-            // NaN (X.697 23.2).
-            Kind::Real => object([(
-                "anyOf",
-                Json::Array(vec![
-                    object([("type", text("number"))]),
-                    object([(
-                        "enum",
-                        Json::Array(["-0", "INF", "-INF", "NaN"].map(text).to_vec()),
+            // NaN (X.697 23.2), or those of its values.
+            Kind::Real => {
+                if let Some(warning) = real_values_missing(types, id, path, "JSON Schema") {
+                    self.warn(warning);
+                }
+
+                if real_values(constraints).is_some_and(|values| !values.exact) {
+                    self.warn(real_inexact(path));
+                }
+
+                match real_values(constraints).map(|values| values.root.as_slice()) {
+                    None => object([(
+                        "anyOf",
+                        Json::Array(vec![
+                            object([("type", text("number"))]),
+                            object([(
+                                "enum",
+                                Json::Array(["-0", "INF", "-INF", "NaN"].map(text).to_vec()),
+                            )]),
+                        ]),
                     )]),
-                ]),
-            )]),
+                    Some(spans) => real_schema(spans),
+                }
+            }
             Kind::Null => object([("type", text("null"))]),
             Kind::BitString(_) => match constraints.size {
                 // The bytes of the bits, with no length (X.697 24.2).
@@ -740,6 +1041,15 @@ impl JsonSchema<'_> {
 
                 if let Some(class) = class {
                     schema.push("pattern", Json::Str(format!("^[{class}]*$")));
+                }
+
+                match single_values(constraints) {
+                    None => {}
+                    Some([value]) => schema.push("const", text(value)),
+                    Some(values) => schema.push(
+                        "enum",
+                        Json::Array(values.iter().map(|v| text(v)).collect()),
+                    ),
                 }
 
                 schema
@@ -803,7 +1113,7 @@ impl JsonSchema<'_> {
 
         for (index, member) in members.all().enumerate() {
             let inner = format!("{path}.{}", member.name);
-            let schema = match self.types.kind(member.ty) {
+            let mut schema = match self.types.kind(member.ty) {
                 Kind::AnyDefinedBy { value, choices } if !choices.is_empty() => {
                     conditions
                         .extend(self.defined_by(members, member, value, choices, &inner, depth)?);
@@ -812,6 +1122,10 @@ impl JsonSchema<'_> {
                 }
                 _ => self.reference(member.ty, &inner, depth + 1)?,
             };
+
+            if member.has_default() {
+                self.default_of(member, &mut schema, &inner);
+            }
 
             properties.push((member.name.clone(), schema));
 
@@ -1149,20 +1463,34 @@ fn json_schema(
     request: &Request<'_>,
     comment: &str,
     skipped: &mut Vec<(String, String)>,
+    warnings: &mut Vec<String>,
 ) -> Result<String, String> {
     let keys = type_keys(types);
     let mut schema = JsonSchema {
         types,
         keys: keys.clone(),
         refs: BTreeSet::new(),
+        warnings: Vec::new(),
+        defining: String::new(),
     };
     let definitions = definitions(roots, &keys, request, skipped, |id, key| {
         schema.refs.clear();
+        schema.defining = key.to_string();
 
         let json = schema.definition(id, key, 0)?;
 
         Ok((json, std::mem::take(&mut schema.refs)))
     })?;
+    let defined: BTreeSet<&String> = definitions.iter().map(|(key, _)| key).collect();
+
+    // Of the types that are left out, nothing is told.
+    warnings.extend(
+        schema
+            .warnings
+            .into_iter()
+            .filter(|(key, _)| defined.contains(key))
+            .map(|(_, warning)| warning),
+    );
 
     let mut document = object([
         (
@@ -1205,6 +1533,9 @@ struct Dtd<'a> {
     declared: BTreeMap<String, (String, String)>,
     /// The elements and types that are declared, or being declared.
     visiting: BTreeSet<(String, TypeId)>,
+    /// Where the first constraint of the values of a type is, which it
+    /// does not tell, as it tells none.
+    dropped: Option<String>,
 }
 
 impl Dtd<'_> {
@@ -1289,6 +1620,19 @@ impl Dtd<'_> {
         }
 
         let types = self.types;
+        let constraints = types.constraints(id);
+
+        if self.dropped.is_none()
+            && (constraints.range.is_some()
+                || constraints.size.is_some()
+                || constraints.alphabet.is_some()
+                || constraints.single_values.is_some()
+                || constraints.real_values.is_some()
+                || (matches!(types.kind(id), Kind::Real)
+                    && types.node(id).effective_inner.is_some()))
+        {
+            self.dropped = Some(path.to_string());
+        }
 
         Ok(match types.kind(id) {
             Kind::Ref(_) => return Err(format!("{path}: the type has no contents of its own.")),
@@ -1303,14 +1647,17 @@ impl Dtd<'_> {
             | Kind::TimeOfDay
             | Kind::DateTime
             | Kind::Duration => "(#PCDATA)".to_string(),
-            // A number, or the empty element of a special value (X.680 21.9).
+            // A number, or the empty element of a special value (X.680
+            // 21.6), each of them, so that an element has one content
+            // whatever the constraints of its type.
             Kind::Real => format!(
                 "(#PCDATA|{})*",
                 self.empties(["PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER"], path)?
             ),
             Kind::Null => "EMPTY".to_string(),
             Kind::Str(kind) => {
-                let controls = Dtd::controls(*kind, types.constraints(id).alphabet.as_ref());
+                let constraints = types.constraints(id);
+                let controls = Dtd::controls(*kind, constraints.alphabet.as_ref());
 
                 if controls.is_empty() {
                     "(#PCDATA)".to_string()
@@ -1469,6 +1816,7 @@ fn dtd(
     request: &Request<'_>,
     comment: &str,
     skipped: &mut Vec<(String, String)>,
+    warnings: &mut Vec<String>,
 ) -> Result<String, String> {
     let mut dtd = Dtd {
         types,
@@ -1476,6 +1824,7 @@ fn dtd(
         mentioned: BTreeSet::new(),
         declared: BTreeMap::new(),
         visiting: BTreeSet::new(),
+        dropped: None,
     };
     let mut names = Vec::new();
 
@@ -1501,6 +1850,16 @@ fn dtd(
 
     for name in &dtd.order {
         out.push_str(&format!("<!ELEMENT {name} {}>\n", dtd.declared[name].0));
+    }
+
+    // Told once, as a DTD has no constraint of any type.
+    if let Some(path) = dtd.dropped {
+        warnings.push(format!(
+            "The DTD tells no constraint of the values of the types, as it tells no text: not the \
+             ranges, the sizes, the permitted alphabets, the single values nor the values of a \
+             REAL, which the JSON Schema and the XML Schema tell as far as they can; the first \
+             it leaves out is of {path}."
+        ));
     }
 
     Ok(out)
@@ -1730,9 +2089,18 @@ struct XmlSchema<'a> {
     types: &'a Types,
     keys: BTreeMap<TypeId, String>,
     refs: BTreeSet<String>,
+    /// What it does not tell of the constraints of the types, each with
+    /// the name of the type it is told in the definition of.
+    warnings: Vec<(String, String)>,
+    /// The name of the type being defined.
+    defining: String,
 }
 
 impl XmlSchema<'_> {
+    fn warn(&mut self, warning: String) {
+        self.warnings.push((self.defining.clone(), warning));
+    }
+
     /// The name of the type `id` in the schema, or of the type it is a
     /// reference to, if it is that type in XER.
     fn key(&self, id: TypeId) -> Option<String> {
@@ -1844,12 +2212,55 @@ impl XmlSchema<'_> {
                 &[],
             ),
             // A number, or the empty element of a special value (X.680
-            // 21.9), of which the text is not told.
-            Kind::Real => xs("complexType").with("mixed", true).child(
-                xs("choice").with("minOccurs", 0).children(
-                    ["PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER"].map(empty_element),
-                ),
-            ),
+            // 21.6), of which the text is not told: only which of those
+            // its values have.
+            Kind::Real => {
+                let values = real_values(constraints);
+                let names: Vec<&str> = match values {
+                    None => vec!["PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER"],
+                    Some(values) => real_specials(&values.root)
+                        .into_iter()
+                        .filter_map(|(_, xer)| xer)
+                        .collect(),
+                };
+
+                if let Some(warning) = real_values_missing(types, id, path, "XML Schema") {
+                    self.warn(warning);
+                }
+
+                // Minus zero and the numbers are text, and the special
+                // values it may have may be more than it has.
+                if let Some(values) = values
+                    && (!values.exact
+                        || !real_has_all_numbers(&values.root)
+                        || real_specials(&values.root).first() != Some(&("-0", None)))
+                {
+                    let more = match values.exact || names.is_empty() {
+                        true => "",
+                        false => {
+                            ", and it may permit special values the REAL does not, of those the \
+                             compiler could not tell apart"
+                        }
+                    };
+
+                    self.warn(format!(
+                        "{path}: the XML Schema does not tell which numbers the REAL permits, as \
+                         XER writes its special values as elements (X.680 21.6), and its text, in \
+                         mixed content, is then not told{more}."
+                    ));
+                }
+
+                let real = xs("complexType").with("mixed", true);
+
+                match names.is_empty() {
+                    true => real,
+                    false => real.child(
+                        xs("choice")
+                            .with("minOccurs", 0)
+                            .children(names.into_iter().map(empty_element)),
+                    ),
+                }
+            }
             Kind::Null => xs("complexType"),
             Kind::BitString(_) => bounded(
                 "xs:string",
@@ -1868,28 +2279,71 @@ impl XmlSchema<'_> {
             Kind::ObjectIdentifier => string_restriction("xs:token", "[0-9]+(\\.[0-9]+)+"),
             Kind::Str(kind) => {
                 let controls = Dtd::controls(*kind, constraints.alphabet.as_ref());
+                let values = single_values(constraints);
 
-                if controls.is_empty() {
+                // Single values with no control character are all the
+                // string can be, which is then text alone.
+                if controls.is_empty()
+                    || values.is_some_and(|values| !values.iter().any(|value| has_control(value)))
+                {
                     let class = match (&constraints.alphabet, kind) {
+                        _ if !controls.is_empty() => None,
                         (Some(chars), _) => Some(xsd_char_class(chars)),
                         (None, StrKind::Numeric) => Some("0-9 ".to_string()),
                         (None, StrKind::Printable) => Some("A-Za-z0-9 '()+,\\-./:=?".to_string()),
                         (None, StrKind::Visible) => Some(" -~".to_string()),
                         (None, _) => None,
                     };
-                    let pattern: Vec<Xml> = class
+                    let mut facets: Vec<Xml> = class
                         .map(|class| facet("pattern", format!("[{class}]*")))
                         .into_iter()
                         .collect();
+
+                    facets.extend(
+                        values
+                            .into_iter()
+                            .flatten()
+                            .map(|value| facet("enumeration", value)),
+                    );
 
                     bounded(
                         "xs:string",
                         &size_bounds(constraints, 1),
                         "minLength",
                         "maxLength",
-                        &pattern,
+                        &facets,
                     )
                 } else {
+                    let mut untold = Vec::new();
+
+                    if !size_bounds(constraints, 1).is_empty() {
+                        untold.push("the SIZE");
+                    }
+
+                    if constraints.alphabet.is_some() {
+                        untold.push("the permitted alphabet");
+                    }
+
+                    if values.is_some() {
+                        untold.push("the single values");
+                    }
+
+                    if let Some((last, first)) = untold.split_last() {
+                        let what = match first {
+                            [] => last.to_string(),
+                            first => format!("{} and {last}", first.join(", ")),
+                        };
+
+                        self.warnings.push((
+                            self.defining.clone(),
+                            format!(
+                                "{path}: the XML Schema does not tell {what} of the string, as \
+                                 it may have control characters, which XER writes as elements \
+                                 (X.680 12.15.5), and its text is then not told."
+                            ),
+                        ));
+                    }
+
                     // A control character is an empty element of its name
                     // (X.680 12.15.5), and the text with them is not told.
                     xs("complexType").with("mixed", true).child(
@@ -2036,21 +2490,34 @@ fn xml_schema(
     request: &Request<'_>,
     comment: &str,
     skipped: &mut Vec<(String, String)>,
+    warnings: &mut Vec<String>,
 ) -> Result<String, String> {
     let keys = type_keys(types);
     let mut schema = XmlSchema {
         types,
         keys: keys.clone(),
         refs: BTreeSet::new(),
+        warnings: Vec::new(),
+        defining: String::new(),
     };
     let definitions = definitions(roots, &keys, request, skipped, |id, key| {
         schema.refs.clear();
+        schema.defining = key.to_string();
 
         let definition = schema.definition(id, key, 0)?.with("name", key);
 
         Ok((definition, std::mem::take(&mut schema.refs)))
     })?;
     let defined: BTreeSet<&String> = definitions.iter().map(|(key, _)| key).collect();
+
+    // Of the types that are left out, nothing is told.
+    warnings.extend(
+        schema
+            .warnings
+            .into_iter()
+            .filter(|(key, _)| defined.contains(key))
+            .map(|(_, warning)| warning),
+    );
     let mut document = xs("schema").with("xmlns:xs", "http://www.w3.org/2001/XMLSchema");
     // The root elements, named after their types, of which two of one name
     // in two modules have to be the same.

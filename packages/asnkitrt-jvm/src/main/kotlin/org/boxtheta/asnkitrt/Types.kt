@@ -618,7 +618,9 @@ private fun elementNameOf(
     }
 }
 
-private fun hasOwn(type: Type): Boolean = type.tag != null || type.size != null || type.restrictedTo != null || type.permittedAlphabet != null
+private fun hasOwn(type: Type): Boolean =
+    type.tag != null || type.size != null || type.restrictedTo != null || type.permittedAlphabet != null || type.singleValues != null ||
+        type.realValues != null
 
 /** If a type is the type it refers to, and nothing else. */
 private fun isPlainReference(type: Type): Boolean = type.body is Body.Referenced && !hasOwn(type) && '&' !in type.body.name
@@ -871,7 +873,9 @@ private class Lowering(
         // A root with no value that is not extensible is written as no
         // element at all, which `rangeOf` would take for no constraint.
         // The compiler refuses such a type.
-        if (type.size?.isEmpty() == true || type.restrictedTo?.isEmpty() == true) {
+        if (type.size?.isEmpty() == true || type.restrictedTo?.isEmpty() == true || type.singleValues?.isEmpty() == true ||
+            type.realValues?.isEmpty() == true
+        ) {
             badNodes("A type has a constraint that permits no value.")
         }
 

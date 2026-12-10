@@ -168,6 +168,7 @@ describe('schema', () => {
 
     assert.equal(made.types, 1);
     assert.deepEqual(made.skipped, []);
+    assert.deepEqual(made.warnings, []);
     assert.equal(document.$schema, 'https://json-schema.org/draft/2020-12/schema');
     assert.equal(document.$ref, '#/$defs/Question');
     assert.deepEqual(Object.keys(document.$defs), ['Question']);
@@ -196,6 +197,18 @@ describe('schema', () => {
     assert.match(xsd.text, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
     assert.match(xsd.text, /<xs:element name="Question" type="Question"\/>/);
     assert.match(dtd.text, /<!ELEMENT Question \(id, question\)>/);
+  });
+
+  test('has the single values of a string, and tells what it leaves out', async () => {
+    const asni = await compile('Doc DEFINITIONS ::= BEGIN\n'
+      + 'Doc ::= SEQUENCE { kind UTF8String ("a" | "b"), name UTF8String (SIZE (1..8)) }\nEND\n');
+    const json = await schema(asni);
+    const xsd = await schema(asni, { format: 'xsd' });
+
+    assert.deepEqual(JSON.parse(json.text).$defs.Doc.properties.kind, { type: 'string', enum: ['a', 'b'] });
+    assert.deepEqual(json.warnings, []);
+    assert.match(xsd.text, /<xs:enumeration value="a"\/>/);
+    assert.deepEqual(xsd.warnings.map((warning) => warning.split(':')[0]), ['Doc.name']);
   });
 
   test('leaves out what it can not tell, if asked to', async () => {

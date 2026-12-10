@@ -230,11 +230,18 @@ pub fn schema(asni: &[u8], options: JsValue) -> Result<Object, JsValue> {
         skipped.push(&entry);
     }
 
+    let warnings = Array::new();
+
+    for warning in made.warnings {
+        warnings.push(&warning.into());
+    }
+
     let result = Object::new();
 
     Reflect::set(&result, &"text".into(), &made.text.into())?;
     Reflect::set(&result, &"types".into(), &made.types.into())?;
     Reflect::set(&result, &"skipped".into(), &skipped)?;
+    Reflect::set(&result, &"warnings".into(), &warnings)?;
 
     Ok(result)
 }

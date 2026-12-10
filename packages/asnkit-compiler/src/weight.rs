@@ -126,6 +126,7 @@ fn of_element_constraint(constraint: &ElementConstraint) -> usize {
         + optional_values(&constraint.permitted_alphabet)
         + optional_values(&constraint.with_components)
         + optional_values(&constraint.with_component)
+        + optional_values(&constraint.single_values)
         + constraint
             .containing
             .as_ref()
@@ -160,6 +161,11 @@ fn of_common(common: &Common) -> usize {
         + optional_values(&common.permitted_alphabet)
         + optional_values(&common.with_components)
         + optional_values(&common.with_component)
+        + optional_values(&common.single_values)
+        + common
+            .real_values
+            .as_deref()
+            .map_or(0, |values| boxed::<Vec<Value>>(values_of(values)))
         + common
             .table
             .as_ref()

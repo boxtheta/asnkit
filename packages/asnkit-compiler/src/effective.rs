@@ -5,20 +5,47 @@
 //! The effective constraints of the types: what the constraints as they
 //! are written come to, for the encodings and for checking values.
 //!
-//! A type has four of them, each a set of values that is a root and is
+//! A type has six of them, each a set of values that is a root and is
 //! extensible or not: the range of an INTEGER, the size of a string, a
 //! BIT STRING, an OCTET STRING, a SEQUENCE OF or a SET OF, the
-//! permitted alphabet of a string, and the inner type constraint of a
-//! SEQUENCE, a SET, a CHOICE, a REAL, a SEQUENCE OF or a SET OF. Each is
-//! worked out as X.691 10.3 and B.2.3 and X.696 8.2 say, of the
-//! constraints of X.680 49 to 51:
+//! permitted alphabet of a string, the single values of a restricted
+//! character string type, the values of a REAL, and the inner type
+//! constraint of a SEQUENCE, a SET, a CHOICE, a REAL, a SEQUENCE OF or a
+//! SET OF. Each is worked out as X.691 10.3 and B.2.3 and X.696 8.2 say,
+//! of the constraints of X.680 49 to 51:
 //!
 //! - A union or an intersection is that of the sets of each dimension,
 //!   and is extensible if one of them is (X.680 50.2, 50.4, X.691
 //!   B.2.3.8).
 //! - What follows `EXCEPT` is left out (X.691 10.3.21).
 //! - A constraint that is not visible, as a single value of a string, a
-//!   pattern or a table constraint, is all values in each dimension.
+//!   pattern or a table constraint, is all values in each dimension but
+//!   the single values.
+//! - The single values are not PER-visible (X.691 10.3.17), and no codec
+//!   or runtime uses them: they are for the schemas of `asnkitcc
+//!   schema`. Those of a union are those of its parts, and none if a
+//!   part permits more than single values, as a size. Those of an
+//!   intersection, of `EXCEPT` and of the constraints applied after
+//!   others are each value of a part that the whole constraint permits,
+//!   with its sizes and its permitted alphabets, which may make them
+//!   extensible (X.691 B.2.3.8). A value of which that can not be told,
+//!   as one held to a pattern, is kept (`KEEP_UNTOLD`), so that those
+//!   written are never fewer than the type permits.
+//! - The values of a REAL are not visible either (X.691 10.3.18), and no
+//!   codec or runtime checks them: they are for the schemas too. They are
+//!   spans of values in the order of X.680 51.4.2 NOTE, in which minus
+//!   zero is less than plus zero and NOT-A-NUMBER exceeds PLUS-INFINITY,
+//!   so that MAX is NOT-A-NUMBER (51.4.4). A number but zero is of base 2
+//!   or of base 10, which are other values (21.3), but JER and the schemas
+//!   do not tell them apart: so two sets are kept, those it may have and
+//!   those it surely has of either base, and a number written in a
+//!   constraint, which is of base 10 (21.8), is one it may have, not one
+//!   it surely has, and is not left out by `EXCEPT`. A `WITH COMPONENTS`
+//!   may have the numbers but the zeros (21.5 NOTE 2), and what the
+//!   compiler does not read, as a value in braces or a user-defined
+//!   constraint, may have any value. So the values it may have are never
+//!   fewer than the type permits, and are known to be more where they may
+//!   be.
 //! - `...` makes every dimension of its constraint extensible (X.691
 //!   B.2.3.8), and a contained subtype gives the root of its type and not
 //!   that it is extensible (X.680 51.3.3).
@@ -41,7 +68,7 @@
 //! values and ranges, followed by an extension marker if it is
 //! extensible.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use num_bigint::BigInt;
 use serde_json::Number;
@@ -129,6 +156,14 @@ impl Ints {
 
         Ints::normalized(ranges)
     }
+
+    fn contains(&self, value: &BigInt) -> bool {
+        let value = Bound::Int(value.clone());
+
+        self.0
+            .iter()
+            .any(|(lower, upper)| *lower <= value && value <= *upper)
+    }
 }
 
 /// A set of characters, by their code points, as `Ints` is.
@@ -167,11 +202,417 @@ impl Chars {
 
         Chars::normalized(ranges)
     }
+
+    fn contains(&self, c: char) -> bool {
+        let code = c as u32;
+
+        self.0
+            .iter()
+            .any(|(lower, upper)| *lower <= code && code <= *upper)
+    }
 }
+
+/// A value of a REAL, in the order of X.680 51.4.2 NOTE: MINUS-INFINITY,
+/// the numbers, of which minus zero is less than plus zero,
+/// PLUS-INFINITY, and NOT-A-NUMBER, which exceeds all the others. A
+/// number is a double of IEEE 754, as asnkit holds a REAL, and is never
+/// infinite nor NaN.
+#[derive(Debug, Clone, Copy)]
+enum Real {
+    MinusInfinity,
+    Number(f64),
+    PlusInfinity,
+    NotANumber,
+}
+
+const MINUS_ZERO: Real = Real::Number(-0.0);
+const PLUS_ZERO: Real = Real::Number(0.0);
+
+impl Real {
+    fn of(number: f64) -> Real {
+        if number.is_nan() {
+            Real::NotANumber
+        } else if number.is_infinite() {
+            match number > 0.0 {
+                true => Real::PlusInfinity,
+                false => Real::MinusInfinity,
+            }
+        } else {
+            Real::Number(number)
+        }
+    }
+
+    fn rank(&self) -> u8 {
+        match self {
+            Real::MinusInfinity => 0,
+            Real::Number(_) => 1,
+            Real::PlusInfinity => 2,
+            Real::NotANumber => 3,
+        }
+    }
+
+    /// Whether `next` follows it with no value between them: plus zero
+    /// minus zero, and NOT-A-NUMBER PLUS-INFINITY.
+    fn is_next(&self, next: &Real) -> bool {
+        (*self == MINUS_ZERO && *next == PLUS_ZERO)
+            || (*self == Real::PlusInfinity && *next == Real::NotANumber)
+    }
+}
+
+impl Ord for Real {
+    fn cmp(&self, other: &Real) -> std::cmp::Ordering {
+        self.rank()
+            .cmp(&other.rank())
+            .then_with(|| match (self, other) {
+                // Of which -0.0 is less than 0.0.
+                (Real::Number(a), Real::Number(b)) => a.total_cmp(b),
+                _ => std::cmp::Ordering::Equal,
+            })
+    }
+}
+
+impl PartialOrd for Real {
+    fn partial_cmp(&self, other: &Real) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Real {
+    fn eq(&self, other: &Real) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Real {}
+
+/// An end of a span of values of a REAL: a value, and if it is left out
+/// (X.680 51.4.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct End {
+    at: Real,
+    open: bool,
+}
+
+impl End {
+    fn closed(at: Real) -> End {
+        End { at, open: false }
+    }
+
+    /// The order of lower ends: one that has its value is before one
+    /// that does not.
+    fn lower_key(&self) -> (Real, bool) {
+        (self.at, self.open)
+    }
+
+    /// The order of upper ends: one that has its value is after one that
+    /// does not.
+    fn upper_key(&self) -> (Real, bool) {
+        (self.at, !self.open)
+    }
+}
+
+/// The values of a REAL from one end to the other, of which there is at
+/// least one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Span {
+    lower: End,
+    upper: End,
+}
+
+impl Span {
+    /// The span of the ends, or `None` if it has no value. An open end
+    /// next to a value with none between them is made the closed end of
+    /// that value, as `-0<` is `0`, so that a span has one form only.
+    fn new(lower: End, upper: End) -> Option<Span> {
+        let lower = match lower {
+            End { at, open: true } if at == MINUS_ZERO => End::closed(PLUS_ZERO),
+            End {
+                at: Real::PlusInfinity,
+                open: true,
+            } => End::closed(Real::NotANumber),
+            End {
+                at: Real::NotANumber,
+                open: true,
+            } => return None,
+            lower => lower,
+        };
+        let upper = match upper {
+            End { at, open: true } if at == PLUS_ZERO => End::closed(MINUS_ZERO),
+            End {
+                at: Real::NotANumber,
+                open: true,
+            } => End::closed(Real::PlusInfinity),
+            End {
+                at: Real::MinusInfinity,
+                open: true,
+            } => return None,
+            upper => upper,
+        };
+
+        match lower.at.cmp(&upper.at) {
+            std::cmp::Ordering::Greater => None,
+            std::cmp::Ordering::Equal if lower.open || upper.open => None,
+            _ => Some(Span { lower, upper }),
+        }
+    }
+
+    /// Whether `next`, which does not begin before it, overlaps it or
+    /// follows it with no value between them.
+    fn joins(&self, next: &Span) -> bool {
+        let (upper, lower) = (self.upper, next.lower);
+
+        match lower.at.cmp(&upper.at) {
+            std::cmp::Ordering::Less => true,
+            std::cmp::Ordering::Equal => !(upper.open && lower.open),
+            std::cmp::Ordering::Greater => {
+                !upper.open && !lower.open && upper.at.is_next(&lower.at)
+            }
+        }
+    }
+}
+
+/// Spans in ascending order that neither overlap nor join, of `spans`.
+fn normalized(mut spans: Vec<Span>) -> Vec<Span> {
+    spans.sort_by_key(|span| span.lower.lower_key());
+
+    let mut merged: Vec<Span> = Vec::new();
+
+    for span in spans {
+        match merged.last_mut() {
+            Some(last) if last.joins(&span) => {
+                if span.upper.upper_key() > last.upper.upper_key() {
+                    last.upper = span.upper;
+                }
+            }
+            _ => merged.push(span),
+        }
+    }
+
+    merged
+}
+
+fn spans_union(a: &[Span], b: &[Span]) -> Vec<Span> {
+    normalized(a.iter().chain(b).copied().collect())
+}
+
+fn spans_intersection(a: &[Span], b: &[Span]) -> Vec<Span> {
+    let mut spans = Vec::new();
+
+    for a in a {
+        for b in b {
+            let lower = match a.lower.lower_key() >= b.lower.lower_key() {
+                true => a.lower,
+                false => b.lower,
+            };
+            let upper = match a.upper.upper_key() <= b.upper.upper_key() {
+                true => a.upper,
+                false => b.upper,
+            };
+
+            spans.extend(Span::new(lower, upper));
+        }
+    }
+
+    normalized(spans)
+}
+
+/// The values that are not in `spans`.
+fn spans_complement(spans: &[Span]) -> Vec<Span> {
+    let mut out = Vec::new();
+    let mut from = End::closed(Real::MinusInfinity);
+
+    for span in spans {
+        out.extend(Span::new(
+            from,
+            End {
+                at: span.lower.at,
+                open: !span.lower.open,
+            },
+        ));
+        from = End {
+            at: span.upper.at,
+            open: !span.upper.open,
+        };
+    }
+
+    out.extend(Span::new(from, End::closed(Real::NotANumber)));
+
+    normalized(out)
+}
+
+fn spans_difference(a: &[Span], b: &[Span]) -> Vec<Span> {
+    spans_intersection(a, &spans_complement(b))
+}
+
+fn all_spans() -> Vec<Span> {
+    Span::new(
+        End::closed(Real::MinusInfinity),
+        End::closed(Real::NotANumber),
+    )
+    .into_iter()
+    .collect()
+}
+
+/// A set of values of a REAL, as JER and the schemas tell them, which do
+/// not tell the base of a number (X.680 21.3): the values it may have,
+/// which are never fewer than those of its constraint, and the values of
+/// which it surely has every form, of base 2 and of base 10, which are
+/// never more. A number written in a constraint is of base 10 (21.8), and
+/// is one it may have only, as are those of a `WITH COMPONENTS`; the
+/// zeros and the special values have no base. What follows `EXCEPT` is
+/// left out of the values it may have only as far as they are surely
+/// left out, so that `REAL (0..10 EXCEPT 5)` may still have 5, of base 2.
+#[derive(Debug, Clone, PartialEq)]
+struct Reals {
+    may: Vec<Span>,
+    sure: Vec<Span>,
+    /// Whether `may` is exactly the values of its constraint, as told
+    /// without their base.
+    exact: bool,
+}
+
+impl Reals {
+    fn all() -> Reals {
+        Reals {
+            may: all_spans(),
+            sure: all_spans(),
+            exact: true,
+        }
+    }
+
+    /// Values the compiler does not know: any value it may have, none it
+    /// surely has.
+    fn unknown() -> Reals {
+        Reals {
+            may: all_spans(),
+            sure: Vec::new(),
+            exact: false,
+        }
+    }
+
+    /// The values of the associated type (X.680 21.5), which a `WITH
+    /// COMPONENTS` constrains: the numbers but the zeros (21.3, NOTE 2),
+    /// some of which it may have.
+    fn associated() -> Reals {
+        let open = |at| End { at, open: true };
+
+        Reals {
+            may: [
+                Span::new(open(Real::MinusInfinity), open(MINUS_ZERO)),
+                Span::new(open(PLUS_ZERO), open(Real::PlusInfinity)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            sure: Vec::new(),
+            exact: false,
+        }
+    }
+
+    /// A single value, that of a number written exactly or not as a
+    /// double.
+    fn value(at: Real, precise: bool) -> Reals {
+        let span = Span::new(End::closed(at), End::closed(at))
+            .into_iter()
+            .collect::<Vec<_>>();
+
+        match at {
+            // Of base 10 only, or rounded.
+            Real::Number(number) if number != 0.0 || !precise => Reals {
+                may: span,
+                sure: Vec::new(),
+                exact: precise,
+            },
+            _ => Reals {
+                may: span.clone(),
+                sure: span,
+                exact: true,
+            },
+        }
+    }
+
+    /// The values from one end to the other, of each base, each end with
+    /// whether its number is the double it is written as. One that is not
+    /// is a closed end of the values it may have, its double, which is
+    /// that of the numbers next to it, and an open end of those it surely
+    /// has: a number between the doubles of its ends is surely between
+    /// them. So is an end that has the double of the other, as two numbers
+    /// written apart may have one double. They are exactly the values of
+    /// the range if each end is its double: a double is also that of the
+    /// numbers near it, which may be outside the range.
+    fn range((lower, lower_precise): (End, bool), (upper, upper_precise): (End, bool)) -> Reals {
+        let one = lower.at == upper.at && !(lower_precise && upper_precise);
+        let may = |end: End, precise: bool| match precise && !one {
+            true => end,
+            false => End::closed(end.at),
+        };
+        let sure = |end: End, precise: bool| match precise {
+            true => end,
+            false => End {
+                at: end.at,
+                open: true,
+            },
+        };
+        let (may_lower, may_upper) = (may(lower, lower_precise), may(upper, upper_precise));
+
+        Reals {
+            may: Span::new(may_lower, may_upper).into_iter().collect(),
+            sure: Span::new(sure(lower, lower_precise), sure(upper, upper_precise))
+                .into_iter()
+                .collect(),
+            exact: lower_precise && upper_precise,
+        }
+    }
+
+    /// Whether it is exactly every form of some values.
+    fn saturated(&self) -> bool {
+        self.exact && self.may == self.sure
+    }
+
+    fn union(&self, other: &Reals) -> Reals {
+        Reals {
+            may: spans_union(&self.may, &other.may),
+            sure: spans_union(&self.sure, &other.sure),
+            exact: self.exact && other.exact,
+        }
+    }
+
+    /// Of which the values it may have are exactly those of the
+    /// constraint if those of both are, and one of them has every form of
+    /// each of its values.
+    fn intersection(&self, other: &Reals) -> Reals {
+        Reals {
+            may: spans_intersection(&self.may, &other.may),
+            sure: spans_intersection(&self.sure, &other.sure),
+            exact: self.exact && other.exact && (self.saturated() || other.saturated()),
+        }
+    }
+
+    /// Its values that are not in `other`: it may have those that `other`
+    /// does not surely have, and surely has those `other` may not have.
+    fn difference(&self, other: &Reals) -> Reals {
+        Reals {
+            may: spans_difference(&self.may, &other.sure),
+            sure: spans_difference(&self.sure, &other.may),
+            exact: self.exact && other.saturated(),
+        }
+    }
+}
+
+/// A set of strings, the single values of a restricted character string
+/// type, in order.
+#[derive(Debug, Clone, PartialEq)]
+struct Strs(BTreeSet<String>);
 
 trait Set: Clone {
     fn union(&self, other: &Self) -> Self;
     fn intersection(&self, other: &Self) -> Self;
+
+    /// The union of all of them, which is made at once where it may be,
+    /// so that a union of many values is not made again for each.
+    fn union_all(sets: Vec<Self>) -> Option<Self> {
+        sets.into_iter().reduce(|union, next| union.union(&next))
+    }
 }
 
 impl Set for Ints {
@@ -182,6 +623,11 @@ impl Set for Ints {
     fn intersection(&self, other: &Self) -> Self {
         Ints::intersection(self, other)
     }
+
+    fn union_all(sets: Vec<Self>) -> Option<Self> {
+        (!sets.is_empty())
+            .then(|| Ints::normalized(sets.into_iter().flat_map(|set| set.0).collect()))
+    }
 }
 
 impl Set for Chars {
@@ -191,6 +637,50 @@ impl Set for Chars {
 
     fn intersection(&self, other: &Self) -> Self {
         Chars::intersection(self, other)
+    }
+
+    fn union_all(sets: Vec<Self>) -> Option<Self> {
+        (!sets.is_empty())
+            .then(|| Chars::normalized(sets.into_iter().flat_map(|set| set.0).collect()))
+    }
+}
+
+impl Set for Reals {
+    fn union(&self, other: &Self) -> Self {
+        Reals::union(self, other)
+    }
+
+    fn intersection(&self, other: &Self) -> Self {
+        Reals::intersection(self, other)
+    }
+
+    fn union_all(sets: Vec<Self>) -> Option<Self> {
+        if sets.is_empty() {
+            return None;
+        }
+
+        let exact = sets.iter().all(|set| set.exact);
+        let (may, sure): (Vec<_>, Vec<_>) = sets.into_iter().map(|set| (set.may, set.sure)).unzip();
+
+        Some(Reals {
+            may: normalized(may.into_iter().flatten().collect()),
+            sure: normalized(sure.into_iter().flatten().collect()),
+            exact,
+        })
+    }
+}
+
+impl Set for Strs {
+    fn union(&self, other: &Self) -> Self {
+        Strs(self.0.union(&other.0).cloned().collect())
+    }
+
+    fn intersection(&self, other: &Self) -> Self {
+        Strs(self.0.intersection(&other.0).cloned().collect())
+    }
+
+    fn union_all(sets: Vec<Self>) -> Option<Self> {
+        (!sets.is_empty()).then(|| Strs(sets.into_iter().flat_map(|set| set.0).collect()))
     }
 }
 
@@ -231,6 +721,17 @@ impl<S: Set> Dim<S> {
         Dim {
             root: intersect_roots(&self.root, &other.root),
             extensible: self.extensible || other.extensible,
+        }
+    }
+
+    /// The union of all of them, as `union()` of each.
+    fn union_all(dims: Vec<Dim<S>>) -> Dim<S> {
+        let extensible = dims.iter().any(|dim| dim.extensible);
+        let roots: Option<Vec<S>> = dims.into_iter().map(|dim| dim.root).collect();
+
+        Dim {
+            root: roots.and_then(S::union_all),
+            extensible,
         }
     }
 
@@ -401,6 +902,10 @@ pub(super) struct Effective {
     size: Dim<Ints>,
     alphabet: Dim<Chars>,
     inner: Dim<Inner>,
+    /// The single values of a restricted character string type.
+    values: Dim<Strs>,
+    /// The values of a REAL.
+    real: Dim<Reals>,
 }
 
 impl Effective {
@@ -410,15 +915,36 @@ impl Effective {
             size: Dim::all(),
             alphabet: Dim::all(),
             inner: Dim::all(),
+            values: Dim::all(),
+            real: Dim::all(),
         }
     }
 
-    fn union(&self, other: &Effective) -> Effective {
+    /// The union of all of them, of each dimension, made at once.
+    fn union_all(parts: Vec<Effective>) -> Effective {
+        let mut range = Vec::new();
+        let mut size = Vec::new();
+        let mut alphabet = Vec::new();
+        let mut inner = Vec::new();
+        let mut values = Vec::new();
+        let mut real = Vec::new();
+
+        for part in parts {
+            range.push(part.range);
+            size.push(part.size);
+            alphabet.push(part.alphabet);
+            inner.push(part.inner);
+            values.push(part.values);
+            real.push(part.real);
+        }
+
         Effective {
-            range: self.range.union(&other.range),
-            size: self.size.union(&other.size),
-            alphabet: self.alphabet.union(&other.alphabet),
-            inner: self.inner.union(&other.inner),
+            range: Dim::union_all(range),
+            size: Dim::union_all(size),
+            alphabet: Dim::union_all(alphabet),
+            inner: Dim::union_all(inner),
+            values: Dim::union_all(values),
+            real: Dim::union_all(real),
         }
     }
 
@@ -428,6 +954,8 @@ impl Effective {
             size: self.size.intersection(&other.size),
             alphabet: self.alphabet.intersection(&other.alphabet),
             inner: self.inner.intersection(&other.inner),
+            values: self.values.intersection(&other.values),
+            real: self.real.intersection(&other.real),
         }
     }
 
@@ -437,6 +965,8 @@ impl Effective {
             size: self.size.serial(&next.size),
             alphabet: self.alphabet.serial(&next.alphabet),
             inner: self.inner.serial(&next.inner),
+            values: self.values.serial(&next.values),
+            real: self.real.serial(&next.real),
         }
     }
 
@@ -446,6 +976,8 @@ impl Effective {
             size: self.size.root_only(),
             alphabet: self.alphabet.root_only(),
             inner: self.inner.root_only(),
+            values: self.values.root_only(),
+            real: self.real.root_only(),
         }
     }
 
@@ -454,9 +986,100 @@ impl Effective {
         self.size.extensible = true;
         self.alphabet.extensible = true;
         self.inner.extensible = true;
+        self.values.extensible = true;
+        self.real.extensible = true;
 
         self
     }
+
+    /// Its values of a REAL that are not in those of `exclusions`, as far
+    /// as they are surely left out, and of the other dimensions all its
+    /// own (X.691 10.3.21). Exclusions that constrain no REAL, as they
+    /// are not of one, leave out none.
+    fn except(mut self, exclusions: &Effective) -> Effective {
+        let out = exclusions.real.root.clone().unwrap_or_else(Reals::unknown);
+        let root = self.real.root.take().unwrap_or_else(Reals::all);
+
+        self.real.root = Some(root.difference(&out));
+
+        self
+    }
+}
+
+/// Whether a value is permitted by two constraints, or by a constraint
+/// and a type, as each tells: surely, surely not, or `None` if it can not
+/// be told.
+fn both(a: Option<bool>, b: Option<bool>) -> Option<bool> {
+    match (a, b) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    }
+}
+
+/// Whether a value is permitted by either of two constraints, as `both()`.
+fn either(a: Option<bool>, b: Option<bool>) -> Option<bool> {
+    match (a, b) {
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (Some(false), Some(false)) => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether a single value of a string that the compiler can not tell is
+/// permitted or not, as one of a set intersected with a `PATTERN` or a
+/// value it does not read, is kept. If it is, the values written are all
+/// those permitted, and more only where that can not be told, as of
+/// `INTEGER (1..10 EXCEPT 5)` (X.691 10.3.21), so that a schema with them
+/// never refuses a value that is permitted. If it is not, the set is not
+/// written at all, as if the type had no single values.
+const KEEP_UNTOLD: bool = true;
+
+/// Of each of two lists of what is permitted, one by one, `f()` of them.
+fn each(
+    a: Vec<Option<bool>>,
+    b: Vec<Option<bool>>,
+    f: fn(Option<bool>, Option<bool>) -> Option<bool>,
+) -> Vec<Option<bool>> {
+    a.into_iter().zip(b).map(|(a, b)| f(a, b)).collect()
+}
+
+/// The values of a root of single values that `permits` tells are
+/// permitted, of all of them at once, as `KEEP_UNTOLD` says of those it
+/// can not tell of.
+fn filter_values(
+    dim: Dim<Strs>,
+    permits: impl FnOnce(&[&str]) -> CompileResult<Vec<Option<bool>>>,
+) -> CompileResult<Dim<Strs>> {
+    let Some(root) = dim.root else {
+        return Ok(dim);
+    };
+    let texts: Vec<&str> = root.0.iter().map(String::as_str).collect();
+    let permitted = permits(&texts)?;
+    let mut kept = BTreeSet::new();
+
+    for (value, permitted) in root.0.iter().zip(permitted) {
+        match permitted {
+            Some(true) => {
+                kept.insert(value.clone());
+            }
+            Some(false) => {}
+            None if KEEP_UNTOLD => {
+                kept.insert(value.clone());
+            }
+            None => {
+                return Ok(Dim {
+                    root: None,
+                    extensible: dim.extensible,
+                });
+            }
+        }
+    }
+
+    Ok(Dim {
+        root: Some(Strs(kept)),
+        extensible: dim.extensible,
+    })
 }
 
 /// The type a constraint is applied to, as far as its constraints go.
@@ -535,6 +1158,50 @@ const DEPTH: usize = 200;
 
 fn integer_of(number: &Number) -> Option<BigInt> {
     number.to_string().parse::<BigInt>().ok()
+}
+
+/// The double of IEEE 754 nearest `mantissa` times `base` to the power
+/// `exponent` (X.680 21.5), as `defaults.rs` makes it, and whether it is
+/// that number as far as `source::is_imprecise()` tells, or `None` if
+/// there is no finite one, or the base is not 2 or 10.
+fn real_of_parts(mantissa: &BigInt, base: &BigInt, exponent: &BigInt) -> Option<(f64, bool)> {
+    let zero = BigInt::from(0);
+
+    if *mantissa == zero {
+        return Some((0.0, true));
+    }
+
+    let negative = *mantissa < zero;
+    let magnitude = if negative {
+        -mantissa.clone()
+    } else {
+        mantissa.clone()
+    };
+    // As decimal digits and a power of ten, exactly.
+    let written = if *base == BigInt::from(10) {
+        format!("{magnitude}e{exponent}")
+    } else if *base == BigInt::from(2) {
+        // Past these, a double is infinite or zero whatever the digits.
+        if *exponent > BigInt::from(1100) || *exponent < -BigInt::from(1200u64 + magnitude.bits()) {
+            return None;
+        }
+
+        let exponent: i64 = exponent.to_string().parse().ok()?;
+
+        if exponent >= 0 {
+            format!("{}", magnitude << exponent as usize)
+        } else {
+            let power = u32::try_from(-exponent).ok()?;
+
+            format!("{}e-{power}", magnitude * BigInt::from(5).pow(power))
+        }
+    } else {
+        return None;
+    };
+    let double = crate::source::double_of(&written).ok()?;
+    let precise = !crate::source::is_imprecise(&written, double);
+
+    Some((if negative { -double } else { double }, precise))
 }
 
 impl Compiler {
@@ -707,6 +1374,15 @@ impl Compiler {
 
             effective =
                 self.apply_constraints(effective, constraints, &subject, module, memo, depth + 1)?;
+
+            // The single values of each part of the constraints are more
+            // than those of all of them, as `("a" | "bb") ^ SIZE (1)`: each
+            // is kept if the type permits it.
+            if subject.kind == Kind::String {
+                effective.values = filter_values(effective.values, |texts| {
+                    self.permits_in_type(type_, module, texts, memo, depth + 1)
+                })?;
+            }
         }
 
         // A size is in 0..MAX (X.680 51.5.3).
@@ -753,6 +1429,14 @@ impl Compiler {
                 }
 
                 effective = effective.serial(&next);
+            } else if subject.kind == Kind::Real {
+                // A general constraint, as a user-defined one, of which
+                // the compiler does not know the values of a REAL it
+                // permits: any of them, or not.
+                effective.real = effective.real.serial(&Dim {
+                    root: Some(Reals::unknown()),
+                    extensible: effective.real.extensible,
+                });
             }
         }
 
@@ -798,18 +1482,16 @@ impl Compiler {
     ) -> CompileResult<Effective> {
         Ok(match set {
             ElementSet::Union(sets) => {
-                let mut effective: Option<Effective> = None;
+                let mut parts = Vec::with_capacity(sets.len());
 
                 for set in sets {
-                    let next = self.eval_set(set, subject, module, memo, depth)?;
-
-                    effective = Some(match effective {
-                        Some(effective) => effective.union(&next),
-                        None => next,
-                    });
+                    parts.push(self.eval_set(set, subject, module, memo, depth)?);
                 }
 
-                effective.unwrap_or_else(Effective::all)
+                match parts.is_empty() {
+                    true => Effective::all(),
+                    false => Effective::union_all(parts),
+                }
             }
             ElementSet::Intersection(sets) => {
                 let mut effective: Option<Effective> = None;
@@ -825,9 +1507,23 @@ impl Compiler {
 
                 effective.unwrap_or_else(Effective::all)
             }
-            // What is left out is not looked at (X.691 10.3.21).
-            ElementSet::Except(set, _) => self.eval_set(set, subject, module, memo, depth)?,
-            ElementSet::All(_) => Effective::all(),
+            // What is left out is not looked at (X.691 10.3.21), but of the
+            // values of a REAL, which are for the schemas only.
+            ElementSet::Except(set, exclusions) => {
+                let effective = self.eval_set(set, subject, module, memo, depth)?;
+
+                match subject.kind {
+                    Kind::Real => {
+                        effective.except(&self.eval_set(exclusions, subject, module, memo, depth)?)
+                    }
+                    _ => effective,
+                }
+            }
+            ElementSet::All(exclusions) => match subject.kind {
+                Kind::Real => Effective::all()
+                    .except(&self.eval_set(exclusions, subject, module, memo, depth)?),
+                _ => Effective::all(),
+            },
             ElementSet::Element(element) => {
                 self.eval_element(element, subject, module, memo, depth)?
             }
@@ -851,11 +1547,29 @@ impl Compiler {
                 effective.range =
                     Dim::of(self.ints_of(value, &subject.named_numbers, module, depth)?);
             }
+            // Of a restricted character string type, it is not visible
+            // either, but is kept for the schemas, if it is a string the
+            // compiler reads: one in braces is any value.
+            Element::Value(value) if subject.kind == Kind::String => {
+                if let Some(text) = self.text_value(value, module, depth) {
+                    effective.values = Dim::of(Strs(BTreeSet::from([text])));
+                }
+            }
+            // Of a REAL, it is not visible either (10.3.18), but is kept for
+            // the schemas.
+            Element::Value(value) if subject.kind == Kind::Real => {
+                effective.real = Dim::of(self.reals_of(value, module, depth)?);
+            }
             Element::Value(_) => {}
             Element::ContainedSubtype { type_, .. } => {
                 effective = self
                     .effective_of(type_, module, memo, depth + 1)?
                     .root_only();
+
+                // All values of a REAL, as surely as any.
+                if subject.kind == Kind::Real && effective.real.root.is_none() {
+                    effective.real = Dim::of(Reals::all());
+                }
             }
             Element::Size(constraint) => {
                 if let Some(size) =
@@ -863,9 +1577,15 @@ impl Compiler {
                 {
                     effective.size = size.range;
                 }
+
+                // A value of a size of its additions may be one of the
+                // single values it is intersected with, as may one of
+                // characters of the additions of a permitted alphabet.
+                effective.values.extensible = effective.size.extensible;
             }
             Element::PermittedAlphabet(constraint) => {
                 effective.alphabet = self.eval_chars_constraint(constraint, module, depth + 1)?;
+                effective.values.extensible = effective.alphabet.extensible;
             }
             Element::InnerTypes {
                 partial,
@@ -876,20 +1596,51 @@ impl Compiler {
                 {
                     effective.inner = Dim::of(inner);
                 }
+
+                // Of a REAL, it permits only values of its associated type
+                // (X.680 21.5 NOTE 2).
+                if subject.kind == Kind::Real {
+                    effective.real = Dim::of(Reals::associated());
+                }
             }
             Element::InnerType(constraint) => {
                 if let Some((resolved, resolved_module)) = &subject.resolved
-                    && let Body::SequenceOf(element, _) | Body::SetOf(element, _) = &resolved.body
+                    && let Body::SequenceOf(element_type, _) | Body::SetOf(element_type, _) =
+                        &resolved.body
                 {
-                    let element = self.subject_of(element, *resolved_module);
-                    let constrained = self.apply_constraints(
+                    let element = self.subject_of(element_type, *resolved_module);
+                    let constraints = std::slice::from_ref(constraint.as_ref());
+                    let mut constrained = self.apply_constraints(
                         Effective::all(),
-                        std::slice::from_ref(constraint.as_ref()),
+                        constraints,
                         &element,
                         module,
                         memo,
                         depth + 1,
                     )?;
+
+                    // Those the type of the elements permits too.
+                    if element.kind == Kind::String {
+                        constrained.values = filter_values(constrained.values, |texts| {
+                            Ok(each(
+                                self.permits_in_constraints(
+                                    constraints,
+                                    module,
+                                    texts,
+                                    memo,
+                                    depth + 1,
+                                )?,
+                                self.permits_in_type(
+                                    element_type,
+                                    *resolved_module,
+                                    texts,
+                                    memo,
+                                    depth + 1,
+                                )?,
+                                both,
+                            ))
+                        })?;
+                    }
 
                     effective.inner = Dim::of(Inner::Element(vec![constrained], element.kind));
                 }
@@ -1048,14 +1799,32 @@ impl Compiler {
                 return Ok(None);
             };
             let component = self.subject_of(&inside.type_, components_module);
-            let effective = self.apply_constraints(
+            let constraints = constraint.constraints.as_deref().unwrap_or_default();
+            let mut effective = self.apply_constraints(
                 Effective::all(),
-                constraint.constraints.as_deref().unwrap_or_default(),
+                constraints,
                 &component,
                 module,
                 memo,
                 depth + 1,
             )?;
+
+            // Those the type of the component permits too.
+            if component.kind == Kind::String {
+                effective.values = filter_values(effective.values, |texts| {
+                    Ok(each(
+                        self.permits_in_constraints(constraints, module, texts, memo, depth + 1)?,
+                        self.permits_in_type(
+                            &inside.type_,
+                            components_module,
+                            texts,
+                            memo,
+                            depth + 1,
+                        )?,
+                        both,
+                    ))
+                })?;
+            }
             let presence = match constraint.presence.as_deref() {
                 Some("PRESENT") => Some(true),
                 Some("ABSENT") => Some(false),
@@ -1173,6 +1942,109 @@ impl Compiler {
                 serde_json::to_string(&other.to_tree()).unwrap_or_default()
             )),
         }
+    }
+
+    /// The values of a REAL of a single value or a range, which are any
+    /// if the compiler does not read a value of it: one in braces that is
+    /// not of the associated type, which is told, or one by reference that
+    /// is not found, which is told too.
+    fn reals_of(&self, value: &Value, module: usize, depth: usize) -> CompileResult<Reals> {
+        Ok(match value {
+            Value::Range(lower, upper) => match (
+                self.real_end(lower, module, depth)?,
+                self.real_end(upper, module, depth)?,
+            ) {
+                (Some(lower), Some(upper)) => Reals::range(lower, upper),
+                _ => Reals::unknown(),
+            },
+            other => match self.real_value(other, module, depth)? {
+                Some((at, precise)) => Reals::value(at, precise),
+                None => Reals::unknown(),
+            },
+        })
+    }
+
+    /// An end of a range of a REAL, and whether it is the double it is
+    /// written as: MIN is its least value, MINUS-INFINITY, and MAX its
+    /// greatest, NOT-A-NUMBER (X.680 51.4.2 NOTE, 51.4.4), which those of
+    /// the type it constrains then limit.
+    fn real_end(
+        &self,
+        value: &Value,
+        module: usize,
+        depth: usize,
+    ) -> CompileResult<Option<(End, bool)>> {
+        let (value, open) = match value {
+            Value::Excluded(inner) => (inner.as_ref(), true),
+            value => (value, false),
+        };
+        let at = match value {
+            Value::Min => Some((Real::MinusInfinity, true)),
+            Value::Max => Some((Real::NotANumber, true)),
+            value => self.real_value(value, module, depth)?,
+        };
+
+        Ok(at.map(|(at, precise)| (End { at, open }, precise)))
+    }
+
+    /// A value of a REAL, as asnkit holds it, and whether it is exactly
+    /// the value written, as far as `source::is_imprecise()` tells, of a
+    /// number, as `-0`, which is minus zero (X.680 21.6 NOTE), a special
+    /// value, a SEQUENCE of its associated type (21.5) or a reference to
+    /// one of those.
+    fn real_value(
+        &self,
+        value: &Value,
+        module: usize,
+        depth: usize,
+    ) -> CompileResult<Option<(Real, bool)>> {
+        if depth > DEPTH {
+            return Err("A value is defined by itself, or is too deep.".to_string());
+        }
+
+        Ok(match value {
+            // A whole number keeps its digits; one written with a point or
+            // an exponent is its double, which is the number written unless
+            // that asked for more precision.
+            Value::Number(number) => {
+                let written = number.to_string();
+
+                written.parse::<f64>().ok().map(|double| {
+                    let unsigned = written.strip_prefix('-').unwrap_or(&written);
+                    let imprecise = crate::source::is_imprecise(unsigned, double.abs())
+                        || self.imprecise.contains(&double.abs().to_bits());
+
+                    (Real::of(double), !imprecise)
+                })
+            }
+            Value::PlusInfinity => Some((Real::PlusInfinity, true)),
+            Value::MinusInfinity => Some((Real::MinusInfinity, true)),
+            Value::NotANumber => Some((Real::NotANumber, true)),
+            Value::SequenceValue(members) => {
+                let part = |name: &str| {
+                    members
+                        .iter()
+                        .find(|(given, _)| given == name)
+                        .and_then(|(_, value)| match value {
+                            Value::Number(number) => integer_of(number),
+                            _ => None,
+                        })
+                };
+
+                match (part("mantissa"), part("base"), part("exponent")) {
+                    (Some(mantissa), Some(base), Some(exponent)) => {
+                        real_of_parts(&mantissa, &base, &exponent)
+                            .map(|(double, precise)| (Real::of(double), precise))
+                    }
+                    _ => None,
+                }
+            }
+            Value::Identifier(name) => match self.lookup_value(name, module) {
+                Ok((found, m)) => self.real_value(&found, m, depth + 1)?,
+                Err(_) => None,
+            },
+            _ => None,
+        })
     }
 
     /// The effective permitted alphabet of the constraint of a `FROM`.
@@ -1308,6 +2180,212 @@ impl Compiler {
         }
     }
 
+    /// Whether a restricted character string type permits each of
+    /// `texts` in the root of its constraints and of those of the type it
+    /// refers to, as `both()` tells. Each part of the constraints is
+    /// looked at once for all of them, so that a union of many values is
+    /// not gone through for each.
+    fn permits_in_type(
+        &self,
+        type_: &Type,
+        module: usize,
+        texts: &[&str],
+        memo: &mut Memo,
+        depth: usize,
+    ) -> CompileResult<Vec<Option<bool>>> {
+        if depth > DEPTH {
+            return Ok(vec![None; texts.len()]);
+        }
+
+        let module = self.module_of_type(type_, module);
+        let referred = match &type_.body {
+            Body::Referenced(name) if is_object_class_type_name(name) => {
+                match self.lookup_object_class_type(name, module) {
+                    Ok(Some((field, field_module))) => {
+                        self.permits_in_type(&field, field_module, texts, memo, depth + 1)?
+                    }
+                    _ => vec![None; texts.len()],
+                }
+            }
+            Body::Referenced(name) => match self.lookup_type(name, module) {
+                Ok((m, t)) => self.permits_in_type(
+                    &self.modules[m].types[t].type_,
+                    m,
+                    texts,
+                    memo,
+                    depth + 1,
+                )?,
+                Err(_) => vec![None; texts.len()],
+            },
+            _ => vec![Some(true); texts.len()],
+        };
+        let own = match &type_.common.constraints {
+            Some(constraints) => {
+                self.permits_in_constraints(constraints, module, texts, memo, depth + 1)?
+            }
+            None => vec![Some(true); texts.len()],
+        };
+
+        Ok(each(referred, own, both))
+    }
+
+    /// Whether the roots of constraints, applied one after the other,
+    /// permit each of `texts`, as `both()` tells.
+    fn permits_in_constraints(
+        &self,
+        constraints: &[Constraint],
+        module: usize,
+        texts: &[&str],
+        memo: &mut Memo,
+        depth: usize,
+    ) -> CompileResult<Vec<Option<bool>>> {
+        let mut permitted = vec![Some(true); texts.len()];
+
+        for constraint in constraints {
+            let next = match constraint {
+                Constraint::ElementSetSpecs { root, .. } => {
+                    self.permits_in_set(root, module, texts, memo, depth)?
+                }
+                // A general constraint does not change the values (X.682
+                // 8.1); what a user-defined one, or one the compiler does
+                // not read, permits is not known.
+                Constraint::Table(_) | Constraint::Contents { .. } => vec![Some(true); texts.len()],
+                Constraint::UserDefined | Constraint::Unsupported => vec![None; texts.len()],
+            };
+
+            permitted = each(permitted, next, both);
+        }
+
+        Ok(permitted)
+    }
+
+    fn permits_in_set(
+        &self,
+        set: &ElementSet,
+        module: usize,
+        texts: &[&str],
+        memo: &mut Memo,
+        depth: usize,
+    ) -> CompileResult<Vec<Option<bool>>> {
+        if depth > DEPTH {
+            return Ok(vec![None; texts.len()]);
+        }
+
+        let not = |permitted: Vec<Option<bool>>| {
+            permitted
+                .into_iter()
+                .map(|left_out| left_out.map(|left_out| !left_out))
+                .collect::<Vec<_>>()
+        };
+
+        Ok(match set {
+            // The single values of a union are found by their text, once
+            // each, and the other parts are looked at for all the texts.
+            ElementSet::Union(sets) => {
+                let mut at: HashMap<&str, Vec<usize>> = HashMap::new();
+
+                for (index, text) in texts.iter().enumerate() {
+                    at.entry(text).or_default().push(index);
+                }
+
+                let mut permitted = vec![Some(false); texts.len()];
+                let mut unread = false;
+
+                for set in sets {
+                    match set {
+                        ElementSet::Element(Element::Value(value)) => {
+                            match self.text_value(value, module, depth) {
+                                Some(text) => {
+                                    for index in at.get(text.as_str()).into_iter().flatten() {
+                                        permitted[*index] = Some(true);
+                                    }
+                                }
+                                None => unread = true,
+                            }
+                        }
+                        set => {
+                            let next = self.permits_in_set(set, module, texts, memo, depth + 1)?;
+
+                            permitted = each(permitted, next, either);
+                        }
+                    }
+                }
+
+                if unread {
+                    permitted = permitted
+                        .into_iter()
+                        .map(|permitted| either(permitted, None))
+                        .collect();
+                }
+
+                permitted
+            }
+            ElementSet::Intersection(sets) => {
+                let mut permitted = vec![Some(true); texts.len()];
+
+                for set in sets {
+                    let next = self.permits_in_set(set, module, texts, memo, depth + 1)?;
+
+                    permitted = each(permitted, next, both);
+                }
+
+                permitted
+            }
+            ElementSet::Except(set, exclusions) => each(
+                self.permits_in_set(set, module, texts, memo, depth + 1)?,
+                not(self.permits_in_set(exclusions, module, texts, memo, depth + 1)?),
+                both,
+            ),
+            ElementSet::All(exclusions) => {
+                not(self.permits_in_set(exclusions, module, texts, memo, depth + 1)?)
+            }
+            ElementSet::Element(element) => match element {
+                Element::Value(value) => {
+                    let found = self.text_value(value, module, depth);
+
+                    texts
+                        .iter()
+                        .map(|text| found.as_deref().map(|found| found == *text))
+                        .collect()
+                }
+                Element::ContainedSubtype { type_, .. } => {
+                    self.permits_in_type(type_, module, texts, memo, depth + 1)?
+                }
+                Element::Size(constraint) => {
+                    let sizes = self
+                        .eval_constraint(constraint, &Subject::sizes(), module, memo, depth + 1)?
+                        .and_then(|sizes| sizes.range.root);
+
+                    texts
+                        .iter()
+                        .map(|text| {
+                            sizes
+                                .as_ref()
+                                .map(|sizes| sizes.contains(&BigInt::from(text.chars().count())))
+                        })
+                        .collect()
+                }
+                Element::PermittedAlphabet(constraint) => {
+                    let chars = self
+                        .eval_chars_constraint(constraint, module, depth + 1)?
+                        .root;
+
+                    texts
+                        .iter()
+                        .map(|text| {
+                            chars
+                                .as_ref()
+                                .map(|chars| text.chars().all(|c| chars.contains(c)))
+                        })
+                        .collect()
+                }
+                Element::Pattern(_) | Element::InnerType(_) | Element::InnerTypes { .. } => {
+                    vec![None; texts.len()]
+                }
+            },
+        })
+    }
+
     /// Writes the effective constraints of a type, and of the types in it,
     /// as the compiled specification has them.
     pub(super) fn write_effective(
@@ -1373,10 +2451,22 @@ impl Compiler {
         common.permitted_alphabet = constraint.permitted_alphabet;
         common.with_components = constraint.with_components;
         common.with_component = constraint.with_component;
+        common.single_values = constraint.single_values;
 
         // The value constraints of a REAL are not visible, and are kept as
-        // they are written.
-        if kind != Kind::Real {
+        // they are written. The values they come to are written apart, of
+        // the type alone, for the schemas: not of a component nor of the
+        // elements, as nothing checks them.
+        if kind == Kind::Real {
+            let written = common.restricted_to.is_some() || common.with_components.is_some();
+
+            common.real_values = reals_values(
+                &effective.real,
+                inherited.as_ref().map(|inherited| &inherited.real),
+                written,
+            )
+            .map(Box::new);
+        } else {
             common.restricted_to = constraint.restricted_to;
         }
 
@@ -1413,6 +2503,10 @@ fn constraint_values(
         constraint.permitted_alphabet = chars_values(
             &effective.alphabet,
             inherited.map(|inherited| &inherited.alphabet),
+        );
+        constraint.single_values = strs_values(
+            &effective.values,
+            inherited.map(|inherited| &inherited.values),
         );
     }
 
@@ -1566,6 +2660,119 @@ fn ints_values(dim: &Dim<Ints>, inherited: Option<&Dim<Ints>>) -> Option<Vec<Val
             })
             .collect(),
     };
+
+    if dim.extensible {
+        values.push(Value::ExtensionMarker);
+    }
+
+    Some(values)
+}
+
+/// A number of a REAL as a compiled specification has it: a whole number
+/// that a double holds exactly as an integer, as `0`, and any other as
+/// the double, as `-0.0` or `1.5`.
+fn number_value(number: f64) -> Value {
+    const EXACT: f64 = 9_007_199_254_740_992.0;
+
+    if number.fract() == 0.0
+        && number.abs() < EXACT
+        && !(number == 0.0 && number.is_sign_negative())
+    {
+        Value::Number(Number::from(number as i64))
+    } else {
+        Number::from_f64(number).map_or(Value::NotANumber, Value::Number)
+    }
+}
+
+fn real_value_of(at: Real) -> Value {
+    match at {
+        Real::MinusInfinity => Value::MinusInfinity,
+        Real::Number(number) => number_value(number),
+        Real::PlusInfinity => Value::PlusInfinity,
+        Real::NotANumber => Value::NotANumber,
+    }
+}
+
+/// The root of effective values of a REAL as the values and ranges it may
+/// have, in order, with MIN and MAX for MINUS-INFINITY and NOT-A-NUMBER
+/// at the ends of a range, followed by an `UnsupportedValue` if they may
+/// be more than it has, and an extension marker if it is extensible.
+/// `None` as of `ints_values()`, and if it may have any value, with no
+/// `restricted_to` nor `with_components`, `written`, which a reader
+/// would take for those of a file of an earlier version.
+fn reals_values(
+    dim: &Dim<Reals>,
+    inherited: Option<&Dim<Reals>>,
+    written: bool,
+) -> Option<Vec<Value>> {
+    let unchanged = match inherited {
+        Some(inherited) => dim == inherited,
+        None => {
+            !dim.extensible
+                && dim
+                    .root
+                    .as_ref()
+                    .is_none_or(|root| !written && root.may == all_spans())
+        }
+    };
+
+    if unchanged {
+        return None;
+    }
+
+    let end = |end: End, least: Real, limit: Value| {
+        if end == End::closed(least) {
+            return limit;
+        }
+
+        match end.open {
+            true => Value::Excluded(Box::new(real_value_of(end.at))),
+            false => real_value_of(end.at),
+        }
+    };
+    let all = Reals::all();
+    let reals = dim.root.as_ref().unwrap_or(&all);
+    let mut values: Vec<Value> = reals
+        .may
+        .iter()
+        .map(|span| {
+            if span.lower == span.upper {
+                real_value_of(span.lower.at)
+            } else {
+                Value::Range(
+                    Box::new(end(span.lower, Real::MinusInfinity, Value::Min)),
+                    Box::new(end(span.upper, Real::NotANumber, Value::Max)),
+                )
+            }
+        })
+        .collect();
+
+    // A root with no value surely has none.
+    if !reals.exact && !values.is_empty() {
+        values.push(Value::UnsupportedValue);
+    }
+
+    if dim.extensible {
+        values.push(Value::ExtensionMarker);
+    }
+
+    Some(values)
+}
+
+/// The root of effective single values of a string as the strings, in
+/// order, and an extension marker if it is extensible, or `None` if it is
+/// that of the type referred to, if any, or else no single values.
+fn strs_values(dim: &Dim<Strs>, inherited: Option<&Dim<Strs>>) -> Option<Vec<Value>> {
+    if inherited == Some(dim) {
+        return None;
+    }
+
+    // A root that is not known is not written, and a reference then has
+    // the values of the type it refers to, of which its own are some
+    // (X.680 50.11): that is so only if `KEEP_UNTOLD` is not, which
+    // otherwise keeps a root of a reference of some of them.
+    let root = dim.root.as_ref()?;
+    let mut values: Vec<Value> = root.0.iter().cloned().map(Value::Str).collect();
 
     if dim.extensible {
         values.push(Value::ExtensionMarker);

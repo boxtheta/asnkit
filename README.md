@@ -507,12 +507,20 @@ a fault of the specification, and which `--quiet` leaves out:
   information from objects or of a parameterized class, and a single
   value in braces in a constraint, also in its `WITH COMPONENT` and
   `WITH COMPONENTS`. It is also a constraint that no runtime checks, as
-  it is not visible to PER (X.691 10.3) and is not written in a compiled
-  specification: a single value or a range of a type that is not an
-  `INTEGER`, as `OCTET STRING (v)`, `BOOLEAN (TRUE)` or `REAL (0..1)`,
-  and a `PATTERN`; the constraint it is in, as a union with a `SIZE`, is
-  not checked either. It is told once for each assignment, and once for
-  each module not given.
+  it is not visible to PER (X.691 10.3): a single value or a range of a
+  type that is not an `INTEGER`, as `OCTET STRING (v)`, `BOOLEAN (TRUE)`
+  or `REAL (0..1)`, and a `PATTERN`; the constraint it is in, as a union
+  with a `SIZE`, is not checked either. The single values of a
+  restricted character string type, as `UTF8String ("a" | "b")`, are
+  written in a compiled specification, and the JSON Schema and the XML
+  Schema of `asnkitcc schema` have them, which the warning says, and so
+  are the values of a `REAL`, which the JSON Schema has, as `REAL
+  (0..1)`; the others are not written. A `WITH COMPONENTS` of a `REAL`
+  is told too: no runtime checks it, and OER looks at it only to choose
+  whether to write a binary32 or a binary64. That is told once for each
+  member, with how
+  many more of it it has, and the rest once for each assignment, and
+  once for each module not given.
 
 And of what meets a limit of the compiler, which a specification made
 to be slow meets, and is therefore not checked:

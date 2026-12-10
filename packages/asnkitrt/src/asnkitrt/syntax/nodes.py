@@ -287,6 +287,8 @@ class ElementConstraint(Node):
     with_components: Tuple["WithComponentsItem", ...] | None = None
     with_component: Tuple["WithComponentItem", ...] | None = None
     containing: Union["Type", None] = None
+    # The single values a string may have, as in Type.
+    single_values: Tuple[Union[str, "ExtensionMarker"], ...] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -491,6 +493,20 @@ class Type(Node):
     # it. Only in a syntax tree: a compiled specification has what the
     # compiler made of them in the fields above.
     constraints: Tuple[Constraint, ...] | None = None
+    # The single values of a restricted character string type, each once
+    # and in order, with an ExtensionMarker last if the constraint that
+    # has them is extensible, when its constraints permit those alone.
+    # Only in a compiled specification, of version 2.2: no runtime
+    # checks them, and the schemas of asnkitcc schema tell them.
+    single_values: Tuple[Union[str, "ExtensionMarker"], ...] | None = None
+    # The values a REAL may have, as the compiler works them out of its
+    # constraints: numbers, ranges of them and the special values, as
+    # the values of JER tell them, with an UnsupportedValue if they may
+    # be more than the REAL permits, and an ExtensionMarker last if they
+    # are extensible. Only in a compiled specification, of version 2.2:
+    # no runtime checks them, and the schemas of asnkitcc schema tell
+    # them. restricted_to keeps the constraint as it is written.
+    real_values: Tuple[ConstraintElement, ...] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

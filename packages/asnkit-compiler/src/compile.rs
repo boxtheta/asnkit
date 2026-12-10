@@ -223,6 +223,11 @@ pub struct Compiler {
     /// there by a name no ASN.1 can write (`shared_value()`), which are
     /// added to their modules once types are given actual parameters.
     pub shared_values: std::cell::RefCell<Vec<(usize, ValueAssignment)>>,
+    /// The doubles, as their bits, of the real numbers written with more
+    /// precision than a double has (`source::imprecise_reals()`), which
+    /// the syntax tree has as their doubles: a value of a REAL of one of
+    /// them may be another number than its double.
+    pub imprecise: std::collections::HashSet<u64>,
 }
 
 /// How many parts of values, as an integer or a value in braces with
@@ -2005,6 +2010,12 @@ fn update(type_: &mut Type, actual: &Type) {
     if from.with_component.is_some() {
         to.with_component = from.with_component.clone();
     }
+    if from.single_values.is_some() {
+        to.single_values = from.single_values.clone();
+    }
+    if from.real_values.is_some() {
+        to.real_values = from.real_values.clone();
+    }
     if from.table.is_some() {
         to.table = from.table.clone();
     }
@@ -3419,6 +3430,7 @@ mod tests {
             taken_in: std::cell::Cell::new(0),
             copy_limit: TAKEN_IN_BYTES,
             shared_values: Default::default(),
+            imprecise: Default::default(),
             modules: tree.modules,
             files: None,
             dropped_fields: Vec::new(),
@@ -3448,6 +3460,7 @@ mod tests {
             taken_in: std::cell::Cell::new(0),
             copy_limit: limit,
             shared_values: Default::default(),
+            imprecise: Default::default(),
             modules: tree.modules,
             files: None,
             dropped_fields: Vec::new(),
@@ -3475,6 +3488,7 @@ mod tests {
                 taken_in: std::cell::Cell::new(0),
                 copy_limit: TAKEN_IN_BYTES,
                 shared_values: Default::default(),
+                imprecise: Default::default(),
                 modules: tree.modules,
                 files: None,
                 dropped_fields: Vec::new(),
@@ -3698,6 +3712,7 @@ mod tests {
                 taken_in: std::cell::Cell::new(0),
                 copy_limit: TAKEN_IN_BYTES,
                 shared_values: Default::default(),
+                imprecise: Default::default(),
                 modules: tree.modules,
                 files,
                 dropped_fields: Vec::new(),

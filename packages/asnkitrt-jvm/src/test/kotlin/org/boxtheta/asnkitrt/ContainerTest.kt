@@ -72,6 +72,31 @@ class ContainerTest {
         Specification.fromAsni(plain.copyOf().also { it[5] = 9 })
     }
 
+    /**
+     * Version 2.2: the single values of a string, of a type and in WITH
+     * COMPONENTS, are read, and not checked. The nodes are those of `T ::=
+     * UTF8String ("a" | "b", ...)` and `S ::= SEQUENCE { a IA5String }
+     * (WITH COMPONENTS { a ("x") })` in module `M`.
+     */
+    @Test
+    fun singleValues() {
+        val nodes =
+            "820182008302614d8300830361548e0a6a55544638537472696e67f6f6f6f6f6f6f6f6f6f6f68400616161" +
+                "62810883036153870f820083046161820a69494135537472696e67f6f6f6f6820082008a18226161f6" +
+                "f6f6f6f6f6f682006178"
+        val data = sealed(plain.copyOf(10).also { it[5] = 2 } + hex("a0" + nodes))
+        val spec = Specification.fromAsni(data, Options(Codec.JER))
+
+        assertEquals(2 to 2, Asni.readHeader(data).let { it.majorVersion to it.minorVersion })
+        assertEquals("\"c\"", String(spec.encode("T", Value.Text("c"))))
+        assertEquals("{\"a\":\"y\"}", String(spec.encode("S", Value.Map("a" to Value.Text("y")))))
+
+        // None at all permits no value, which the compiler refuses.
+        val none = nodes.replace("840061616162810883", "8100" + "83")
+
+        assertEquals(AsniException.Reason.BAD_NODES, reason(sealed(plain.copyOf(10) + hex("a0" + none))))
+    }
+
     @Test
     fun theDepthOfTheCbor() {
         assertEquals(AsniException.Reason.TOO_DEEP, assertThrows<AsniException> { Specification.fromAsni(plain, checks = Checks(maxDepth = 3)) }.reason)

@@ -214,6 +214,8 @@ COMPACT_FIELD_NAMES = {
         "actual_parameters",
         "module_name",
         "constraints",
+        "single_values",
+        "real_values",
     ],
     "ReferencedType": [
         "name",
@@ -228,6 +230,8 @@ COMPACT_FIELD_NAMES = {
         "actual_parameters",
         "module_name",
         "constraints",
+        "single_values",
+        "real_values",
     ],
     "IntegerType": [
         "named_numbers",
@@ -242,6 +246,8 @@ COMPACT_FIELD_NAMES = {
         "actual_parameters",
         "module_name",
         "constraints",
+        "single_values",
+        "real_values",
     ],
     "BitStringType": [
         "named_bits",
@@ -256,6 +262,8 @@ COMPACT_FIELD_NAMES = {
         "actual_parameters",
         "module_name",
         "constraints",
+        "single_values",
+        "real_values",
     ],
     "EnumeratedType": [
         "values",
@@ -270,6 +278,8 @@ COMPACT_FIELD_NAMES = {
         "actual_parameters",
         "module_name",
         "constraints",
+        "single_values",
+        "real_values",
     ],
     "SequenceType": [
         "members",
@@ -284,6 +294,8 @@ COMPACT_FIELD_NAMES = {
         "actual_parameters",
         "module_name",
         "constraints",
+        "single_values",
+        "real_values",
     ],
     "SetType": [
         "members",
@@ -298,6 +310,8 @@ COMPACT_FIELD_NAMES = {
         "actual_parameters",
         "module_name",
         "constraints",
+        "single_values",
+        "real_values",
     ],
     "ChoiceType": [
         "members",
@@ -312,6 +326,8 @@ COMPACT_FIELD_NAMES = {
         "actual_parameters",
         "module_name",
         "constraints",
+        "single_values",
+        "real_values",
     ],
     "SequenceOfType": [
         "element",
@@ -327,6 +343,8 @@ COMPACT_FIELD_NAMES = {
         "actual_parameters",
         "module_name",
         "constraints",
+        "single_values",
+        "real_values",
     ],
     "SetOfType": [
         "element",
@@ -342,6 +360,8 @@ COMPACT_FIELD_NAMES = {
         "actual_parameters",
         "module_name",
         "constraints",
+        "single_values",
+        "real_values",
     ],
     "Min": [],
     "Max": [],
@@ -366,6 +386,7 @@ COMPACT_FIELD_NAMES = {
         "with_components",
         "with_component",
         "containing",
+        "single_values",
     ],
     "ElementConstraint": [
         "size",
@@ -374,6 +395,7 @@ COMPACT_FIELD_NAMES = {
         "with_components",
         "with_component",
         "containing",
+        "single_values",
     ],
     "AnyDefinedByType": [
         "value",
@@ -389,6 +411,8 @@ COMPACT_FIELD_NAMES = {
         "actual_parameters",
         "module_name",
         "constraints",
+        "single_values",
+        "real_values",
     ],
     "AnyDefinedByChoice": ["value", "type"],
     "ComponentsOf": ["type_name"],

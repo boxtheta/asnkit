@@ -70,7 +70,16 @@ TypeFields ::= SEQUENCE {
     with-components     WithComponents OPTIONAL,
     with-component      WithComponent OPTIONAL,
     table               TableConstraint OPTIONAL,
-    module-name         UTF8String OPTIONAL
+    module-name         UTF8String OPTIONAL,
+    -- After constraints, which is never in an .asni file (version 2.2).
+    single-values       SingleValues OPTIONAL
+}
+
+-- The single values of a restricted character string type, and an
+-- extension marker last if the constraint is extensible.
+SingleValues ::= SEQUENCE OF CHOICE {
+    text              UTF8String,
+    extension-marker  ExtensionMarker
 }
 
 -- WITH COMPONENTS as the compiler has worked it out: the alternatives
@@ -96,7 +105,8 @@ ConstraintFields ::= SEQUENCE {
     permitted-alphabet  SEQUENCE OF ConstraintElement OPTIONAL,
     with-components     WithComponents OPTIONAL,
     with-component      WithComponent OPTIONAL,
-    containing          Type OPTIONAL
+    containing          Type OPTIONAL,
+    single-values       SingleValues OPTIONAL
 }
 
 BuiltinType ::= SEQUENCE {

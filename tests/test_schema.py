@@ -268,6 +268,373 @@ class SchemaTest(unittest.TestCase):
         ]:
             self.assertFalse(dtd.validate(etree.fromstring(wrong)), wrong)
 
+    def test_single_values_of_a_string(self) -> None:
+        """The single values of a restricted character string type, which
+        no runtime checks, are held to by the JSON Schema and the XML
+        Schema, which now refuse a document they took before."""
+
+        assert BINARY is not None
+
+        doc = os.path.join(self.directory.name, "doc.asn")
+        output = os.path.join(self.directory.name, "doc")
+
+        with open(doc, "w") as fout:
+            fout.write(
+                "Doc DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+                "Document ::= SEQUENCE {\n"
+                '    format UTF8String ("example.doc"),\n'
+                '    kind   UTF8String ("a" | "b"),\n'
+                "    count  INTEGER (3),\n"
+                '    name   IA5String (("x" | "yy") ^ SIZE (1))\n'
+                "}\n"
+                'Open ::= UTF8String ("a" | "b", ...)\n'
+                "END\n"
+            )
+
+        good = {"format": "example.doc", "kind": "b", "count": 3, "name": "x"}
+        wrong = [
+            dict(good, format="other.doc"),
+            dict(good, kind="c"),
+            # Of the values, but not of the size.
+            dict(good, name="yy"),
+        ]
+        # What the runtime writes, which does not check the values.
+        xer = {
+            name: subprocess.run(
+                [
+                    BINARY,
+                    "convert",
+                    "-t",
+                    "Document",
+                    "--from",
+                    "jer",
+                    "--to",
+                    "xer",
+                    doc,
+                ],
+                input=json.dumps(value).encode(),
+                capture_output=True,
+                check=True,
+            ).stdout
+            for name, value in [("good", good)] + list(enumerate(wrong))
+        }
+
+        subprocess.run(
+            [BINARY, "schema", "--format", "json-schema", "-o", output, doc],
+            check=True,
+            capture_output=True,
+        )
+
+        with open(output) as fin:
+            document = json.load(fin)
+
+        validator = jsonschema.Draft202012Validator(
+            dict(document, **{"$ref": "#/$defs/Document"})
+        )
+
+        self.assertTrue(validator.is_valid(good))
+
+        for value in wrong:
+            self.assertFalse(validator.is_valid(value), value)
+
+        # An extensible constraint permits any other value.
+        self.assertTrue(
+            jsonschema.Draft202012Validator(
+                dict(document, **{"$ref": "#/$defs/Open"})
+            ).is_valid("c")
+        )
+
+        subprocess.run(
+            [BINARY, "schema", "--format", "xsd", "-o", output, doc],
+            check=True,
+            capture_output=True,
+        )
+        xsd = etree.XMLSchema(file=output)
+
+        self.assertTrue(
+            xsd.validate(etree.fromstring(xer["good"])), xsd.error_log.last_error
+        )
+
+        for index, value in enumerate(wrong):
+            self.assertFalse(xsd.validate(etree.fromstring(xer[index])), value)
+
+    def compiled_schema(self, text: str, form: str, *arguments: str) -> str:
+        """The path of the schema of the specification in `text`."""
+
+        assert BINARY is not None
+
+        source = os.path.join(self.directory.name, "spec.asn")
+        output = os.path.join(self.directory.name, f"spec.{form}")
+
+        with open(source, "w") as fout:
+            fout.write(text)
+
+        subprocess.run(
+            [BINARY, "schema", "--format", form, "-o", output, *arguments, source],
+            check=True,
+            capture_output=True,
+        )
+
+        return output
+
+    def convert(self, text: str, name: str, value: Any, codec: str) -> bytes:
+        """What the runtime writes of a value given as JER, which does not
+        check the values of a REAL."""
+
+        assert BINARY is not None
+
+        source = os.path.join(self.directory.name, "spec.asn")
+
+        with open(source, "w") as fout:
+            fout.write(text)
+
+        return subprocess.run(
+            [BINARY, "convert", "-t", name, "--from", "jer", "--to", codec, source],
+            input=json.dumps(value).encode(),
+            capture_output=True,
+            check=True,
+        ).stdout
+
+    def test_values_of_a_real(self) -> None:
+        """The values of a REAL, which no runtime checks, are held to by
+        the JSON Schema, in the order of X.680 51.4.2 NOTE, in which minus
+        zero is less than plus zero and NOT-A-NUMBER the greatest, and by
+        the XML Schema as far as its special values go."""
+
+        text = (
+            "E DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+            "B ::= SEQUENCE { r REAL (0..10), f REAL (WITH COMPONENTS { mantissa (1..5), "
+            "base (2), exponent (0..3) }) OPTIONAL }\n"
+            "Positive ::= REAL (0<..MAX)\n"
+            "PositiveFinite ::= REAL (0<..<PLUS-INFINITY)\n"
+            "Finite ::= REAL (MIN<..<PLUS-INFINITY)\n"
+            "Open ::= REAL (0..10, ...)\n"
+            "END\n"
+        )
+
+        with open(self.compiled_schema(text, "json-schema")) as fin:
+            document = json.load(fin)
+
+        jsonschema.Draft202012Validator.check_schema(document)
+
+        def valid(name: str, value: Any) -> bool:
+            return bool(
+                jsonschema.Draft202012Validator(
+                    dict(document, **{"$ref": f"#/$defs/{name}"})
+                ).is_valid(value)
+            )
+
+        for good in [{"r": 0}, {"r": 5}, {"r": 10}, {"r": 2.5, "f": 4}]:
+            self.assertTrue(valid("B", good), good)
+            # As the runtime writes it.
+            self.assertTrue(
+                valid("B", json.loads(self.convert(text, "B", good, "jer"))), good
+            )
+
+        # Out of the range, a special value and minus zero, which is less
+        # than plus zero, and of the WITH COMPONENTS the zeros and the
+        # special values.
+        for wrong in [
+            {"r": 99},
+            {"r": "INF"},
+            {"r": "-0"},
+            {"r": -1},
+            {"r": 10.5},
+            {"r": "NaN"},
+            {"r": 1, "f": 0},
+            {"r": 1, "f": "INF"},
+        ]:
+            self.assertFalse(valid("B", wrong), wrong)
+
+        # MAX is NOT-A-NUMBER, which exceeds PLUS-INFINITY.
+        for value, positive, finite in [
+            (1e-300, True, True),
+            (0, False, False),
+            ("INF", True, False),
+            ("NaN", True, False),
+            ("-0", False, False),
+            (-1, False, False),
+        ]:
+            self.assertEqual(valid("Positive", value), positive, value)
+            self.assertEqual(valid("PositiveFinite", value), finite, value)
+
+        for value, finite in [
+            (-1e300, True),
+            ("-0", True),
+            ("INF", False),
+            ("-INF", False),
+            ("NaN", False),
+        ]:
+            self.assertEqual(valid("Finite", value), finite, value)
+
+        # An extensible constraint permits any other value.
+        self.assertTrue(valid("Open", 99))
+        self.assertTrue(valid("Open", "INF"))
+
+        xsd = etree.XMLSchema(file=self.compiled_schema(text, "xsd"))
+        good = self.convert(text, "B", {"r": 5}, "xer")
+
+        self.assertTrue(xsd.validate(etree.fromstring(good)), xsd.error_log.last_error)
+        self.assertFalse(
+            xsd.validate(etree.fromstring(b"<B><r><PLUS-INFINITY/></r></B>"))
+        )
+        self.assertFalse(
+            xsd.validate(etree.fromstring(b"<B><r>1</r><f><NOT-A-NUMBER/></f></B>"))
+        )
+
+        infinite = self.convert(text, "Positive", "INF", "xer")
+
+        self.assertIn(b"<PLUS-INFINITY", infinite)
+        self.assertTrue(xsd.validate(etree.fromstring(infinite)))
+        self.assertFalse(
+            xsd.validate(etree.fromstring(b"<Positive><MINUS-INFINITY/></Positive>"))
+        )
+        self.assertFalse(
+            xsd.validate(
+                etree.fromstring(b"<PositiveFinite><PLUS-INFINITY/></PositiveFinite>")
+            )
+        )
+
+    def test_defaults_are_values_of_their_members(self) -> None:
+        """The default of a member is in the JSON Schema as its JER, an
+        annotation that is a value of the schema of the member, and that
+        changes nothing of what is valid."""
+
+        text = (
+            "Defaults DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+            "Frame ::= SEQUENCE { at INTEGER, label UTF8String OPTIONAL }\n"
+            "JsonMember ::= SEQUENCE { key UTF8String, value UTF8String }\n"
+            "JsonObject ::= SEQUENCE OF JsonMember\n"
+            "Colour ::= ENUMERATED { red, green, blue }\n"
+            "Positive ::= REAL (0<..<PLUS-INFINITY)\n"
+            "Point ::= SEQUENCE { x INTEGER, y INTEGER DEFAULT 0 }\n"
+            "Shape ::= CHOICE { circle INTEGER, square Point }\n"
+            "Unread ::= REAL (CONSTRAINED BY {})\n"
+            "Doc ::= SEQUENCE {\n"
+            "    frames SEQUENCE OF Frame DEFAULT {},\n"
+            "    meta JsonObject DEFAULT {},\n"
+            '    title UTF8String DEFAULT "",\n'
+            "    multiple BOOLEAN DEFAULT FALSE,\n"
+            "    shown BOOLEAN DEFAULT TRUE,\n"
+            "    count INTEGER (0..100) DEFAULT 7,\n"
+            "    colour Colour DEFAULT green,\n"
+            "    weight Positive DEFAULT 1.5,\n"
+            "    zero REAL DEFAULT -0,\n"
+            "    infinite REAL DEFAULT PLUS-INFINITY,\n"
+            "    nothing NULL DEFAULT NULL,\n"
+            "    flags BIT STRING DEFAULT '101'B,\n"
+            "    byte BIT STRING (SIZE (8)) DEFAULT 'A5'H,\n"
+            "    data OCTET STRING DEFAULT 'CAFE'H,\n"
+            "    origin Point DEFAULT { x 1 },\n"
+            "    shape Shape DEFAULT circle : 3,\n"
+            "    ids SET OF INTEGER DEFAULT { 3, 1, 2 },\n"
+            # Of a REAL with constraints, of which the values the schema
+            # has may be more, but never fewer.
+            "    half REAL (0<..1) DEFAULT 0.5,\n"
+            "    special REAL (0..10 | PLUS-INFINITY) DEFAULT PLUS-INFINITY,\n"
+            "    below REAL (MIN..<0) DEFAULT -0,\n"
+            "    kept REAL (0..10 EXCEPT 5) DEFAULT 2,\n"
+            "    parts REAL (WITH COMPONENTS { ..., base (2) })\n"
+            "        DEFAULT { mantissa 3, base 2, exponent 1 },\n"
+            "    unread REAL (0..10 EXCEPT (5 ^ INCLUDES Unread)) DEFAULT 1\n"
+            "}\n"
+            "END\n"
+        )
+
+        with open(self.compiled_schema(text, "json-schema")) as fin:
+            document = json.load(fin)
+
+        definitions = document["$defs"]
+        defaults = {}
+
+        for name, definition in definitions.items():
+            for member, schema in definition.get("properties", {}).items():
+                if "default" not in schema:
+                    continue
+
+                validator = jsonschema.Draft202012Validator(
+                    {"$defs": definitions, **schema}
+                )
+                errors = list(validator.iter_errors(schema["default"]))
+
+                self.assertEqual(errors, [], f"{name}.{member}")
+
+                if name == "Doc":
+                    defaults[member] = schema["default"]
+
+        self.assertEqual(len(defaults), 23)
+        self.assertEqual(defaults["frames"], [])
+        self.assertEqual(defaults["meta"], [])
+        self.assertEqual(defaults["title"], "")
+        self.assertIs(defaults["multiple"], False)
+        self.assertEqual(defaults["zero"], "-0")
+        self.assertEqual(defaults["infinite"], "INF")
+        self.assertEqual(defaults["special"], "INF")
+        self.assertEqual(defaults["below"], "-0")
+        self.assertEqual(defaults["parts"], 6)
+
+        doc = jsonschema.Draft202012Validator(dict(document, **{"$ref": "#/$defs/Doc"}))
+
+        # A member with a default may be left out, and the defaults are a
+        # value, as the runtime writes it.
+        self.assertTrue(doc.is_valid({}))
+        self.assertTrue(doc.is_valid(defaults))
+        self.assertTrue(
+            doc.is_valid(json.loads(self.convert(text, "Doc", defaults, "jer")))
+        )
+        self.assertFalse(doc.is_valid({"count": 101}))
+
+    def test_a_real_of_an_earlier_version_resaved(self) -> None:
+        """A file of 2.0.0-rc9 has the constraints of a REAL as they are
+        written, and not their values, which its schema does not tell.
+        Saved again by the Python runtime, it is still of its version, and
+        its schema is the same."""
+
+        from asnkitrt.syntax import container
+
+        assert BINARY is not None
+
+        old = os.path.join(HERE, "files", "reals_rc9.asni")
+
+        with open(old, "rb") as fin:
+            data = fin.read()
+
+        header = container.read_header(data)
+
+        self.assertEqual(header.version, (2, 0))
+
+        resaved = os.path.join(self.directory.name, "resaved.asni")
+
+        with open(resaved, "wb") as fout:
+            fout.write(container.to_asni(container.from_asni(data), header.metadata))
+
+        with open(resaved, "rb") as fin:
+            self.assertEqual(container.read_header(fin.read()).version, (2, 0))
+
+        def schema(path: str, form: str) -> tuple[str, str]:
+            output = os.path.join(self.directory.name, f"schema.{form}")
+            done = subprocess.run(
+                [BINARY, "schema", "--quiet", "--format", form, "-o", output, path],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            with open(output) as fin:
+                return fin.read(), done.stderr
+
+        for form in ["json-schema", "xsd", "dtd"]:
+            before = schema(old, form)
+
+            self.assertEqual(schema(resaved, form), before, form)
+
+        # What it does not tell, which compiling again would.
+        text, told = schema(old, "json-schema")
+
+        self.assertIn("B: the JSON Schema does not tell the values of the REAL", told)
+        self.assertIn("compile it again", told)
+        self.assertNotIn("minimum", text)
+
     def test_xsd_of_a_choice_that_is_an_item_of_itself(self) -> None:
         """A CHOICE that is an item has no element of its own in XER, and
         is a model group, which may have itself in it."""

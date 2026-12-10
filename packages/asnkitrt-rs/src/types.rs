@@ -66,6 +66,109 @@ pub struct Constraints {
     /// those are the least and the greatest.
     pub size_parts: Option<Vec<Part>>,
     pub range_parts: Option<Vec<Part>>,
+    /// The single values of a restricted character string type, which no
+    /// codec checks: `asnkitcc schema` writes them.
+    pub single_values: Option<SingleValues>,
+    /// The values a REAL may have, which no codec checks either:
+    /// `asnkitcc schema` writes them (version 2.2).
+    pub real_values: Option<RealValues>,
+}
+
+/// A value of a REAL, in the order of X.680 51.4.2 NOTE: MINUS-INFINITY,
+/// the numbers, of which minus zero (`-0.0`) is less than plus zero,
+/// PLUS-INFINITY, and NOT-A-NUMBER, which exceeds all the others. A
+/// number is never infinite nor NaN.
+#[derive(Debug, Clone, Copy)]
+pub enum RealValue {
+    MinusInfinity,
+    Number(f64),
+    PlusInfinity,
+    NotANumber,
+}
+
+impl RealValue {
+    /// The value of a double.
+    pub fn of(number: f64) -> RealValue {
+        if number.is_nan() {
+            RealValue::NotANumber
+        } else if number.is_infinite() {
+            match number > 0.0 {
+                true => RealValue::PlusInfinity,
+                false => RealValue::MinusInfinity,
+            }
+        } else {
+            RealValue::Number(number)
+        }
+    }
+
+    fn rank(&self) -> u8 {
+        match self {
+            RealValue::MinusInfinity => 0,
+            RealValue::Number(_) => 1,
+            RealValue::PlusInfinity => 2,
+            RealValue::NotANumber => 3,
+        }
+    }
+}
+
+impl Ord for RealValue {
+    fn cmp(&self, other: &RealValue) -> core::cmp::Ordering {
+        self.rank()
+            .cmp(&other.rank())
+            .then_with(|| match (self, other) {
+                (RealValue::Number(a), RealValue::Number(b)) => a.total_cmp(b),
+                _ => core::cmp::Ordering::Equal,
+            })
+    }
+}
+
+impl PartialOrd for RealValue {
+    fn partial_cmp(&self, other: &RealValue) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for RealValue {
+    fn eq(&self, other: &RealValue) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for RealValue {}
+
+/// An end of a span of values of a REAL, and if it is left out (X.680
+/// 51.4.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RealEnd {
+    pub value: RealValue,
+    pub open: bool,
+}
+
+/// The values a REAL may have, as the compiler has worked them out, in the
+/// field `real_values` of version 2.2 of an `.asni` file: those of its
+/// root, as spans in ascending order that neither overlap nor touch, of
+/// which a single value has two ends of it that are not open, whether
+/// they are exactly its values, as JER tells them, or may be more, and if
+/// it is extensible. A file of an earlier version has none.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RealValues {
+    pub root: Vec<(RealEnd, RealEnd)>,
+    /// They are exactly the values of the root: else the compiler could
+    /// not tell some of them apart, and they may be more.
+    pub exact: bool,
+    /// There is an extension marker.
+    pub extensible: bool,
+}
+
+/// The single values a restricted character string type is constrained
+/// to, as the compiler has worked them out: those of its root, in order,
+/// and if it is extensible, as `("a" | "b", ...)`. A root with no value,
+/// as that of `UTF8String ("a" ^ "b", ...)`, is empty.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SingleValues {
+    pub root: Vec<String>,
+    /// There is an extension marker.
+    pub extensible: bool,
 }
 
 impl Constraints {
@@ -103,6 +206,10 @@ impl Constraints {
             } else {
                 self.range_parts.or_else(|| inherited.range_parts.clone())
             },
+            single_values: self
+                .single_values
+                .or_else(|| inherited.single_values.clone()),
+            real_values: self.real_values.or_else(|| inherited.real_values.clone()),
         }
     }
 }
@@ -770,6 +877,8 @@ fn has_own(ty: &Type) -> bool {
         || ty.size.is_some()
         || ty.restricted_to.is_some()
         || ty.permitted_alphabet.is_some()
+        || ty.single_values.is_some()
+        || ty.real_values.is_some()
 }
 
 fn placeholder() -> TypeNode {
@@ -955,6 +1064,78 @@ fn range_of(elements: &[Element], is_range: bool) -> Result<Range> {
         max,
         extensible,
     })
+}
+
+/// The values of a REAL, as the compiler writes them in `real_values`,
+/// or `None` if they are not of that form, which a later version may
+/// have, and which are then not read.
+fn real_values_of(elements: &[Element]) -> Option<RealValues> {
+    fn value_of(value: &Const) -> Option<RealValue> {
+        Some(match value {
+            Const::Min | Const::MinusInfinity => RealValue::MinusInfinity,
+            Const::Max | Const::NotANumber => RealValue::NotANumber,
+            Const::PlusInfinity => RealValue::PlusInfinity,
+            // Of at most 53 bits, which a double holds.
+            Const::Int(number) => RealValue::Number(*number as f64),
+            Const::Real(number) => RealValue::of(*number),
+            _ => return None,
+        })
+    }
+
+    fn end_of(bound: &Bound) -> Option<RealEnd> {
+        let (value, open) = match bound {
+            Bound::Value(value) => (value, false),
+            Bound::Excluded(value) => (value, true),
+        };
+
+        Some(RealEnd {
+            value: value_of(value)?,
+            open,
+        })
+    }
+
+    let mut values = RealValues {
+        root: Vec::new(),
+        exact: true,
+        extensible: false,
+    };
+
+    for element in elements {
+        match element {
+            Element::ExtensionMarker => values.extensible = true,
+            Element::Value(Const::Unsupported) => values.exact = false,
+            Element::Range(lower, upper) => values.root.push((end_of(lower)?, end_of(upper)?)),
+            Element::Value(value) => {
+                let end = RealEnd {
+                    value: value_of(value)?,
+                    open: false,
+                };
+
+                values.root.push((end, end));
+            }
+            Element::Type(_) => return None,
+        }
+    }
+
+    Some(values)
+}
+
+/// The single values of a string, text strings and an extension marker.
+fn single_values_of(elements: &[Element]) -> Result<SingleValues> {
+    let mut values = SingleValues {
+        root: Vec::new(),
+        extensible: false,
+    };
+
+    for element in elements {
+        match element {
+            Element::Value(Const::Text(text)) => values.root.push(text.clone()),
+            Element::ExtensionMarker => values.extensible = true,
+            _ => return bad("Expected the single values of a string as text strings."),
+        }
+    }
+
+    Ok(values)
 }
 
 fn alphabet_of(elements: &[Element]) -> Result<Option<Vec<char>>> {
@@ -1261,9 +1442,14 @@ impl<'a> Lowering<'a> {
         // A root with no value that is not extensible is written as no
         // element at all, which `range_of` would take for no constraint.
         // The compiler refuses such a type.
-        if [&ty.size, &ty.restricted_to]
-            .iter()
-            .any(|elements| elements.as_ref().is_some_and(Vec::is_empty))
+        if [
+            &ty.size,
+            &ty.restricted_to,
+            &ty.single_values,
+            &ty.real_values,
+        ]
+        .iter()
+        .any(|elements| elements.as_ref().is_some_and(Vec::is_empty))
         {
             return bad("A type has a constraint that permits no value.");
         }
@@ -1280,6 +1466,12 @@ impl<'a> Lowering<'a> {
             },
             size_parts: ty.size.as_deref().map(|e| parts_of(e, false)).transpose()?,
             range_parts: range.parts,
+            single_values: ty
+                .single_values
+                .as_deref()
+                .map(single_values_of)
+                .transpose()?,
+            real_values: ty.real_values.as_deref().and_then(real_values_of),
         };
 
         node.alphabet_given = ty.permitted_alphabet.is_some();

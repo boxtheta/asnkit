@@ -58,6 +58,30 @@ name with different contents are errors that name the
 place; `--skip-unsupported` leaves those types out with a warning
 instead, but never a type given with `-t`.
 
+Single values of a restricted character string type, as `UTF8String
+("a" | "b")`, are in the schemas (`const` or `enum` in the JSON Schema,
+`xs:enumeration` in the XML Schema), though no runtime checks them; an
+extensible constraint, as `("a" | "b", ...)`, leaves the string
+unconstrained. A string that may have control characters (`UTF8String`,
+`IA5String`, ...) is mixed content in the XML Schema if a value has one
+or it has no single values, and then its `SIZE`, `FROM` and values are
+not in it. The schema warns of what the XML Schema or the DTD leaves
+out; the wasm `schema()` result has these in `warnings`.
+
+The values of a `REAL` are in the JSON Schema too (`minimum`,
+`exclusiveMinimum`, an `anyOf` for a union, and the strings `"-0"`,
+`"INF"`, `"-INF"`, `"NaN"` if permitted), in the order of X.680 51.4.2:
+minus zero is below plus zero and `NaN` above `PLUS-INFINITY`, so `MAX`
+is `NaN`. Write "positive and finite" as `REAL (0<..<PLUS-INFINITY)`,
+not `REAL (0<..MAX)`, which permits `"INF"` and `"NaN"`. The JSON
+Schema never refuses a value the `REAL` has; where it may permit more,
+as for a `WITH COMPONENTS` (all numbers but zero) or `EXCEPT 5` (5 of
+base 2 stays in), the schema says so. The XML Schema has only the
+special values, and the DTD no constraint. The default of a member is
+`"default"` in the JSON Schema, as its JER; it is an annotation only,
+and the runtimes still leave out a member equal to its default. The
+XML Schema has no `default=`.
+
 Conversion does not validate constraints; use the runtime API for
 explicit constraint validation. The old `--bound-to`, `--nonce`,
 `--signing-key-*` and `--encryption-key-*` options are no longer

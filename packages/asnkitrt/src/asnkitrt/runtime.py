@@ -386,7 +386,12 @@ def _empty_constraint(type_: syntax.Type, path: str) -> str | None:
 
     if any(
         elements is not None and len(elements) == 0
-        for elements in (type_.size, type_.restricted_to)
+        for elements in (
+            type_.size,
+            type_.restricted_to,
+            type_.single_values,
+            type_.real_values,
+        )
     ):
         return path
 

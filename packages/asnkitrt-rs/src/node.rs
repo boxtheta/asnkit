@@ -562,6 +562,9 @@ pub struct Constraint {
     pub with_components: Option<Vec<ComponentItem>>,
     pub with_component: Option<Vec<ElementItem>>,
     pub containing: Option<Box<Type>>,
+    /// The single values of a restricted character string type, text
+    /// strings and an extension marker (version 2.2).
+    pub single_values: Option<Vec<Element>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -592,6 +595,7 @@ fn read_constraint(node: &Node<'_>, first: usize) -> Result<Constraint> {
             .get(first + 5)
             .map(|item| read_type(item).map(Box::new))
             .transpose()?,
+        single_values: read_elements(node.get(first + 6))?,
     })
 }
 
@@ -726,6 +730,13 @@ pub struct Type {
     pub table: Option<Table>,
     /// The module the type is found in if it is not the one it is used in.
     pub module_name: Option<String>,
+    /// The single values of a restricted character string type, text
+    /// strings and an extension marker (version 2.2).
+    pub single_values: Option<Vec<Element>>,
+    /// The values a REAL may have, as the compiler works them out, values
+    /// and ranges, an `UnsupportedValue` if they may be more than it has,
+    /// and an extension marker (version 2.2).
+    pub real_values: Option<Vec<Element>>,
 }
 
 fn read_type(item: &Cbor) -> Result<Type> {
@@ -804,8 +815,10 @@ fn read_type(item: &Cbor) -> Result<Type> {
         with_component: node.get(first + 5).map(read_elements_of).transpose()?,
         table: node.get(first + 6).map(read_table).transpose()?,
         // `parameters` and `actual_parameters` are never in a compiled
-        // specification.
+        // specification, nor is `constraints`.
         module_name: node.optional_text(first + 9)?,
+        single_values: read_elements(node.get(first + 11))?,
+        real_values: read_elements(node.get(first + 12))?,
     })
 }
 

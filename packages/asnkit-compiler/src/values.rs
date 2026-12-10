@@ -57,6 +57,25 @@ pub(crate) enum Problem {
     /// It is a constraint that no runtime enforces, a limit of asnkit,
     /// for the reason told.
     NotEnforced(String),
+    /// It is a constraint that no runtime checks, as it is not visible to
+    /// PER, for the reason told, as a single value of a type that is not
+    /// an INTEGER: told as a `NotRead` once for each member it is of, with
+    /// what the schemas of `asnkitcc schema` have of it.
+    Unchecked(String, Carried),
+}
+
+/// What the schemas of `asnkitcc schema` have of a constraint that no
+/// runtime checks, which a compiled specification has for them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Carried {
+    Nothing,
+    /// A single value of a restricted character string type.
+    SingleValues,
+    /// A single value or a range of a REAL.
+    RealValues,
+    /// A `WITH COMPONENTS` of a REAL, of the type itself, of which they
+    /// have what values it may have.
+    RealComponents,
 }
 
 /// A value of a type, with values by reference followed.
@@ -356,7 +375,9 @@ type Reals = Vec<(Option<(Real, bool)>, Option<(Real, bool)>)>;
 /// A real number held exactly: an infinity, or a mantissa, of the sign of
 /// the number, times a power of two and a power of five, so that one of
 /// base 2 or 10 of any exponent, and one written in decimal, are what
-/// they are, and not the double nearest them.
+/// they are, and not the double nearest them; or minus zero, which is
+/// less than zero, or NOT-A-NUMBER, which is greater than any other
+/// (X.680 51.4.2 NOTE). A `Finite` of mantissa 0 is plus zero.
 #[derive(Debug, Clone, PartialEq)]
 enum Real {
     MinusInfinity,
@@ -365,7 +386,9 @@ enum Real {
         twos: BigInt,
         fives: BigInt,
     },
+    MinusZero,
     PlusInfinity,
+    NotANumber,
 }
 
 /// How many bits a number is worked out to at most, to compare two real
@@ -409,10 +432,14 @@ impl Real {
             },
         ) = (self, other)
         else {
+            // Minus zero is between the negative numbers and plus zero.
             let rank = |real: &Real| match real {
                 Real::MinusInfinity => 0,
-                Real::Finite { .. } => 1,
-                Real::PlusInfinity => 2,
+                Real::Finite { mantissa, .. } if mantissa.sign() == num_bigint::Sign::Minus => 1,
+                Real::MinusZero => 2,
+                Real::Finite { .. } => 3,
+                Real::PlusInfinity => 4,
+                Real::NotANumber => 5,
             };
 
             return Some(rank(self).cmp(&rank(other)));
@@ -462,13 +489,27 @@ impl Real {
     }
 }
 
-/// A real number as written, if it is told by itself: a number, an
-/// infinity, or the mantissa, base and exponent of a SEQUENCE.
+/// A real number as written, if it is told by itself: a number, of which
+/// `-0` is minus zero (X.680 21.6 NOTE), a special value, or the mantissa,
+/// base and exponent of a SEQUENCE.
 fn real_of(value: &Value) -> Option<Real> {
     match value {
-        Value::Number(number) => Real::decimal(&number.to_string()),
+        Value::Number(number) => {
+            let text = number.to_string();
+            let real = Real::decimal(&text)?;
+
+            Some(match &real {
+                Real::Finite { mantissa, .. }
+                    if text.starts_with('-') && mantissa.sign() == num_bigint::Sign::NoSign =>
+                {
+                    Real::MinusZero
+                }
+                _ => real,
+            })
+        }
         Value::PlusInfinity => Some(Real::PlusInfinity),
         Value::MinusInfinity => Some(Real::MinusInfinity),
+        Value::NotANumber => Some(Real::NotANumber),
         Value::SequenceValue(members) => {
             let member = |name: &str| {
                 members
@@ -738,6 +779,10 @@ const DEFINED_BY_ITSELF: &str = "is defined by itself";
 
 /// How many warnings of a limit are told; of the others, how many.
 const SHOWN: usize = 5;
+
+/// How the key of a constraint no runtime checks, which is told once for
+/// each member, begins in `Values::told_once`.
+const UNCHECKED: &str = "unchecked ";
 
 /// How many names a message lists, before it tells how many more there
 /// are.
@@ -3919,6 +3964,24 @@ fn reals_of_set(set: &ElementSet) -> Option<Reals> {
 
             Some(vec![(Some((real.clone(), false)), Some((real, false)))])
         }
+        // A WITH COMPONENTS constrains the associated type, which has the
+        // numbers but the zeros, and not the special values (X.680 21.5
+        // NOTE 2): some of them, which it is not checked against.
+        ElementSet::Element(Element::InnerTypes { .. }) => {
+            let zero = || Real::Finite {
+                mantissa: BigInt::ZERO,
+                twos: BigInt::ZERO,
+                fives: BigInt::ZERO,
+            };
+
+            Some(vec![
+                (
+                    Some((Real::MinusInfinity, true)),
+                    Some((Real::MinusZero, true)),
+                ),
+                (Some((zero(), true)), Some((Real::PlusInfinity, true))),
+            ])
+        }
         _ => None,
     }
 }
@@ -4733,9 +4796,11 @@ impl<'a> Values<'a> {
     /// its type, of `subject` in the assignment `root`, at `place`: what
     /// the compiler does not read, or is imported from a module that is
     /// not given, as a `NotRead`, once for each assignment and once for
-    /// each module not given, with how many more there are; and what
-    /// meets a limit of the compiler, once for each assignment, the first
-    /// five. What is not followed here, as a dummy parameter, is not told.
+    /// each module not given, with how many more there are; a constraint
+    /// no runtime checks, as a `NotRead` too, once for each member, with
+    /// how many more it has; and what meets a limit of the compiler, once
+    /// for each assignment, the first five. What is not followed here, as
+    /// a dummy parameter, is not told.
     fn tell(&self, problem: &Problem, subject: &str, root: &str, place: &str) {
         let not_read = crate::information::NOT_READ;
         let (kind, once, message) = match problem {
@@ -4763,6 +4828,37 @@ impl<'a> Values<'a> {
                 crate::information::LIMIT_REACHED,
                 format!("enforced {root}"),
                 format!("{subject} is not enforced: {why}; no runtime checks it{place}."),
+            ),
+            Problem::Unchecked(why, Carried::Nothing) => (
+                not_read,
+                format!("{UNCHECKED}{root}: {subject}"),
+                format!("{subject} is not read: {why}; it is not checked{place}."),
+            ),
+            Problem::Unchecked(why, Carried::SingleValues) => (
+                not_read,
+                format!("{UNCHECKED}{root}: {subject}"),
+                format!(
+                    "{subject} is not enforced: {why}; the JSON Schema and the XML Schema of \
+                     asnkitcc schema have it if the constraints of the type permit single \
+                     values alone, and are not extensible{place}."
+                ),
+            ),
+            Problem::Unchecked(why, Carried::RealValues) => (
+                not_read,
+                format!("{UNCHECKED}{root}: {subject}"),
+                format!(
+                    "{subject} is not enforced: {why}; the schemas of asnkitcc schema have what \
+                     they can of it, and tell what they do not{place}."
+                ),
+            ),
+            // Told apart from the values of the same constraint.
+            Problem::Unchecked(why, Carried::RealComponents) => (
+                not_read,
+                format!("{UNCHECKED}{root}: {subject} WITH COMPONENTS"),
+                format!(
+                    "{subject} is not enforced: {why}; the schemas of asnkitcc schema have what \
+                     they can of it, and tell what they do not{place}."
+                ),
             ),
             Problem::NotOfType(..) | Problem::Unfollowed(_) => return,
         };
@@ -4810,6 +4906,14 @@ impl<'a> Values<'a> {
             }
 
             let more = match (once.strip_prefix("module "), *more) {
+                _ if once.starts_with(UNCHECKED) => match *more {
+                    1 => " One more value or PATTERN in it is not checked by any runtime either."
+                        .to_string(),
+                    more => format!(
+                        " {more} more values or PATTERNs in it are not checked by any runtime \
+                         either."
+                    ),
+                },
                 (None, 1) => " One more thing in it is not read, which is not told.".to_string(),
                 (None, more) => {
                     format!(" {more} more things in it are not read, which are not told.")
@@ -5435,7 +5539,7 @@ impl<'a> Values<'a> {
 
                 for set in std::iter::once(root).chain(additions) {
                     self.check_set(set, &parent, &what, (at.scope, dummies), false, &told)?;
-                    self.tell_unenforced(set, &parent, dummies, false, &told);
+                    self.tell_unenforced(set, &parent, dummies, Some(at.scope), &told);
                 }
             }
         }
@@ -5445,37 +5549,49 @@ impl<'a> Values<'a> {
 
     /// Tells what of a set of a constraint of a type of `parent` no
     /// runtime enforces, as a `NotRead`, in it and in the constraints of
-    /// its `WITH COMPONENT` and `WITH COMPONENTS`, `inner` if it is one of
-    /// those: a single value and a range of a type that is not an INTEGER
-    /// (none is written in a compiled specification, as they are not
-    /// visible to PER, X.691 10.3.14, 10.3.17, 10.3.18), a `PATTERN`
-    /// (10.3.8), and in an inner constraint a value the parser does not
-    /// read, which `check_set()` tells of the constraints of the type
-    /// itself. A size is an INTEGER and an alphabet is enforced, which are
-    /// not looked into, but a SIZE of a CHARACTER STRING, which is told.
+    /// its `WITH COMPONENT` and `WITH COMPONENTS`, of which `scope` is
+    /// `None`, and else the module the constraint is written in: a single
+    /// value and a range of a type that is not an INTEGER (none is
+    /// checked, as they are not visible to PER, X.691 10.3.14, 10.3.17,
+    /// 10.3.18, and only a single value of a restricted character string
+    /// type, in quotes or by reference, and the values of a REAL, of a
+    /// type and not of an inner constraint, are written in a compiled
+    /// specification, for the schemas), a `PATTERN` (10.3.8), a `WITH
+    /// COMPONENTS` of a REAL, and in an inner constraint a value
+    /// the parser does not read, which `check_set()` tells of the
+    /// constraints of the type itself. A size is an INTEGER and an
+    /// alphabet is enforced, which are not looked into, but a SIZE of a
+    /// CHARACTER STRING, which is told.
     fn tell_unenforced(
         &self,
         set: &ElementSet,
         parent: &Chain<'a>,
         dummies: Dummies,
-        inner: bool,
+        scope: Option<usize>,
         told: &dyn Fn(&Problem),
     ) {
         let name = parent.kind.name();
         let enforced = matches!(parent.kind, Kind::Integer(_) | Kind::Null);
+        let inner = scope.is_none();
+        // The values of a REAL are written in a compiled specification,
+        // for the schemas, of the type and not of an inner constraint.
+        let real_values = match parent.kind {
+            Kind::Real if !inner => Carried::RealValues,
+            _ => Carried::Nothing,
+        };
 
         match set {
             ElementSet::Union(sets) | ElementSet::Intersection(sets) => {
                 for set in sets {
-                    self.tell_unenforced(set, parent, dummies, inner, told);
+                    self.tell_unenforced(set, parent, dummies, scope, told);
                 }
             }
             ElementSet::Except(set, exclusions) => {
-                self.tell_unenforced(set, parent, dummies, inner, told);
-                self.tell_unenforced(exclusions, parent, dummies, inner, told);
+                self.tell_unenforced(set, parent, dummies, scope, told);
+                self.tell_unenforced(exclusions, parent, dummies, scope, told);
             }
             ElementSet::All(exclusions) => {
-                self.tell_unenforced(exclusions, parent, dummies, inner, told)
+                self.tell_unenforced(exclusions, parent, dummies, scope, told)
             }
             ElementSet::Element(element) => match element {
                 Element::Value(value) if is_unread(value) && inner => {
@@ -5488,19 +5604,50 @@ impl<'a> Values<'a> {
                 Element::Value(value) if is_unread(value) => {}
                 Element::Value(Value::ExtensionMarker) => {}
                 Element::Value(Value::Range(..)) if !enforced => {
-                    told(&Problem::Unresolved(format!(
-                        "it has a range of {name}, which no runtime checks"
-                    )));
+                    told(&Problem::Unchecked(
+                        format!("it has a range of {name}, which no runtime checks"),
+                        real_values,
+                    ));
                 }
-                Element::Value(_) if !enforced => {
-                    told(&Problem::Unresolved(format!(
-                        "it has a single value of {name}, which no runtime checks"
-                    )));
+                Element::Value(value) if !enforced => {
+                    let written = match parent.kind {
+                        Kind::Text(_)
+                            if scope
+                                .is_some_and(|module| self.is_quoted(value, module, dummies)) =>
+                        {
+                            Carried::SingleValues
+                        }
+                        _ => real_values,
+                    };
+
+                    told(&Problem::Unchecked(
+                        format!("it has a single value of {name}, which no runtime checks"),
+                        written,
+                    ));
                 }
                 Element::Pattern(_) => {
-                    told(&Problem::Unresolved(
+                    told(&Problem::Unchecked(
                         "it has a PATTERN, which no runtime checks".to_string(),
+                        Carried::Nothing,
                     ));
+                }
+                // Of which OER looks at the parts, if it is of the type
+                // itself, to write it as a double of IEEE 754 (X.696 12),
+                // which it does not check; not in an inner constraint.
+                Element::InnerTypes { .. } if matches!(parent.kind, Kind::Real) => {
+                    told(&match inner {
+                        true => Problem::Unchecked(
+                            "it has a WITH COMPONENTS of REAL, which no runtime checks".to_string(),
+                            Carried::Nothing,
+                        ),
+                        false => Problem::Unchecked(
+                            "it has a WITH COMPONENTS of REAL, which no runtime checks: OER \
+                             looks at it only to choose whether to write the REAL as a binary32 \
+                             or a binary64 of IEEE 754 (X.696 12)"
+                                .to_string(),
+                            Carried::RealComponents,
+                        ),
+                    });
                 }
                 Element::Size(_)
                     if inner && matches!(parent.kind, Kind::Structured("CHARACTER STRING")) =>
@@ -5559,6 +5706,30 @@ impl<'a> Values<'a> {
         }
     }
 
+    /// Whether a value, written in `module`, is a string in quotes, or a
+    /// reference to one through any number of references, as the compiler
+    /// writes the single values of a string (`effective.rs`).
+    fn is_quoted(&self, value: &Value, module: usize, dummies: Dummies) -> bool {
+        let (mut value, mut module) = (value, module);
+
+        // As deep as `effective.rs` follows them.
+        for _ in 0..200 {
+            match value {
+                Value::Str(_) => return true,
+                Value::Identifier(name) => match self.find_value(name, module, None, dummies) {
+                    Ok((m, v)) => {
+                        value = &self.modules[m].values[v].value;
+                        module = m;
+                    }
+                    Err(_) => return false,
+                },
+                _ => return false,
+            }
+        }
+
+        false
+    }
+
     /// `tell_unenforced()` of the sets of a constraint in a `WITH
     /// COMPONENT` or a `WITH COMPONENTS`.
     fn tell_unenforced_in(
@@ -5579,7 +5750,7 @@ impl<'a> Values<'a> {
             };
 
             for set in std::iter::once(root).chain(additions) {
-                self.tell_unenforced(set, &parent, dummies, true, told);
+                self.tell_unenforced(set, &parent, dummies, None, told);
             }
         }
     }

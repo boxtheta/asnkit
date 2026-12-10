@@ -1,0 +1,8 @@
+O1 DEFINITIONS ::= BEGIN
+A ::= REAL (ALL EXCEPT 5)
+B ::= REAL (0..10 EXCEPT 5)
+C ::= REAL (0..10 ^ 3..4)
+D ::= REAL (0..10)(20..30)
+E ::= REAL (WITH COMPONENTS {..., base (2)})
+F ::= REAL (MIN..MAX EXCEPT (1..2))
+END

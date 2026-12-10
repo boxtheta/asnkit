@@ -589,6 +589,44 @@ class FilesTest(unittest.TestCase):
             syntax.from_asni(asni[:5] + b"\x07" + asni[6:]), syntax.from_asni(asni)
         )
 
+    def test_single_values(self):
+        # The single values of a string, of version 2.2, are read, and
+        # written again with that version; no runtime checks them.
+        asni = fixtures.compile_string_to_asni(
+            "M DEFINITIONS ::= BEGIN\n"
+            'T ::= UTF8String ("b" | "a", ...)\n'
+            'S ::= SEQUENCE { a IA5String } (WITH COMPONENTS { a ("x") })\n'
+            "END\n"
+        )
+
+        self.assertEqual(syntax.read_header(asni).version, (2, 2))
+
+        compiled = syntax.from_asni(asni)
+        types = {
+            assignment.name: assignment.type for assignment in compiled.modules[0].types
+        }
+
+        self.assertEqual(types["T"].single_values, ("a", "b", syntax.ExtensionMarker()))
+        component = types["S"].with_components[0][0]
+        self.assertEqual(component.single_values, ("x",))
+        self.assertEqual(syntax.read_header(syntax.to_asni(compiled)).version, (2, 2))
+
+        t = runtime.load_asni(asni, "jer")
+        self.assertEqual(t.decode("T", t.encode("T", "c")), "c")
+
+        # An empty set of them permits nothing, which the compiler
+        # refuses, and a file made by hand is refused too.
+        empty = dataclasses.replace(compiled.modules[0].types[0].type, single_values=())
+        module = dataclasses.replace(
+            compiled.modules[0],
+            types=(dataclasses.replace(compiled.modules[0].types[0], type=empty),),
+        )
+
+        with self.assertRaises(runtime.CompileError):
+            runtime.load_asni(
+                syntax.to_asni(dataclasses.replace(compiled, modules=(module,))), "jer"
+            )
+
     def test_documented_kinds(self):
         """The kinds of nodes and their fields in the specification of
         the files are those of the nodes.
@@ -607,6 +645,8 @@ class FilesTest(unittest.TestCase):
             "actual_parameters",
             "module_name",
             "constraints",
+            "single_values",
+            "real_values",
         ]
         constraint_fields = [
             "size",
@@ -615,6 +655,7 @@ class FilesTest(unittest.TestCase):
             "with_components",
             "with_component",
             "containing",
+            "single_values",
         ]
         defaults = {None: "null", False: "false", (): "[]"}
         rows = []

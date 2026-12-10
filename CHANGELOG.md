@@ -12,6 +12,96 @@ security fixes.
 
 ## [2.0.0-rc91] - 2026-12-10
 
+### Added
+
+- `asnkitcc schema`: the single values of a restricted character string
+  type are in the schemas, though no runtime checks them (X.691
+  10.3.17). `format UTF8String ("example.doc")` is `{"type": "string",
+  "const": "example.doc"}` in the JSON Schema and `kind UTF8String ("a"
+  | "b")` is `{"type": "string", "enum": ["a", "b"]}`, with the size and
+  the alphabet beside them, and the XML Schema has an `xs:enumeration`
+  of each. They are worked out through unions, intersections, `EXCEPT`,
+  the constraints applied after others, contained subtypes and value
+  references, each held to the `SIZE` and the `FROM` it is under, and
+  in a `WITH COMPONENT(S)` to the type of the component; what
+  the compiler does not read, as a `PATTERN`, is taken to permit any
+  value, so the schemas never refuse a value the type permits. A
+  constraint that is extensible, as `("a" | "b", ...)`, leaves the
+  string unconstrained. A document that was valid, as one with
+  `"format": "other.doc"`, is now refused, as it is not a value of its
+  type. A `CHARACTER STRING`, the time types, `BOOLEAN`, `ENUMERATED`
+  and `OCTET STRING` are as they were: their single values are not
+  written, and are told.
+- `.asni` 2.2: `single_values`, a field after `constraints` of every
+  type and after `containing` of `ComponentConstraint` and
+  `ElementConstraint`, a list of the text strings and an
+  `ExtensionMarker` if it is extensible, as `docs/file_formats.md`
+  tells. A file is written with the lowest minor version that has all
+  it holds, so with 2.2 if it has single values. A reader of 2.0 or 2.1
+  ignores them, which it may, as no codec uses
+  them; the runtimes for Rust, Python and the JVM read them, and reject
+  an empty list, which permits no value. The `.asnst` file is still
+  1.2.
+- The compiler refuses a string type of which no single value is of
+  its size or of its alphabet, as `UTF8String ("abc") (SIZE (1))`, as it
+  does `INTEGER (5..1)`: it permits no value.
+- `asnkitcc schema` warns of what the XML Schema and the DTD do not
+  tell, with where in the types it is: the `SIZE`, the permitted
+  alphabet and the single values of a string that may have control
+  characters, which XER writes as elements (X.680 12.15.5), of which
+  the XML Schema then has no text, and, once, that a DTD has no
+  constraint of the values of the types, as it tells no text. The `SIZE`
+  and the alphabet were left out in silence. `asnkitcc::schema::Schema` has them in `warnings`, and the
+  result of `schema()` of `@boxtheta/asnkit-compiler` in `warnings`.
+- `asnkitcc schema`: the values of a `REAL`, which no runtime checks,
+  are in the JSON Schema. `REAL (0..10)` is `{"type": "number",
+  "minimum": 0, "maximum": 10}`, an end left out (X.680 51.4.3) is an
+  `exclusiveMinimum` or `exclusiveMaximum`, and a union an `anyOf` of
+  each range, never a range that has them all. The strings `"-0"`,
+  `"INF"`, `"-INF"` and `"NaN"` of the special values are there if the
+  values have them, in the order of X.680 51.4.2 NOTE: minus zero is
+  less than plus zero, so `REAL (0..10)` leaves it out, and
+  `NOT-A-NUMBER` is the greatest, so `MAX` is `NOT-A-NUMBER` (51.4.4)
+  and `REAL (0<..MAX)` has `"INF"` and `"NaN"`; the positive numbers
+  alone are `REAL (0<..<PLUS-INFINITY)`. `{"r": 99}` and `{"r": "INF"}`
+  are no longer valid for `r REAL (0..10)`. A constraint that is
+  extensible leaves the `REAL` unconstrained. The JSON Schema never
+  refuses a value of the `REAL`, and where it may permit more, it is
+  told: a `WITH COMPONENTS` of a `REAL` is all the numbers but the zeros
+  (X.680 21.5 NOTE 2); `EXCEPT` with a number other than a zero leaves
+  in that number of the other base, which JER writes as it does the one
+  written (X.680 21.3, 21.8), so `REAL (0..10 EXCEPT 5)` is `0..10`;
+  and what the compiler does not read, as a user-defined constraint, is
+  any value, which `EXCEPT` does not leave out. The XML Schema has only
+  the elements of the special values the values have, and tells that it
+  has not the numbers.
+- `.asni` 2.2: `real_values`, a field after `single_values` of every
+  type, the values of a `REAL` as the compiler works them out, for the
+  schemas: ranges and single values in ascending order of X.680 51.4.2
+  NOTE, with `Excluded` ends, `Min` and `Max` for `MINUS-INFINITY` and
+  `NOT-A-NUMBER`, an `UnsupportedValue` if they may be more than the
+  `REAL` permits and an `ExtensionMarker` if they are extensible, as
+  `docs/file_formats.md` tells. A file with them is of 2.2. The
+  `restricted_to` of a `REAL` is as it was, the constraint as it is
+  written. A file of 2.0 or 2.1 has no `real_values`, and the schemas
+  then leave its `REAL` unconstrained, and tell it; a file that is read
+  and written again, as by `asnkitrt.syntax`, keeps its version. The
+  runtimes for Rust, Python and the JVM read them, and reject an empty
+  list.
+- `asnkitcc schema`: the JSON Schema has the default of each member
+  that has one, as its JER, in `"default"`: `INTEGER DEFAULT 7` is
+  `"default": 7`, `SEQUENCE OF Frame DEFAULT {}` is `"default": []`
+  and `UTF8String DEFAULT ""` is `"default": ""`. It is an annotation:
+  what is valid is as it was, and what the runtimes and `convert`
+  encode is too, which still leave out a member of its default. One
+  the runtimes do not know, as a value imported from a module that is
+  not given, is told. The XML Schema has none, as the `default` of XSD
+  is put in an element that is there and empty, where XER leaves the
+  member out.
+- The compiler tells a `WITH COMPONENTS` of a `REAL` as not enforced,
+  where it was left out in silence: no runtime checks it, and OER reads
+  it only to choose binary32 or binary64 (X.696 12).
+
 ### Changed
 
 - JER, in the runtimes for Rust, Python and the JVM, and so in those
@@ -243,6 +333,56 @@ security fixes.
   also when lenient, as a member out of order is of the type and is not
   left out. Write it again with this version, or put its members in
   their order.
+- **Breaking:** a `REAL` that permits no value, as `REAL (5..1)`,
+  `REAL (0..1) (2..3)` or `REAL (-0<..<0)`, is refused, as `INTEGER
+  (5..1)` is.
+- **Breaking:** the default of a `REAL` is checked against the minus
+  zero, the `NOT-A-NUMBER` and the `WITH COMPONENTS` of its type, as its
+  numbers were: `REAL (0..10) DEFAULT -0`, `REAL (0..PLUS-INFINITY)
+  DEFAULT NOT-A-NUMBER` and `REAL (WITH COMPONENTS { ..., base (2) })
+  DEFAULT 0`, which X.680 21.5 NOTE 2 leaves out, are refused: a
+  default is a value of its type.
+- **Breaking:** `asnkitrt::Constraints`, of the runtime for Rust, has a
+  field `real_values`, an `Option<RealValues>` of the `root`, whether it
+  is `exact` and whether it is `extensible`, with `RealValue` and
+  `RealEnd`; `node::Type` has `real_values`. `ast::Common` of
+  `asnkit-compiler` has `real_values`, and the `Type` of
+  `asnkitrt.syntax`, of Python, too, `None` by default.
+- The warning of a range or a single value of a `REAL` says it is `not
+  enforced` and that the schemas have what they can of it, as that of a
+  single value of a string; it said it was not read. That of a `WITH
+  COMPONENTS` in a `WITH COMPONENTS`, which OER does not look at, does
+  not say that it does.
+- **Breaking:** `asnkitrt::Constraints`, of the runtime for Rust, has a
+  field `single_values`, an `Option<SingleValues>` of the `root` values
+  and whether they are `extensible`, inherited through references as the
+  others. `node::Type` and `node::Constraint` have `single_values` too.
+  A struct expression of them, or a pattern without `..`, no longer
+  compiles. The `Type`, `ElementConstraint` and `ComponentConstraint` of
+  `asnkitrt.syntax`, of Python, have `single_values`, `None` by default.
+- **Breaking:** `asnkitcc::schema::Schema` has a field `warnings`, and
+  `ast::Common` and `ast::ElementConstraint` of `asnkit-compiler` have
+  `single_values`.
+- **Breaking:** a `WITH COMPONENTS` of which each alternative has a
+  component in each value with a constraint that permits no value, as
+  `SEQUENCE { s IA5String } (WITH COMPONENTS { s ("a" ^ "b") })` or
+  `SEQUENCE { n INTEGER } (WITH COMPONENTS { n (1 ^ 2) })`, is refused,
+  as the type permits no value; it compiled to a constraint the
+  runtimes took for none. A component that may be absent, as one that
+  is `OPTIONAL` in a `WITH COMPONENTS { ..., }`, leaves values, and is
+  not refused.
+- A constraint that no runtime checks, which rc9 told once for each
+  assignment, with how many more there were in it, which were not told,
+  is told once for each member it is of, with how many more such values
+  and `PATTERN`s that member has, so that each member is named: of
+  `Document ::= SEQUENCE { format UTF8String ("example.doc"), kind
+  UTF8String ("a" | "b") }` both `Document.format` and `Document.kind`
+  are told, where only the first was. The rest of `NotRead` is told
+  once for each assignment, as before. A single value of a restricted
+  character string type, written in quotes or by a reference to one, is
+  told as `not enforced` and says that the JSON Schema and the XML
+  Schema have it; it was told as not read, and not written. Its kind
+  is still `NotRead`, which `--quiet` leaves out.
 
 ### Fixed
 

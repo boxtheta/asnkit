@@ -92,10 +92,59 @@ but not those given with `-t`.
 
 The XML Schema has a `SET` in any order, as XER does, an `OCTET STRING`
 as `xs:hexBinary` and an `INTEGER` as `xs:integer`, but not the text of
-a `REAL` or of a string that may have control characters, which are
+a `REAL` or of a string that may have control characters, of which
+special values and control characters are
 elements in it (X.680 12.15.5). A DTD tells no text at all, as the
 digits of an `INTEGER`, and has a `SET` in the order of its members, as
-asnkit writes it.
+asnkit writes it. So it has no constraint of the values of a type, as a
+range, a size, an alphabet or single values, which is told once.
+
+The single values of a restricted character string type, which no
+runtime checks, are in the schemas: `UTF8String ("example.doc")` is
+`"const": "example.doc"` in the JSON Schema and `UTF8String ("a" |
+"b")` is `"enum": ["a", "b"]`, and the XML Schema has an
+`xs:enumeration` of each, with the size and the permitted alphabet. A
+constraint that is extensible, as `UTF8String ("a" | "b", ...)`,
+permits any other value, and is not in them. A string that may have
+control characters, as a `UTF8String` or an `IA5String`, is text alone
+in the XML Schema if its values have none, and else of the elements of
+the control characters, of which its size, its permitted alphabet and
+its values are not told. What the XML Schema does not tell of a string
+is told as a warning, as
+`Document.name: the XML Schema does not tell the SIZE of the string, as
+it may have control characters, ...`.
+
+The values of a `REAL`, which no runtime checks either, are in the JSON
+Schema too: `REAL (0..10)` is `"minimum": 0, "maximum": 10`, `REAL
+(0<..<10)` has `exclusiveMinimum` and `exclusiveMaximum`, and a union
+is an `anyOf` of each range. The strings of the special values, `"-0"`,
+`"INF"`, `"-INF"` and `"NaN"`, are there if the values have them, in
+the order of X.680 51.4.2 NOTE: minus zero is less than plus zero, so
+`REAL (0..10)` leaves it out, and `NOT-A-NUMBER` exceeds
+`PLUS-INFINITY`, so `MAX` is `NOT-A-NUMBER`: `REAL (0<..MAX)` has
+`"INF"` and `"NaN"`, and the positive numbers alone are `REAL
+(0<..<PLUS-INFINITY)`. An extensible constraint is not in it. The JSON
+Schema never refuses a value the `REAL` has, and may permit some it
+has not, which is told: a `WITH COMPONENTS`, which no runtime checks
+either, is all the numbers but the zeros (X.680 21.5 NOTE 2), as `REAL
+(WITH COMPONENTS { ..., base (2) })` may be; `EXCEPT 5` leaves in the
+5 of base 2, which is another value than the 5 written, of base 10
+(X.680 21.3, 21.8), and which JER writes as it does that one; and
+what the compiler does not read, as a user-defined constraint, is any
+value. The XML Schema has only which elements of the special values
+the values have, and tells that it has not the numbers. An `.asni` file
+of a version before 2.2 has no values of a `REAL`, which the schemas
+then do not tell, and tell; compile it again.
+
+The JSON Schema has the default of each member that has one as its JER,
+the annotation `"default"`: `INTEGER DEFAULT 7` is `"default": 7`,
+`SEQUENCE OF Frame DEFAULT {}` is `"default": []`. It is a value of the
+schema of the member, and is an annotation only: it changes neither
+what is valid, a member with a default may still be left out, nor what
+the runtimes or `convert` encode. A default the runtimes do not know,
+as one imported from a module that is not given, is told. The XML
+Schema has none, as the `default` of XSD is put in an element that is
+there and empty, where XER leaves out a member of its default.
 
 An addition that is not `OPTIONAL` or `DEFAULT` must be there only in a
 value that has it, an addition of its group or one after it (X.680

@@ -69,12 +69,24 @@ export interface SchemaOptions {
   specification?: string;
 }
 
-/** A schema, and the types it leaves out with `skipUnsupported`. */
+/**
+ * A schema, the types it leaves out with `skipUnsupported`, and what it
+ * does not tell of the constraints of the types it has.
+ */
 export interface Schema {
   text: string;
   /** How many types it is of. */
   types: number;
   skipped: { type: string; reason: string }[];
+  /**
+   * What the schema does not tell of the constraints of its types, each
+   * with where in the types it is: in an XML Schema, those of a string
+   * that may have control characters and the numbers a REAL permits; in a
+   * JSON Schema, the values it may permit that a REAL does not and the
+   * default of a member it can not write; and, once, that a DTD tells no
+   * constraint of the values of the types.
+   */
+  warnings: string[];
 }
 
 /**

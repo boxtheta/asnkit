@@ -1299,6 +1299,30 @@ fn reals_and_bounds_are_of_their_types() {
             "The default of 'S.a' in module 'M' is 0, which the constraints of its type, REAL, do \
              not permit",
         ),
+        // Minus zero is less than plus zero, and NOT-A-NUMBER greater than
+        // PLUS-INFINITY (X.680 51.4.2 NOTE).
+        (
+            "S ::= SEQUENCE { a REAL (0..10) DEFAULT -0 }",
+            "The default of 'S.a' in module 'M' is -0, which the constraints of its type, REAL, \
+             do not permit",
+        ),
+        (
+            "S ::= SEQUENCE { a REAL (0..PLUS-INFINITY) DEFAULT NOT-A-NUMBER }",
+            "The default of 'S.a' in module 'M' is NOT-A-NUMBER, which the constraints of its \
+             type, REAL, do not permit",
+        ),
+        // A WITH COMPONENTS permits neither the zeros nor the special
+        // values (X.680 21.5 NOTE 2).
+        (
+            "S ::= SEQUENCE { a REAL (WITH COMPONENTS { ..., base (2) }) DEFAULT 0 }",
+            "The default of 'S.a' in module 'M' is 0, which the constraints of its type, REAL, do \
+             not permit",
+        ),
+        (
+            "S ::= SEQUENCE { a REAL (WITH COMPONENTS { ..., base (2) }) DEFAULT PLUS-INFINITY }",
+            "The default of 'S.a' in module 'M' is PLUS-INFINITY, which the constraints of its \
+             type, REAL, do not permit",
+        ),
         (
             "r REAL ::= 2\nT ::= INTEGER (0..r)",
             "The constraint of 'T' in module 'M' has 'r' (2), which is a value of REAL, not of \
@@ -1776,10 +1800,15 @@ fn two_quotes_in_a_string_are_one() {
 }
 
 /// The message of the warning of `body`, which compiles with one
-/// warning, without where it is.
+/// warning but those of a constraint no runtime checks, which are told
+/// once for each member (`tests/not_enforced.rs`), without where it is.
 fn warning_of(body: &str) -> String {
-    let compiled = compile_to_asni_with_warnings(&module(body), &CompileOptions::default())
+    let mut compiled = compile_to_asni_with_warnings(&module(body), &CompileOptions::default())
         .unwrap_or_else(|error| panic!("{body}: {error}"));
+
+    compiled
+        .warnings
+        .retain(|warning| !warning.message.contains("which no runtime checks"));
 
     assert_eq!(
         compiled.warnings.len(),

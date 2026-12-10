@@ -77,11 +77,55 @@ fn not_read(path: &str, why: &str) -> (String, String) {
     )
 }
 
+fn in_schemas(path: &str, name: &str) -> (String, String) {
+    (
+        NOT_READ.to_string(),
+        format!(
+            "The constraint of '{path}' in module 'M' is not enforced: it has a single value of \
+             {name}, which no runtime checks; the JSON Schema and the XML Schema of asnkitcc \
+             schema have it if the constraints of the type permit single values alone, and are \
+             not extensible"
+        ),
+    )
+}
+
+/// A single value or a range of a REAL, of the type, which the JSON
+/// Schema has, and the XML Schema of which only the special values.
+fn real_in_schemas(path: &str, what: &str) -> (String, String) {
+    (
+        NOT_READ.to_string(),
+        format!(
+            "The constraint of '{path}' in module 'M' is not enforced: it has {what} of REAL, \
+             which no runtime checks; {IN_SCHEMAS}"
+        ),
+    )
+}
+
+/// What the compiler tells of a constraint of a REAL the schemas have.
+const IN_SCHEMAS: &str = "the schemas of asnkitcc schema have what they can of it, and tell what \
+                          they do not";
+
+const REAL_COMPONENTS: &str = "it has a WITH COMPONENTS of REAL, which no runtime checks: OER \
+                               looks at it only to choose whether to write the REAL as a \
+                               binary32 or a binary64 of IEEE 754 (X.696 12)";
+
+fn real_components_in_schemas(path: &str) -> (String, String) {
+    (
+        NOT_READ.to_string(),
+        format!(
+            "The constraint of '{path}' in module 'M' is not enforced: {REAL_COMPONENTS}; \
+             {IN_SCHEMAS}"
+        ),
+    )
+}
+
 /// A single value is enforced as a constraint of an INTEGER only, written
-/// in place or by reference: of any other type it is not written in a
-/// compiled specification, and no runtime checks it, as it is not
-/// visible to PER (X.691 10.3.17, 10.3.18), which is told, as is a range
-/// of a type that is not an INTEGER and a PATTERN (10.3.8, 10.3.14).
+/// in place or by reference: of any other type no runtime checks it, as
+/// it is not visible to PER (X.691 10.3.17, 10.3.18), which is told, as
+/// is a range of a type that is not an INTEGER and a PATTERN (10.3.8,
+/// 10.3.14). Only that of a restricted character string type, in quotes
+/// or by reference, is written in a compiled specification, of which the
+/// schemas have it, and is told as such.
 #[test]
 fn a_single_value_no_runtime_checks_is_told() {
     let single = |name: &str| format!("it has a single value of {name}, which no runtime checks");
@@ -97,7 +141,16 @@ fn a_single_value_no_runtime_checks_is_told() {
         ),
         (
             "T ::= IA5String (\"ab\" | \"cd\")",
-            vec![not_read("T", &single("IA5String"))],
+            vec![in_schemas("T", "IA5String")],
+        ),
+        (
+            "v UTF8String ::= \"x\"\nT ::= UTF8String (v)",
+            vec![in_schemas("T", "UTF8String")],
+        ),
+        // In an inner constraint, which no schema has.
+        (
+            "T ::= SEQUENCE { a UTF8String } (WITH COMPONENTS { a (\"x\") })",
+            vec![not_read("T", &single("UTF8String"))],
         ),
         (
             "v CHARACTER STRING ::= { identification fixed : NULL, string-value '6869'H }\n\
@@ -114,13 +167,41 @@ fn a_single_value_no_runtime_checks_is_told() {
         ),
         (
             "T ::= SEQUENCE OF IA5String (\"x\")",
-            vec![not_read("T[]", &single("IA5String"))],
+            vec![in_schemas("T[]", "IA5String")],
         ),
+        ("T ::= REAL (0..1)", vec![real_in_schemas("T", "a range")]),
         (
-            "T ::= REAL (0..1)",
+            "v REAL ::= 2.5\nT ::= REAL (v | PLUS-INFINITY)",
+            vec![real_in_schemas("T", "a single value")],
+        ),
+        // In an inner constraint, which no schema has.
+        (
+            "T ::= SEQUENCE { r REAL } (WITH COMPONENTS { r (0..1) })",
             vec![not_read(
                 "T",
                 "it has a range of REAL, which no runtime checks",
+            )],
+        ),
+        // A WITH COMPONENTS of a REAL, of which OER reads the parts.
+        (
+            "T ::= REAL (WITH COMPONENTS { mantissa (1..5), base (2), exponent (0..3) })",
+            vec![real_components_in_schemas("T")],
+        ),
+        (
+            "T ::= SEQUENCE { f REAL (WITH COMPONENTS { ..., base (10) }) OPTIONAL }",
+            vec![real_components_in_schemas("T.f")],
+        ),
+        (
+            "T ::= SEQUENCE OF REAL (WITH COMPONENTS { ..., base (10) })",
+            vec![real_components_in_schemas("T[]")],
+        ),
+        (
+            "T ::= SEQUENCE { r REAL } (WITH COMPONENTS { r (WITH COMPONENTS { ..., base (2) \
+             }) })",
+            // Not the OER text: OER looks at that of the REAL alone.
+            vec![not_read(
+                "T",
+                "it has a WITH COMPONENTS of REAL, which no runtime checks",
             )],
         ),
         (
@@ -150,4 +231,70 @@ fn a_single_value_no_runtime_checks_is_told() {
     ] {
         assert_eq!(told(body), [], "{body}");
     }
+}
+
+/// What no runtime checks is told once for each member it is of, which
+/// it names, with how many more of it there are in that member, and not
+/// once for each assignment, which left the others untold.
+#[test]
+fn what_no_runtime_checks_is_told_of_each_member() {
+    let body = "Document ::= SEQUENCE {\n\
+                    format UTF8String (\"example.doc\"),\n\
+                    kind UTF8String (\"a\" | \"b\" | \"c\"),\n\
+                    count INTEGER (3),\n\
+                    data OCTET STRING ('00'H | '01'H),\n\
+                    name IA5String (PATTERN \"a*\")\n\
+                }";
+    let warnings = warnings_of(body);
+    let messages: Vec<&str> = warnings
+        .iter()
+        .map(|warning| warning.message.as_str())
+        .collect();
+
+    assert!(warnings.iter().all(|warning| warning.kind == NOT_READ));
+    assert_eq!(messages.len(), 4, "{messages:#?}");
+    assert!(
+        messages[0]
+            .starts_with("The constraint of 'Document.format' in module 'M' is not enforced")
+    );
+    assert!(
+        messages[0].ends_with("at line 3, column 1."),
+        "{}",
+        messages[0]
+    );
+    assert!(
+        messages[1].starts_with("The constraint of 'Document.kind' in module 'M' is not enforced")
+    );
+    assert!(
+        messages[1].ends_with(
+            "at line 4, column 1. 2 more values or PATTERNs in it are not checked by any runtime \
+             either."
+        ),
+        "{}",
+        messages[1]
+    );
+    assert!(messages[2].starts_with(
+        "The constraint of 'Document.data' in module 'M' is not read: it has a single value of \
+         OCTET STRING"
+    ));
+    assert!(
+        messages[2].ends_with(
+            "at line 6, column 1. One more value or PATTERN in it is not checked by any runtime \
+             either."
+        ),
+        "{}",
+        messages[2]
+    );
+    assert!(messages[3].starts_with(
+        "The constraint of 'Document.name' in module 'M' is not read: it has a PATTERN"
+    ));
+
+    // What the compiler does not read is still told once for the
+    // assignment.
+    let warnings = warnings_of(
+        "T ::= CHARACTER STRING (WITH COMPONENTS { ..., identification (WITH COMPONENTS { \
+         ..., syntax ({ 1 2 3 }) }), string-value ({ 1 }) })",
+    );
+
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
 }

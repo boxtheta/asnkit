@@ -27,7 +27,7 @@ struct Kind {
     fields: Vec<Field>,
 }
 
-const TYPE_FIELDS: [&str; 11] = [
+const TYPE_FIELDS: [&str; 13] = [
     "tag",
     "size",
     "restricted_to",
@@ -39,15 +39,18 @@ const TYPE_FIELDS: [&str; 11] = [
     "actual_parameters",
     "module_name",
     "constraints",
+    "single_values",
+    "real_values",
 ];
 
-const CONSTRAINT_FIELDS: [&str; 6] = [
+const CONSTRAINT_FIELDS: [&str; 7] = [
     "size",
     "restricted_to",
     "permitted_alphabet",
     "with_components",
     "with_component",
     "containing",
+    "single_values",
 ];
 
 fn parse_default(text: &str) -> Json {
@@ -127,6 +130,19 @@ fn kinds() -> &'static HashMap<String, Kind> {
 
         kinds
     })
+}
+
+/// The place of the field `name` in the compact form of each kind of node
+/// that has it, by the number of the kind: 1 for its first field.
+pub(crate) fn places_of_field(name: &str) -> HashMap<u64, usize> {
+    kinds()
+        .values()
+        .filter_map(|kind| {
+            let at = kind.fields.iter().position(|field| field.name == name)?;
+
+            Some((kind.number, at + 1))
+        })
+        .collect()
 }
 
 fn is_default(field: &Field, value: &Json) -> bool {
@@ -311,8 +327,8 @@ mod tests {
         assert_eq!(kinds["CompiledSpecification"].number, 1);
         assert_eq!(kinds["Parameter"].number, 52);
         assert_eq!(kinds["UnsupportedConstraint"].number, 67);
-        assert_eq!(kinds["BuiltinType"].fields.len(), 12);
-        assert_eq!(kinds["ComponentConstraint"].fields.len(), 8);
+        assert_eq!(kinds["BuiltinType"].fields.len(), 14);
+        assert_eq!(kinds["ComponentConstraint"].fields.len(), 9);
         assert_eq!(kinds["Module"].fields.len(), 11);
     }
 

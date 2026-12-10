@@ -420,6 +420,10 @@ fn schema(arguments: &Arguments) -> Result<(), String> {
         eprintln!("warning: {name} is left out: {why}");
     }
 
+    for warning in &made.warnings {
+        eprintln!("warning: {warning}");
+    }
+
     match output {
         Some(path) => std::fs::write(path, &made.text)
             .map_err(|error| format!("error: {}: {error}", path.display()))?,

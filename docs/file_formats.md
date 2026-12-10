@@ -6,7 +6,7 @@ writing them without this package, in C, Rust or anything else.
 
 > **Note:** This document, with its code blocks, is licensed under the Apache License 2.0. See `LICENSE-COMPILER` in the root of the repository.
 
-> **Note:** This describes version 2.1 of `.asni` and version 1.2 of `.asnst`. [Not yet specified](#not-yet-specified) lists what is missing.
+> **Note:** This describes version 2.2 of `.asni` and version 1.2 of `.asnst`. [Not yet specified](#not-yet-specified) lists what is missing.
 
 ## The two files
 
@@ -48,14 +48,14 @@ whose `format` is `asnst`.
 
 ## Layout
 
-This is the layout of a version 2.1 `.asni` file. All numbers of more
+This is the layout of a version 2.2 `.asni` file. All numbers of more
 than one byte have the most significant byte first.
 
 | Offset | Bytes | What |
 |---|---|---|
 | 0 | 4 | `ASNI` in ASCII. |
 | 4 | 1 | Major version, currently 2. |
-| 5 | 1 | Minor version, currently 1: 0 for a file that has nothing of 2.1 (see [Versions](#versions)). |
+| 5 | 1 | Minor version, currently 2: the lowest one that has all the file holds (see [Versions](#versions)). |
 | 6 | 4 | The [CRC-32](#crc-32) of every byte from offset 10 to the end. |
 | 10 | variable | The [metadata](#metadata), as one CBOR map. |
 | after metadata | variable | The [nodes](#nodes), as one CBOR item. |
@@ -285,12 +285,12 @@ default has it after `=`.
 *type fields* stands for the fields all types have, in this order and
 all `null` by default: `tag`, `size`, `restricted_to`,
 `permitted_alphabet`, `with_components`, `with_component`,
-`table`, `parameters`, `actual_parameters`, `module_name` and
-`constraints`.
+`table`, `parameters`, `actual_parameters`, `module_name`,
+`constraints`, `single_values` and `real_values`.
 
 *constraint fields* stands for `size`, `restricted_to`,
-`permitted_alphabet`, `with_components`, `with_component` and
-`containing`, all `null` by default.
+`permitted_alphabet`, `with_components`, `with_component`,
+`containing` and `single_values`, all `null` by default.
 
 <!-- kinds-begin -->
 
@@ -417,6 +417,14 @@ file with a field of another type than told here.
   `with_component` is a list of `ElementConstraint` nodes and an
   `ExtensionMarker`. `presence` of a `ComponentConstraint` is the text
   string `PRESENT` or `ABSENT`. See [Constraints](#constraints).
+
+- `single_values` (version 2.2) is a list of text strings and an
+  `ExtensionMarker`. See [Single values of a
+  string](#single-values-of-a-string).
+
+- `real_values` (version 2.2) is a list of numbers, special values,
+  `Range` nodes, an `UnsupportedValue` and an `ExtensionMarker`. See
+  [Values of a REAL](#values-of-a-real).
 
 - `table` is a `TableConstraint`, with the name of the object set as a
   text string in `object_set` and a list of text strings in
@@ -606,9 +614,11 @@ tree:
 - Tags, named numbers, named bits and enumeration numbers are
   numbers, never an `Identifier`.
 
-- The `size`, `restricted_to` and `permitted_alphabet` of a type are
-  its effective constraints, which the compiler works out of the
-  constraints as they were written. See [Constraints](#constraints).
+- The `size`, `restricted_to`, `permitted_alphabet`,
+  `single_values` and `real_values` of a type are its effective
+  constraints, which the
+  compiler works out of the constraints as they were written. See
+  [Constraints](#constraints).
 
 - A default given as a named number, or as a reference to a number, a
   boolean or a character string, is that number, boolean or string.
@@ -1114,7 +1124,9 @@ that apply to it, as X.680 50 and 51 and X.691 10.3 say:
 - A constraint that is not PER-visible is all values: a single value
   of a string, a pattern and an inner type constraint (X.691 10.3.8,
   10.3.17, 10.3.18). So is a union of which a part is not visible (X.691
-  10.3.21). A permitted alphabet that is extensible is not visible,
+  10.3.21). The single values of a string are also worked out on their
+  own, for the schemas; see [Single values of a
+  string](#single-values-of-a-string). A permitted alphabet that is extensible is not visible,
   and is as if it was not there (X.691 10.3.11, 10.3.20), so the
   effective permitted alphabet is never extensible.
 
@@ -1125,14 +1137,16 @@ has `restricted_to` `[Range(1, 5), Range(10, 20), ExtensionMarker]`.
 A size or a range with no bound has `Min` or `Max` as one. A size is
 never less than 0, so `SIZE (MIN..4)` is `Range(0, 4)`. Only an
 `INTEGER` has a `restricted_to`, but a `REAL` has the one it was
-written with, which no codec looks at; only a `BIT STRING`, an
+written with, which no codec looks at, and of which the values are in
+`real_values`; only a `BIT STRING`, an
 `OCTET STRING`, a `SEQUENCE OF`, a `SET OF` and a character string
 have a `size`; and only a character string has a
 `permitted_alphabet`, as `Range` nodes of single characters.
 
-A type with no `size`, `restricted_to` or `permitted_alphabet` of
-its own has those of the type its `ReferencedType` names, if it is
-one. A `ReferencedType` has one of its own if its constraints change
+A type with no `size`, `restricted_to`, `permitted_alphabet`,
+`single_values` or `real_values` of its own has those of the type its
+`ReferencedType`
+names, if it is one. A `ReferencedType` has one of its own if its constraints change
 that of the type it names, and that one takes its place.
 
 Reading them:
@@ -1208,10 +1222,11 @@ the others, with these rules of its own:
   listed, and `PRESENT` for a listed member that is `OPTIONAL` and has
   no presence (X.680 51.8.7, 51.8.10.3).
 
-- The `size`, `restricted_to` and `permitted_alphabet` of a
-  `ComponentConstraint`, and of each `ElementConstraint` of
-  `with_component`, are those of the constraint of the component or
-  of the elements alone, as those of a type are written. They are
+- The `size`, `restricted_to`, `permitted_alphabet` and
+  `single_values` of a `ComponentConstraint`, and of each
+  `ElementConstraint` of `with_component`, are those of the constraint
+  of the component or of the elements alone, as those of a type are
+  written. They are
   read in the same way, and are checked with those of the type of the
   component. Its `with_components` and `with_component` are its inner
   type constraint, and `containing` is never there.
@@ -1275,6 +1290,102 @@ alphabet of its own has to have the characters of its kind:
 | `VisibleString` | The code points 32 to 126. |
 | `BMPString` | The code points 0 to 65535, but those of surrogates. |
 | any other | Any. |
+
+#### Single values of a string
+
+`single_values` (version 2.2) are the values a restricted character
+string type permits, when its constraints permit those alone: as
+`UTF8String ("a" | "b")`, but not `UTF8String ("a" | SIZE (3))`.
+Only the types of X.680 41 have them, not a `CHARACTER STRING`
+or a time type. They are not PER-visible (X.691 10.3.17), so no codec
+uses them and no runtime checks them; the JSON Schema and the XML
+Schema of `asnkitcc schema` tell them. The compiler writes the text
+strings each once and in the order of their code points, followed by
+an `ExtensionMarker` if the constraint is extensible. The compiler
+works them out as X.680 50 and 51 say, and as the size and the range:
+
+- A single value is one, written in quotes or as a reference to a
+  value. A union has the values of its parts, and a union with a part
+  that permits more than single values, as a size, has none. An
+  intersection has those of its parts that the others permit, and
+  `EXCEPT` those that what follows it does not. A contained subtype
+  has the root of its type.
+
+- A value is kept only if the size and the permitted alphabet of the
+  part it is in permit it, and those of the constraints applied
+  before it (X.680 50.11). So `IA5String (("a" | "bb") ^ SIZE (1))`
+  has `["a"]`, and `UTF8String ("abc") (SIZE (1))` permits no value,
+  which the compiler refuses, as it does `INTEGER (5..1)`.
+
+- What the compiler does not read, as a `PATTERN` or a value in
+  braces, is taken to permit any value: a value intersected with it is
+  kept, and a union with it has no single values. So the values
+  written are never fewer than those the type permits.
+
+- A part with a size or a permitted alphabet that is extensible makes
+  them extensible, as an `...` does (X.691 B.2.3.8). A type of which
+  the values are extensible permits any other value, as its additions.
+
+A `ReferencedType` has `single_values` of its own if its constraints
+change those of the type it names. A reader takes an empty list, of
+no value and not extensible, as a type that permits no value, and
+rejects the specification. A reader of version 2.1 ignores them,
+which it may, as no codec uses them.
+
+#### Values of a REAL
+
+`real_values` (version 2.2) are the values a `REAL` permits, as the
+compiler works them out of its constraints, for the schemas of
+`asnkitcc schema`: no codec uses them and no runtime checks them. The
+`restricted_to` of a `REAL` stays its constraint as it was written.
+They are the values of a number as JER writes it (X.697 22), of the
+order of X.680 51.4.2 NOTE: `MinusInfinity`, the numbers, minus zero
+just below plus zero, `PlusInfinity`, then `NotANumber`, the
+greatest. The compiler writes them as it writes a `restricted_to`, in
+ascending order, with `Min` and `Max` for `MinusInfinity` and
+`NotANumber` (X.680 51.4.4), so `REAL (0<..MAX)` has `PlusInfinity`
+and `NotANumber`. A single value is a number, written as an integer
+if it is one of less than 2^53 and else as a floating point number,
+of which `-0.0` is minus zero, or one of the three special values. An
+end that a range leaves out (X.680 51.4.3) is an `Excluded` node of
+it, which leaves out that value alone: `REAL (0<..<10)` is
+`[Range(Excluded(0), Excluded(10))]`. There is no value between minus
+zero and plus zero, so `REAL (MIN..-0 | 0..MAX)` is `[Range(Min,
+Max)]`.
+
+The values are never fewer than those the type permits. They may be
+more, of values a number of JER does not tell apart, and then an
+`UnsupportedValue` follows them, before the `ExtensionMarker` if the
+values are extensible:
+
+- A number is one of base 2 or one of base 10, which are different
+  values (X.680 21.3), and a value written as a number is that of
+  base 10 (X.680 21.8); JER writes either as the binary64 of IEEE 754
+  nearest to it. So `EXCEPT` with a number other than a zero leaves
+  in its binary64, which is also that of the number of the other base,
+  and of the numbers near it, and the values have it. A number written
+  with more precision than a binary64 has, of more than 17 significant
+  digits or a whole number written without an exponent that it does
+  not hold, is the nearest it holds, which is that of numbers near it
+  too, of which some may not be values: as an end of a range, which
+  the range then does not leave out.
+
+- A `WITH COMPONENTS` is taken for all the numbers but the zeros
+  (X.680 21.5 NOTE 2), which it may permit.
+
+- What the compiler does not read, as a user-defined constraint, a
+  value in braces or a type it does not find, is taken to permit any
+  value: a union with it permits any value, and `EXCEPT` it leaves out
+  none.
+
+A `REAL` none of whose constraints changes the values it has, of its
+own or of the type it names, has no `real_values`. A
+`ReferencedType` has them of its own if its constraints change those
+of the type it names. A reader takes an empty list as a type that
+permits no value, and rejects the specification. A reader of version
+2.1 ignores them, which it may, as no codec uses them; a file of 2.0
+or 2.1 has no `real_values`, and its `restricted_to` of a `REAL` is
+that as written too.
 
 ### Values
 
@@ -1647,6 +1758,14 @@ that has all it holds.
 - 2.1 added `type` to `NamedValue`, for a value of an open type in a
   default. A reader of 2.0 takes such a default for one it does not
   read, a default of a value not known.
+
+- 2.2 added `single_values` to the types and to `ComponentConstraint`
+  and `ElementConstraint`, the [single values of a
+  string](#single-values-of-a-string). A reader of 2.0 or 2.1 ignores
+  them, which it may, as no codec uses them. The `.asnst` file is
+  still 1.2, as a syntax tree never has them. It added `real_values`
+  to the types too, the [values of a REAL](#values-of-a-real), which
+  a reader of 2.0 or 2.1 ignores as well.
 
 The major version is incremented on any other change, as a new kind
 of node, a field that is removed or a field that changes meaning. A

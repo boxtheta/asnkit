@@ -42,7 +42,14 @@ from ..version import __version__
 from . import cbor
 from .convert import ConvertError
 from .nodes import SCHEMA_VERSION, CompiledSpecification, SyntaxTree
-from .wire import from_compact, from_primitive, to_compact, to_primitive
+from .wire import (
+    COMPACT_FIELD_NAMES,
+    KIND_NUMBERS,
+    from_compact,
+    from_primitive,
+    to_compact,
+    to_primitive,
+)
 
 MAGIC_ASNI = b"ASNI"
 
@@ -51,13 +58,27 @@ FORMAT_ASNST = "asnst"
 
 # The version of an .asni file, of its header and its nodes, as (major,
 # minor). That of an .asnst file is SCHEMA_VERSION. A file is written with
-# the lowest minor version that has all its nodes hold: 1 if a NamedValue
-# has a type, which 2.0 does not have, and 0 otherwise.
-ASNI_VERSION = (2, 1)
+# the lowest minor version that has all its nodes hold: 2 if a type or a
+# constraint in WITH COMPONENT(S) has single values, or a type has the
+# values of a REAL, 1 if a NamedValue has a type, which 2.0 does not
+# have, and 0 otherwise.
+ASNI_VERSION = (2, 2)
 
 # The kind of a NamedValue, of which the third field, type, is that of
 # version 2.1.
 _NAMED_VALUE = 29
+
+# Where single_values and real_values, of version 2.2, are in each kind
+# of node that has them, counted from 1 past the number of the kind.
+_VERSION_2_2 = {
+    KIND_NUMBERS[name]: tuple(
+        fields.index(field) + 1
+        for field in ("single_values", "real_values")
+        if field in fields
+    )
+    for name, fields in COMPACT_FIELD_NAMES.items()
+    if "single_values" in fields
+}
 
 # The magic, the version and the CRC-32 of the rest of the file.
 HEADER_SIZE = 10
@@ -162,35 +183,40 @@ def _write_asni(metadata: Metadata | None, nodes: Any) -> bytes:
         metadata = Metadata()
 
     rest = cbor.dumps(_metadata_to_primitive(metadata)) + cbor.dumps(nodes)
-    version = (ASNI_VERSION[0], ASNI_VERSION[1] if _has_typed_value(nodes) else 0)
+    version = (ASNI_VERSION[0], _minor_version(nodes))
 
     return b"".join(
         [MAGIC_ASNI, bytes(version), zlib.crc32(rest).to_bytes(4, "big"), rest]
     )
 
 
-def _has_typed_value(nodes: Any) -> bool:
-    """Whether nodes in the compact form have a NamedValue with a type."""
+def _minor_version(nodes: Any) -> int:
+    """The lowest minor version that has all nodes in the compact form
+    hold.
+
+    """
 
     pending = [nodes]
+    minor = 0
 
     while pending:
         node = pending.pop()
 
         if isinstance(node, (list, tuple)):
-            if (
-                len(node) > 3
-                and node[0] == _NAMED_VALUE
-                and not isinstance(node[0], bool)
-                and node[3] is not None
-            ):
-                return True
+            kind = node[0] if node and not isinstance(node[0], bool) else None
+            places = _VERSION_2_2.get(kind, ()) if isinstance(kind, int) else ()
+
+            if any(len(node) > place and node[place] is not None for place in places):
+                return 2
+
+            if kind == _NAMED_VALUE and len(node) > 3 and node[3] is not None:
+                minor = 1
 
             pending.extend(node)
         elif isinstance(node, dict):
             pending.extend(node.values())
 
-    return False
+    return minor
 
 
 def _check_version(version: Tuple[int, int], expected: Tuple[int, int]) -> None:

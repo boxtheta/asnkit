@@ -136,34 +136,134 @@ fn permits_empty(size: &Option<Vec<Value>>) -> bool {
     })
 }
 
-/// The first constraint, in a type and in the types in it, that permits
-/// no value, by its path from the assignment, as `T.member[]` for the
-/// elements of a member, and where it is.
-fn empty_constraint(
-    type_: &Type,
-    path: &str,
-    location: Option<Location>,
-) -> Option<(String, Option<Location>)> {
-    let empty = |values: &Option<Vec<Value>>| values.as_ref().is_some_and(Vec::is_empty);
+/// If a list of values written for a constraint has none, so that the
+/// constraint permits no value.
+fn empty(values: &Option<Vec<Value>>) -> bool {
+    values.as_ref().is_some_and(Vec::is_empty)
+}
 
-    if empty(&type_.common.restricted_to) || empty(&type_.common.size) {
-        return Some((path.to_string(), location));
+impl Compiler {
+    /// The first constraint, in a type and in the types in it, that
+    /// permits no value, by its path from the assignment, as `T.member[]`
+    /// for the elements of a member, and where it is. A WITH COMPONENTS
+    /// permits none if each of the alternatives of its root has a
+    /// component that is present in each value of it, and of which the
+    /// constraints permit no value.
+    fn empty_constraint(
+        &self,
+        type_: &Type,
+        module: usize,
+        path: &str,
+        location: Option<Location>,
+    ) -> Option<(String, Option<Location>)> {
+        if empty(&type_.common.restricted_to)
+            || empty(&type_.common.size)
+            || empty(&type_.common.single_values)
+            || type_
+                .common
+                .real_values
+                .as_deref()
+                .is_some_and(Vec::is_empty)
+            || type_
+                .common
+                .with_components
+                .as_ref()
+                .is_some_and(|alternatives| {
+                    self.components_permit_none(alternatives, type_, module)
+                })
+        {
+            return Some((path.to_string(), location));
+        }
+
+        let module = self.context(type_, module);
+
+        match &type_.body {
+            Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => {
+                members_with_place(items)
+                    .into_iter()
+                    .find_map(|(member, _)| {
+                        self.empty_constraint(
+                            &member.type_,
+                            module,
+                            &format!("{path}.{}", member.name),
+                            member.location.or(location),
+                        )
+                    })
+            }
+            Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
+                self.empty_constraint(element, module, &format!("{path}[]"), location)
+            }
+            _ => None,
+        }
     }
 
-    match &type_.body {
-        Body::Sequence(items) | Body::Set(items) | Body::Choice(items) => members_with_place(items)
-            .into_iter()
-            .find_map(|(member, _)| {
-                empty_constraint(
-                    &member.type_,
-                    &format!("{path}.{}", member.name),
-                    member.location.or(location),
-                )
-            }),
-        Body::SequenceOf(element, _) | Body::SetOf(element, _) => {
-            empty_constraint(element, &format!("{path}[]"), location)
+    /// If the alternatives of a WITH COMPONENTS of `type_` permit no value,
+    /// as `empty_constraint()` tells. One that is extensible permits
+    /// values that are not in its root, and a component that may be absent
+    /// may be absent from a value: neither of them is one of no value.
+    fn components_permit_none(&self, alternatives: &[Value], type_: &Type, module: usize) -> bool {
+        if alternatives.contains(&Value::ExtensionMarker) {
+            return false;
         }
-        _ => None,
+
+        let (resolved, module) = self.resolve_type_and_module(type_, self.context(type_, module));
+        let (items, choice) = match &resolved.body {
+            Body::Sequence(items) | Body::Set(items) => (items, false),
+            Body::Choice(items) => (items, true),
+            _ => return false,
+        };
+        let members = members_with_place(items);
+        let mut roots = alternatives
+            .iter()
+            .filter_map(|alternative| match alternative {
+                Value::List(components) => Some(components),
+                _ => None,
+            })
+            .peekable();
+
+        roots.peek().is_some()
+            && roots.all(|components| {
+                components.iter().any(|component| {
+                    let Value::Component(component) = component else {
+                        return false;
+                    };
+                    let Some((member, addition)) = members
+                        .iter()
+                        .find(|(member, _)| member.name == component.name)
+                    else {
+                        return false;
+                    };
+                    // An alternative of a CHOICE is present if each other
+                    // one is absent.
+                    let others_absent = || {
+                        members.iter().all(|(other, _)| {
+                            other.name == member.name
+                                || components.iter().any(|named| {
+                                    matches!(named, Value::Component(named)
+                                        if named.name == other.name
+                                            && named.presence.as_deref() == Some("ABSENT"))
+                                })
+                        })
+                    };
+                    let present = match component.presence.as_deref() {
+                        Some(presence) => presence == "PRESENT",
+                        None if choice => others_absent(),
+                        None => !addition && !member.optional && member.default.is_none(),
+                    };
+                    let constraint = &component.constraint;
+
+                    present
+                        && (empty(&constraint.size)
+                            || empty(&constraint.restricted_to)
+                            || empty(&constraint.single_values)
+                            || constraint
+                                .with_components
+                                .as_ref()
+                                .is_some_and(|alternatives| {
+                                    self.components_permit_none(alternatives, &member.type_, module)
+                                }))
+                })
+            })
     }
 }
 
@@ -496,11 +596,14 @@ impl Compiler {
     /// not extensible, as an extensible one permits values that are not
     /// in its root. The runtimes would take it for no constraint.
     pub(super) fn check_constraints(&self) -> CompileResult<()> {
-        for module in &self.modules {
+        for (m, module) in self.modules.iter().enumerate() {
             for assignment in &module.types {
-                let Some((path, location)) =
-                    empty_constraint(&assignment.type_, &assignment.name, assignment.location)
-                else {
+                let Some((path, location)) = self.empty_constraint(
+                    &assignment.type_,
+                    m,
+                    &assignment.name,
+                    assignment.location,
+                ) else {
                     continue;
                 };
                 let what = match path == assignment.name {
@@ -514,11 +617,12 @@ impl Compiler {
 
         // The types of the fields of object classes, which are written as
         // those of types are, and which the types that use them take.
-        for module in &self.modules {
+        for (m, module) in self.modules.iter().enumerate() {
             for class in &module.object_classes {
                 for field in &class.fields {
-                    let Some((path, location)) = empty_constraint(
+                    let Some((path, location)) = self.empty_constraint(
                         &field.type_,
+                        m,
                         &format!("{}.{}", class.name, field.name),
                         field.location.or(class.location),
                     ) else {

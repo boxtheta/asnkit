@@ -99,7 +99,26 @@ fn folder() -> tempfile::TempDir {
 /// The text without its spaces and line breaks, to look for what is in
 /// it whatever the indentation.
 fn compact(text: &str) -> String {
-    text.chars().filter(|c| !c.is_whitespace()).collect()
+    // The white space between the tokens, and not that in a string, in
+    // quotes, which a backslash in it does not end.
+    let mut out = String::with_capacity(text.len());
+    let mut quoted = false;
+    let mut escaped = false;
+
+    for c in text.chars() {
+        if quoted {
+            out.push(c);
+            quoted = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+        } else if c == '"' {
+            out.push(c);
+            quoted = true;
+        } else if !c.is_whitespace() {
+            out.push(c);
+        }
+    }
+
+    out
 }
 
 #[test]
@@ -563,4 +582,482 @@ fn an_addition_is_there_with_those_before_it() {
     ] {
         assert!(xsd.contains(wanted), "{wanted} not in {xsd}");
     }
+}
+
+const STRINGS: &str = "Strings DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    Document ::= SEQUENCE {
+        format UTF8String (\"example.doc\"),
+        kind   UTF8String (\"a\" | \"b\"),
+        name   UTF8String (SIZE (1..8))
+    }
+    Kind ::= IA5String (\"b\" | \"a\")
+    v UTF8String ::= \"hi\"
+    ByName ::= UTF8String (v | \"x\")
+    Short ::= PrintableString ((\"a\" | \"bb\" | \"ccc\") ^ SIZE (1..2))
+    Except ::= VisibleString ((\"a\" | \"b\" | \"c\") EXCEPT \"b\")
+    Open ::= UTF8String (\"a\" | \"b\", ...)
+    Ref ::= Kind
+    Narrower ::= Kind (\"a\")
+    Holder ::= SEQUENCE { kind Kind, sized Kind (SIZE (1)) }
+END
+";
+
+/// What the command writes on standard output, and the warnings of the
+/// schema, without those of the compiler, which it succeeds with.
+fn schema_and_warnings(folder: &Path, args: &[&str]) -> (String, Vec<String>) {
+    let output = run(folder, &[&["schema", "--quiet"][..], args].concat());
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let warnings = String::from_utf8(output.stderr)
+        .unwrap()
+        .lines()
+        .map(|line| line.strip_prefix("warning: ").unwrap().to_string())
+        .filter(|line| !line.contains("which no runtime checks"))
+        .collect();
+
+    (String::from_utf8(output.stdout).unwrap(), warnings)
+}
+
+/// Single values of a restricted character string type, which no
+/// runtime checks, are told by the JSON Schema as `const` or `enum`,
+/// and by the XML Schema as `xs:enumeration`, with the size and the
+/// alphabet, unless the constraint is extensible.
+#[test]
+fn the_single_values_of_a_string() {
+    let folder = folder();
+    let path = folder.path();
+
+    fs::write(path.join("strings.asn"), STRINGS).unwrap();
+
+    let (text, warnings) = schema_and_warnings(path, &["--format", "json-schema", "strings.asn"]);
+    let json = compact(&text);
+
+    for wanted in [
+        // The example of the issue.
+        r##""format":{"type":"string","const":"example.doc"}"##,
+        r##""kind":{"type":"string","enum":["a","b"]}"##,
+        r##""name":{"type":"string","minLength":1,"maxLength":8}"##,
+        // In order, each once, and by reference.
+        r##""Kind":{"type":"string","pattern":"^[\\u0000-\\u007f]*$","enum":["a","b"]}"##,
+        r##""ByName":{"type":"string","enum":["hi","x"]}"##,
+        // Of the size, and not of the values taken away.
+        r##""Short":{"type":"string","minLength":1,"maxLength":2,"pattern":"^[A-Za-z0-9 '()+,\\-./:=?]*$","enum":["a","bb"]}"##,
+        r##""Except":{"type":"string","pattern":"^[ -~]*$","enum":["a","c"]}"##,
+        // An extensible constraint permits any other value.
+        r##""Open":{"type":"string"}"##,
+        // A reference to a type with them is that type, unless it has
+        // others.
+        r##""Ref":{"$ref":"#/$defs/Kind"}"##,
+        r##""Narrower":{"type":"string","pattern":"^[\\u0000-\\u007f]*$","const":"a"}"##,
+        r##""kind":{"$ref":"#/$defs/Kind"}"##,
+        r##""sized":{"type":"string","minLength":1,"maxLength":1,"pattern":"^[\\u0000-\\u007f]*$","enum":["a","b"]}"##,
+    ] {
+        assert!(json.contains(&compact(wanted)), "{wanted} not in {text}");
+    }
+
+    assert_eq!(warnings, Vec::<String>::new());
+
+    let (text, warnings) = schema_and_warnings(path, &["--format", "xsd", "strings.asn"]);
+
+    for wanted in [
+        "<xs:element name=\"format\">\n        <xs:simpleType>\n          <xs:restriction \
+         base=\"xs:string\">\n            <xs:enumeration value=\"example.doc\"/>\n",
+        "<xs:element name=\"kind\">\n        <xs:simpleType>\n          <xs:restriction \
+         base=\"xs:string\">\n            <xs:enumeration value=\"a\"/>\n            \
+         <xs:enumeration value=\"b\"/>\n",
+        // A string that may have control characters, but of values that
+        // have none, is text alone.
+        "<xs:simpleType name=\"Kind\">\n    <xs:restriction base=\"xs:string\">\n      \
+         <xs:enumeration value=\"a\"/>\n      <xs:enumeration value=\"b\"/>\n",
+        "<xs:simpleType name=\"Short\">\n    <xs:restriction base=\"xs:string\">\n      \
+         <xs:minLength value=\"1\"/>\n      <xs:maxLength value=\"2\"/>\n      <xs:pattern \
+         value=\"[A-Za-z0-9 '()+,\\-./:=?]*\"/>\n      <xs:enumeration value=\"a\"/>\n      \
+         <xs:enumeration value=\"bb\"/>\n",
+        "<xs:complexType mixed=\"true\" name=\"Open\">",
+    ] {
+        assert!(text.contains(wanted), "{wanted} not in {text}");
+    }
+
+    // What the XML Schema can not tell of a string that may have control
+    // characters, its size here, and what a DTD can not tell, is told.
+    assert_eq!(
+        warnings,
+        [
+            "Document.name: the XML Schema does not tell the SIZE of the string, as it may have \
+             control characters, which XER writes as elements (X.680 12.15.5), and its text is \
+             then not told."
+        ]
+    );
+
+    let (_, warnings) =
+        schema_and_warnings(path, &["--format", "dtd", "-t", "Document", "strings.asn"]);
+
+    // Once, as a DTD tells no constraint of any type.
+    assert_eq!(
+        warnings,
+        [DTD_TELLS_NO_CONSTRAINT.replace("{path}", "Document.format")]
+    );
+}
+
+/// What `asnkitcc schema` tells, once, of a DTD of types with constraints
+/// of their values, with the path of the first.
+const DTD_TELLS_NO_CONSTRAINT: &str = "The DTD tells no constraint of the values of the types, as it tells no text: not the \
+     ranges, the sizes, the permitted alphabets, the single values nor the values of a REAL, \
+     which the JSON Schema and the XML Schema tell as far as they can; the first it leaves out \
+     is of {path}.";
+
+/// A single value with a control character, which XER writes as an
+/// element (X.680 12.15.5), leaves the type mixed content, of which the
+/// XML Schema tells neither the values nor the size, which is told.
+#[test]
+fn single_values_with_a_control_character() {
+    let folder = folder();
+    let path = folder.path();
+
+    fs::write(
+        path.join("bel.asn"),
+        "Bel DEFINITIONS ::= BEGIN\n\
+         Bel ::= IA5String (\"a\" | \"b\u{7}\") (SIZE (1..2))\n\
+         Tab ::= IA5String (\"a\" | \"b\tc\")\n\
+         END\n",
+    )
+    .unwrap();
+
+    let (text, warnings) = schema_and_warnings(path, &["--format", "xsd", "bel.asn"]);
+
+    assert!(
+        text.contains("<xs:complexType mixed=\"true\" name=\"Bel\">"),
+        "{text}"
+    );
+    // A tab is no control character of XER.
+    assert!(
+        text.contains(
+            "<xs:simpleType name=\"Tab\">\n    <xs:restriction base=\"xs:string\">\n      \
+             <xs:enumeration value=\"a\"/>\n      <xs:enumeration value=\"b&#x9;c\"/>\n"
+        ),
+        "{text}"
+    );
+    assert_eq!(
+        warnings,
+        [
+            "Bel: the XML Schema does not tell the SIZE and the single values of the string, as \
+             it may have control characters, which XER writes as elements (X.680 12.15.5), and \
+             its text is then not told."
+        ]
+    );
+
+    let (text, _) = schema_and_warnings(path, &["--format", "json-schema", "bel.asn"]);
+
+    assert!(
+        compact(&text).contains(r#""enum":["a","b\u0007"]"#),
+        "{text}"
+    );
+}
+
+const REALS: &str = "Reals DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    Range ::= REAL (0..10)
+    Open ::= REAL (0<..<10)
+    Positive ::= REAL (0<..MAX)
+    PositiveFinite ::= REAL (0<..<PLUS-INFINITY)
+    Finite ::= REAL (MIN<..<PLUS-INFINITY)
+    Negative ::= REAL (MIN..<0)
+    Union ::= REAL (-1.5..2.25 | 7 | 20..30)
+    Extensible ::= REAL (0..10, ...)
+    Infinity ::= REAL (PLUS-INFINITY)
+    MinusZero ::= REAL (-0)
+    Except ::= REAL (0..10 EXCEPT 5)
+    Serial ::= REAL (0..10) (5..20)
+    Narrower ::= Range (1..3)
+    Large ::= REAL (1e300 | 5e-324 | 0.1)
+    Parts ::= REAL (WITH COMPONENTS { mantissa (1..5), base (2), exponent (0..3) })
+    Measure ::= SEQUENCE { r REAL (0..10), f Parts OPTIONAL }
+END
+";
+
+/// The values of a REAL, which no runtime checks, are told by the JSON
+/// Schema as the bounds of its numbers and its special values, in the
+/// order of X.680 51.4.2 NOTE, in which minus zero is less than plus zero
+/// and NOT-A-NUMBER is the greatest, and by the XML Schema as which of
+/// the elements of the special values it has. What they may have that
+/// the REAL does not is told.
+#[test]
+fn the_values_of_a_real() {
+    let folder = folder();
+    let path = folder.path();
+
+    fs::write(path.join("reals.asn"), REALS).unwrap();
+
+    let (text, warnings) = schema_and_warnings(path, &["--format", "json-schema", "reals.asn"]);
+    let json = compact(&text);
+
+    for wanted in [
+        // Plus zero, and not minus zero, which is less (51.4.2 NOTE).
+        r##""Range":{"type":"number","minimum":0,"maximum":10}"##,
+        r##""Open":{"type":"number","exclusiveMinimum":0,"exclusiveMaximum":10}"##,
+        // MAX is NOT-A-NUMBER, which exceeds PLUS-INFINITY.
+        r##""Positive":{"anyOf":[{"type":"number","exclusiveMinimum":0},{"enum":["INF","NaN"]}]}"##,
+        r##""PositiveFinite":{"type":"number","exclusiveMinimum":0}"##,
+        r##""Finite":{"anyOf":[{"type":"number"},{"const":"-0"}]}"##,
+        // Minus zero is less than plus zero.
+        r##""Negative":{"anyOf":[{"type":"number","exclusiveMaximum":0},{"enum":["-0","-INF"]}]}"##,
+        // Of which -1.5..2.25 has minus zero.
+        r##""Union":{"anyOf":[{"type":"number","minimum":-1.5,"maximum":2.25},{"type":"number","minimum":7,"maximum":7},{"type":"number","minimum":20,"maximum":30},{"const":"-0"}]}"##,
+        r##""Extensible":{"anyOf":[{"type":"number"},{"enum":["-0","INF","-INF","NaN"]}]}"##,
+        r##""Infinity":{"const":"INF"}"##,
+        r##""MinusZero":{"const":"-0"}"##,
+        // 5 is of base 10, and that of base 2 is not left out (X.680
+        // 21.3, 21.8), which is told.
+        r##""Except":{"type":"number","minimum":0,"maximum":10}"##,
+        r##""Serial":{"type":"number","minimum":5,"maximum":10}"##,
+        r##""Narrower":{"type":"number","minimum":1,"maximum":3}"##,
+        r##""Large":{"anyOf":[{"type":"number","minimum":5e-324,"maximum":5e-324},{"type":"number","minimum":0.1,"maximum":0.1},{"type":"number","minimum":1e300,"maximum":1e300}]}"##,
+        // Of a WITH COMPONENTS, the numbers but the zeros (X.680 21.5
+        // NOTE 2), which is told.
+        r##""Parts":{"anyOf":[{"type":"number","exclusiveMaximum":0},{"type":"number","exclusiveMinimum":0}]}"##,
+        r##""r":{"type":"number","minimum":0,"maximum":10}"##,
+    ] {
+        assert!(json.contains(&compact(wanted)), "{wanted} not in {text}");
+    }
+
+    assert_eq!(warnings, [inexact("Except"), inexact("Parts")]);
+
+    let (text, warnings) = schema_and_warnings(
+        path,
+        &[
+            "--format",
+            "xsd",
+            "-t",
+            "Measure",
+            "-t",
+            "Infinity",
+            "-t",
+            "Finite",
+            "-t",
+            "Except",
+            "reals.asn",
+        ],
+    );
+
+    for wanted in [
+        // No special value: text alone.
+        "<xs:element name=\"r\">\n        <xs:complexType mixed=\"true\"/>\n",
+        "<xs:complexType mixed=\"true\" name=\"Infinity\">\n    <xs:choice minOccurs=\"0\">\n      \
+         <xs:element name=\"PLUS-INFINITY\" type=\"_Empty\"/>\n    </xs:choice>\n",
+        "<xs:complexType mixed=\"true\" name=\"Finite\"/>",
+    ] {
+        assert!(text.contains(wanted), "{wanted} not in {text}");
+    }
+
+    let numbers = |path: &str| {
+        format!(
+            "{path}: the XML Schema does not tell which numbers the REAL permits, as XER writes \
+             its special values as elements (X.680 21.6), and its text, in mixed content, is \
+             then not told."
+        )
+    };
+
+    // Once each, and not of `Finite`, which has every number. Of none
+    // that it may permit special values the REAL does not, as none has
+    // any.
+    assert_eq!(
+        warnings,
+        [
+            numbers("Measure.r"),
+            numbers("Infinity"),
+            numbers("Except"),
+            numbers("Parts"),
+        ]
+    );
+
+    // Once of all the types.
+    let (_, warnings) =
+        schema_and_warnings(path, &["--format", "dtd", "-t", "Measure", "reals.asn"]);
+
+    assert_eq!(
+        warnings,
+        [DTD_TELLS_NO_CONSTRAINT.replace("{path}", "Measure.r")]
+    );
+}
+
+/// What `asnkitcc schema` tells of a REAL of which the JSON Schema may
+/// have more values than the REAL.
+fn inexact(path: &str) -> String {
+    format!(
+        "{path}: the JSON Schema may permit values the REAL does not, of those the compiler \
+         could not tell apart: a value it does not read, a WITH COMPONENTS, of which it has \
+         only that the REAL is a number but zero (X.680 21.5 NOTE 2), a number left out with \
+         EXCEPT, which leaves in the same number of the other base (X.680 21.3, 21.8), or a \
+         number written with more digits than the double it is held as, which is that of \
+         numbers near it too."
+    )
+}
+
+/// What is not known is never left out of the values: a user-defined
+/// constraint, and a value in braces, which the compiler does not read,
+/// and what an intersection with them has. And a number that is written
+/// with more precision than a double has is no error, as its range has
+/// the double.
+#[test]
+fn what_the_compiler_does_not_know_is_never_left_out() {
+    let folder = folder();
+    let path = folder.path();
+
+    fs::write(
+        path.join("unknown.asn"),
+        "Unknown DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    X ::= REAL (CONSTRAINED BY {})
+    Y ::= REAL (0..10 EXCEPT (5 ^ INCLUDES X))
+    Z ::= REAL (0..10 EXCEPT { mantissa 1, base 10, exponent 0 })
+    A ::= REAL (0.1<..<0.1000000000000000001)
+END
+",
+    )
+    .unwrap();
+
+    let (text, warnings) = schema_and_warnings(path, &["--format", "json-schema", "unknown.asn"]);
+    let json = compact(&text);
+
+    for wanted in [
+        r##""Y":{"type":"number","minimum":0,"maximum":10}"##,
+        r##""Z":{"type":"number","minimum":0,"maximum":10}"##,
+        r##""A":{"type":"number","minimum":0.1,"maximum":0.1}"##,
+    ] {
+        assert!(json.contains(&compact(wanted)), "{wanted} not in {text}");
+    }
+
+    // After that of the compiler, of the number it holds as a double.
+    assert!(warnings[0].contains("is held as 1e-1, the double of IEEE 754 nearest it"));
+    assert_eq!(warnings[1..], [inexact("Y"), inexact("Z"), inexact("A")]);
+}
+
+/// A specification of a version before 2.2, of 2.0.0-rc9 here, has the
+/// constraint of a REAL as it is written, and not its values, which a
+/// schema does not tell, and tells.
+#[test]
+fn the_values_of_a_real_of_an_earlier_version() {
+    let folder = folder();
+    let path = folder.path();
+    let old = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/files/reals_rc9.asni"
+    );
+
+    fs::copy(old, path.join("old.asni")).unwrap();
+    assert_eq!(fs::read(path.join("old.asni")).unwrap()[4..6], [2, 0]);
+
+    let (text, warnings) = schema_and_warnings(
+        path,
+        &["--format", "json-schema", "-t", "B", "-t", "E", "old.asni"],
+    );
+
+    assert!(
+        compact(&text).contains(&compact(
+            r##""B":{"anyOf":[{"type":"number"},{"enum":["-0","INF","-INF","NaN"]}]}"##
+        )),
+        "{text}"
+    );
+
+    let unknown = |path: &str| {
+        format!(
+            "{path}: the JSON Schema does not tell the values of the REAL, as the specification \
+             is of a version of .asni before 2.2, which does not have them; compile it again."
+        )
+    };
+
+    assert_eq!(warnings, [unknown("B"), unknown("E")]);
+}
+
+const DEFAULTS: &str = "Defaults DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    IMPORTS limit FROM Other;
+    Frame ::= SEQUENCE { at INTEGER, label UTF8String OPTIONAL }
+    JsonMember ::= SEQUENCE { key UTF8String, value UTF8String }
+    JsonObject ::= SEQUENCE OF JsonMember
+    Colour ::= ENUMERATED { red, green, blue }
+    Positive ::= REAL (0<..<PLUS-INFINITY)
+    Point ::= SEQUENCE { x INTEGER, y INTEGER DEFAULT 0 }
+    Shape ::= CHOICE { circle INTEGER, square Point }
+    Doc ::= SEQUENCE {
+        frames SEQUENCE OF Frame DEFAULT {},
+        meta JsonObject DEFAULT {},
+        title UTF8String DEFAULT \"\",
+        multiple BOOLEAN DEFAULT FALSE,
+        shown BOOLEAN DEFAULT TRUE,
+        count INTEGER (0..100) DEFAULT 7,
+        colour Colour DEFAULT green,
+        weight Positive DEFAULT 1.5,
+        zero REAL DEFAULT -0,
+        infinite REAL DEFAULT PLUS-INFINITY,
+        nothing NULL DEFAULT NULL,
+        flags BIT STRING DEFAULT '101'B,
+        byte BIT STRING (SIZE (8)) DEFAULT 'A5'H,
+        data OCTET STRING DEFAULT 'CAFE'H,
+        origin Point DEFAULT { x 1 },
+        shape Shape DEFAULT circle : 3,
+        ids SET OF INTEGER DEFAULT { 3, 1, 2 },
+        unknown INTEGER DEFAULT limit
+    }
+END
+";
+
+/// The default of a member is in the JSON Schema as its JER, which is a
+/// value of the schema of the member, as the annotation `default`, which
+/// changes nothing of what is valid. One the runtimes do not know is
+/// told. An XML Schema has none.
+#[test]
+fn the_defaults_of_the_members() {
+    let folder = folder();
+    let path = folder.path();
+
+    fs::write(path.join("defaults.asn"), DEFAULTS).unwrap();
+
+    let (text, warnings) = schema_and_warnings(path, &["--format", "json-schema", "defaults.asn"]);
+    let json = compact(&text);
+
+    for wanted in [
+        r##""y":{"type":"integer","default":0}"##,
+        r##""frames":{"type":"array","items":{"$ref":"#/$defs/Frame"},"default":[]}"##,
+        r##""meta":{"$ref":"#/$defs/JsonObject","default":[]}"##,
+        r##""title":{"type":"string","default":""}"##,
+        r##""multiple":{"type":"boolean","default":false}"##,
+        r##""shown":{"type":"boolean","default":true}"##,
+        r##""count":{"type":"integer","minimum":0,"maximum":100,"default":7}"##,
+        r##""colour":{"$ref":"#/$defs/Colour","default":"green"}"##,
+        r##""weight":{"$ref":"#/$defs/Positive","default":1.5}"##,
+        r##""default":"-0""##,
+        r##""default":"INF""##,
+        r##""nothing":{"type":"null","default":null}"##,
+        r##""default":{"value":"A0","length":3}"##,
+        r##""pattern":"^(?:[0-9A-Fa-f]{2}){1}$","default":"A5""##,
+        r##""default":"CAFE""##,
+        r##""origin":{"$ref":"#/$defs/Point","default":{"x":1,"y":0}}"##,
+        r##""shape":{"$ref":"#/$defs/Shape","default":{"circle":3}}"##,
+        r##""default":[3,1,2]"##,
+        r##""unknown":{"type":"integer"}"##,
+        // A member with a default may still be left out.
+        r##""required":["x"]"##,
+    ] {
+        assert!(json.contains(&compact(wanted)), "{wanted} not in {text}");
+    }
+
+    assert_eq!(
+        warnings,
+        [
+            "Doc.unknown: the JSON Schema does not have the default of the member, as the \
+             runtimes do not know its value."
+        ]
+    );
+
+    // The same, byte for byte, each time.
+    let (again, _) = schema_and_warnings(path, &["--format", "json-schema", "defaults.asn"]);
+
+    assert_eq!(again, text);
+
+    let (text, _) = schema_and_warnings(path, &["--format", "xsd", "defaults.asn"]);
+
+    assert!(!text.contains("default="), "{text}");
 }

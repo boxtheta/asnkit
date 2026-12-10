@@ -24,13 +24,18 @@ const TAG_POSITIVE_BIGNUM: u64 = 2;
 const TAG_NEGATIVE_BIGNUM: u64 = 3;
 
 /// The version of an `.asni` file, of its header and its nodes. A file is
-/// written with the lowest minor version that has all its nodes hold: 1 if
-/// a `NamedValue` has a `type`, which 2.0 does not have, and 0 otherwise.
-const ASNI_VERSION: (u8, u8) = (2, 1);
+/// written with the lowest minor version that has all its nodes hold (see
+/// `minor_version()`).
+const ASNI_VERSION: (u8, u8) = (2, 2);
 
 /// The kind of a `NamedValue`, of which the third field, `type`, is that of
 /// version 2.1.
 const NAMED_VALUE: u64 = 29;
+/// The field of the types and of the constraints of components and
+/// elements that version 2.2 added.
+const SINGLE_VALUES: &str = "single_values";
+/// The field of the types that version 2.2 added too.
+const REAL_VALUES: &str = "real_values";
 /// The version of an `.asnst` file, of its map and its nodes.
 const ASNST_VERSION: (u8, u8) = (1, 2);
 /// Where the metadata of an `.asni` file begins: after the magic, the
@@ -219,11 +224,7 @@ fn encode_metadata(metadata: &Metadata, out: &mut Vec<u8>) {
 pub fn write_asni(metadata: &Metadata, nodes: &Json) -> Vec<u8> {
     let mut out = b"ASNI".to_vec();
     out.push(ASNI_VERSION.0);
-    out.push(if has_typed_value(nodes) {
-        ASNI_VERSION.1
-    } else {
-        0
-    });
+    out.push(minor_version(nodes));
     // The CRC-32, once the rest is written.
     out.extend_from_slice(&[0; 4]);
     encode_metadata(metadata, &mut out);
@@ -235,14 +236,36 @@ pub fn write_asni(metadata: &Metadata, nodes: &Json) -> Vec<u8> {
     out
 }
 
-/// Whether nodes in the compact form have a `NamedValue` with a `type`.
-fn has_typed_value(nodes: &Json) -> bool {
+/// The lowest minor version that has all that nodes in the compact form
+/// hold: 2 if a type or the constraint of a component or of elements has
+/// `single_values`, or a type `real_values`, which 2.1 does not have, 1
+/// if a `NamedValue` has a `type`, which 2.0 does not have, and 0
+/// otherwise.
+fn minor_version(nodes: &Json) -> u8 {
+    let single_values = crate::compact::places_of_field(SINGLE_VALUES);
+    let real_values = crate::compact::places_of_field(REAL_VALUES);
+    let mut minor = 0;
     let mut pending = vec![nodes];
 
     while let Some(node) = pending.pop() {
         if let Json::Array(items) = node {
-            if items.len() > 3 && items[0].as_u64() == Some(NAMED_VALUE) && !items[3].is_null() {
-                return true;
+            // A list starts with 0, which no kind of node has.
+            let kind = items
+                .first()
+                .and_then(Json::as_u64)
+                .filter(|kind| *kind != 0);
+            let has = |at: usize| items.get(at).is_some_and(|field| !field.is_null());
+
+            if let Some(kind) = kind {
+                if single_values.get(&kind).is_some_and(|at| has(*at))
+                    || real_values.get(&kind).is_some_and(|at| has(*at))
+                {
+                    return ASNI_VERSION.1;
+                }
+
+                if kind == NAMED_VALUE && has(3) {
+                    minor = 1;
+                }
             }
 
             pending.extend(items);
@@ -251,7 +274,7 @@ fn has_typed_value(nodes: &Json) -> bool {
         }
     }
 
-    false
+    minor
 }
 
 /// The contents of an `.asnst` file.

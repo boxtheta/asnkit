@@ -496,6 +496,13 @@ pub struct Common {
     /// specification has what the compiler made of them in the fields
     /// above.
     pub constraints: Option<Vec<Constraint>>,
+    /// The single values a restricted character string type is
+    /// constrained to, of a compiled specification (version 2.2).
+    pub single_values: Option<Vec<Value>>,
+    /// The values a REAL may have, as the compiler works them out, of a
+    /// compiled specification (version 2.2), for the schemas. Boxed, as
+    /// few types have them and every type has the field.
+    pub real_values: Option<Box<Vec<Value>>>,
 }
 
 impl Common {
@@ -542,6 +549,16 @@ impl Common {
                 opt_list(&self.actual_parameters, Value::to_tree),
             ),
             ("module_name", opt_text(&self.module_name)),
+            (
+                "single_values",
+                opt_list(&self.single_values, Value::to_tree),
+            ),
+            (
+                "real_values",
+                self.real_values
+                    .as_ref()
+                    .and_then(|values| list(values, Value::to_tree)),
+            ),
         ]
     }
 }
@@ -771,6 +788,9 @@ pub struct ElementConstraint {
     pub with_components: Option<Vec<Value>>,
     pub with_component: Option<Vec<Value>>,
     pub containing: Option<Box<Type>>,
+    /// The single values of a restricted character string type, as
+    /// `Common::single_values`.
+    pub single_values: Option<Vec<Value>>,
 }
 
 impl ElementConstraint {
@@ -794,6 +814,10 @@ impl ElementConstraint {
                 opt_list(&self.with_component, Value::to_tree),
             ),
             ("containing", self.containing.as_ref().map(|t| t.to_tree())),
+            (
+                "single_values",
+                opt_list(&self.single_values, Value::to_tree),
+            ),
         ]
     }
 
