@@ -8,8 +8,12 @@
 //! The reading is done by `quick-xml`, a reader that takes one event at
 //! a time. A document type declaration is refused, so there are no
 //! entities to grow and none that are fetched, and how deep elements
-//! are and how many events there are is limited. Attributes and
-//! namespaces are dropped: a name is the local name of the element.
+//! are and how many events there are is limited. BASIC-XER has no
+//! attributes, namespaces, comments, processing instructions or CDATA
+//! sections, and no XML declaration but one (X.693 8.1.2, 8.2.1, 8.3.1),
+//! so each is an error, but to a lenient reader, which leaves them out,
+//! takes the local name of an element as its name and any declaration
+//! of XML 1.0 in UTF-8.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -125,15 +129,81 @@ fn is_name(name: &str) -> bool {
     }
 }
 
-/// Reads the document in `text`.
+/// The XML declaration of XER (X.693 8.2.1, 8.2.2).
+pub(crate) const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>";
+
+fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n')
+}
+
+/// The value of the pseudo-attribute `name` of an XML declaration, if it
+/// has it.
+fn pseudo_attribute<'t>(declaration: &'t str, name: &str) -> Option<&'t str> {
+    let at = declaration.find(name)?;
+    let rest = declaration[at + name.len()..].trim_start_matches(is_space);
+    let rest = rest.strip_prefix('=')?.trim_start_matches(is_space);
+    let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let rest = &rest[1..];
+
+    rest.find(quote).map(|end| &rest[..end])
+}
+
+/// What comes before the document element (X.693 8.2): nothing, or the
+/// declaration of XER and white-space, or if `lenient`, a byte order
+/// mark, white-space, and any declaration of XML 1.0 in UTF-8. Another
+/// version or encoding would be read as another text, and is an error
+/// even then. Returns the text after the byte order mark.
+pub(crate) fn prolog(text: &str, lenient: bool) -> Result<&str> {
+    let text = match text.strip_prefix('\u{feff}') {
+        Some(_) if !lenient => return Err(Error::decode("XER has no byte order mark.", 0)),
+        Some(rest) => rest,
+        None => text,
+    };
+    let declared = text
+        .strip_prefix("<?xml")
+        .is_some_and(|rest| rest.starts_with(is_space) || rest.starts_with("?>"));
+
+    if declared {
+        let declaration = &text[..text.find("?>").map_or(text.len(), |end| end + 2)];
+
+        if pseudo_attribute(declaration, "version") != Some("1.0") {
+            return Err(Error::decode("The document is not of XML 1.0.", 0));
+        }
+
+        if pseudo_attribute(declaration, "encoding")
+            .is_some_and(|encoding| !encoding.eq_ignore_ascii_case("UTF-8"))
+        {
+            return Err(Error::decode("The document is not in UTF-8.", 0));
+        }
+
+        if !lenient && !text.starts_with(DECLARATION) {
+            return Err(Error::decode(
+                "The XML declaration of XER is <?xml version=\"1.0\" encoding=\"UTF-8\"?>.",
+                0,
+            ));
+        }
+    } else if !lenient && text.starts_with(is_space) {
+        return Err(Error::decode(
+            "XER has white-space before the document element only after the XML declaration.",
+            0,
+        ));
+    }
+
+    Ok(text)
+}
+
+/// Reads the document in `text`, leaving out attributes, namespaces,
+/// comments, processing instructions, CDATA sections and a declaration
+/// that is not that of XER if `lenient`, which are errors otherwise.
 ///
 /// The reader of `quick-xml` takes one event at a time and builds
 /// nothing, so how deep elements are is held here, and a document type
 /// declaration, which can define entities, is refused. Only the five
 /// entities XML has and the references of characters are taken out.
-pub(crate) fn parse(text: &str) -> Result<Element> {
+pub(crate) fn parse(text: &str, lenient: bool) -> Result<Element> {
     use quick_xml::events::Event;
 
+    let text = prolog(text, lenient)?;
     let mut reader = quick_xml::Reader::from_str(text);
     let mut stack: Vec<Element> = Vec::new();
     let mut root = None;
@@ -184,9 +254,18 @@ pub(crate) fn parse(text: &str) -> Result<Element> {
                     return bad();
                 }
 
-                // The attributes are dropped, but they have to be well formed.
+                // The attributes have to be well formed, even to be left out.
                 for attribute in start.attributes() {
                     attribute.or_else(|_| bad())?;
+                }
+
+                // A namespace is declared with an attribute.
+                if !lenient && start.attributes().next().is_some() {
+                    return Err(Error::decode("XER has no attributes.", 0));
+                }
+
+                if !lenient && start.name().as_ref().contains(':') {
+                    return Err(Error::decode("XER has no namespaces.", 0));
                 }
 
                 let element = Element {
@@ -222,6 +301,10 @@ pub(crate) fn parse(text: &str) -> Result<Element> {
                     return bad();
                 }
 
+                if !lenient {
+                    return Err(Error::decode("XER has no CDATA sections.", 0));
+                }
+
                 add(&mut stack, &data.xml10_content())?;
             }
             Event::GeneralRef(name) => {
@@ -229,8 +312,24 @@ pub(crate) fn parse(text: &str) -> Result<Element> {
 
                 add(&mut stack, reference(&name)?.encode_utf8(&mut buffer))?;
             }
-            Event::DocType(_) => return bad(),
-            Event::Decl(_) | Event::PI(_) | Event::Comment(_) => {}
+            // It can define entities, which are made as large as they say
+            // and read from where they say.
+            Event::DocType(_) => {
+                return Err(Error::decode(
+                    "A document type declaration is not supported.",
+                    0,
+                ));
+            }
+            Event::Comment(_) if !lenient => {
+                return Err(Error::decode("XER has no comments.", 0));
+            }
+            Event::PI(_) if !lenient => {
+                return Err(Error::decode("XER has no processing instructions.", 0));
+            }
+            // The declaration is only at the start, where it is looked at.
+            Event::Decl(_) if events == 1 => {}
+            Event::Decl(_) => return bad(),
+            Event::PI(_) | Event::Comment(_) => {}
             Event::Eof => break,
         }
     }
@@ -336,8 +435,10 @@ mod tests {
 
     #[test]
     fn reads_xml() {
+        // A lenient reader leaves out what XER does not have.
+        let parse = |text| parse(text, true);
         let root = parse(
-            "<?xml version=\"1.0\"?>\n<!-- c --><a x='1' y=\"&lt;\">t&amp;&#65;&#x42;<![CDATA[<c>]]><b/><c>\r\nz</c>tail</a>\n",
+            "\u{feff}<?xml version=\"1.0\"?>\n<!-- c --><a x='1' y=\"&lt;\">t&amp;&#65;&#x42;<![CDATA[<c>]]><b/><c>\r\nz</c>tail</a>\n",
         )
         .unwrap();
 
@@ -382,11 +483,77 @@ mod tests {
             "text<a/>",
             "<a>\u{1}</a>",
             "</a>",
+            "<a/><?xml version=\"1.0\"?>",
+            "<?xml version=\"1.1\"?><a/>",
+            "<?xml version='1.0' encoding='ISO-8859-1'?><a/>",
+            "<?xml encoding='UTF-8'?><a/>",
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
 
         assert!(parse(&"<a>".repeat(MAX_DEPTH + 2)).is_err());
+    }
+
+    /// BASIC-XER has no attributes, namespaces, comments or processing
+    /// instructions (X.693 8.1.2, 8.3.1).
+    #[test]
+    fn what_xer_does_not_have_is_an_error() {
+        for (text, what) in [
+            ("<a x='1'/>", "XER has no attributes."),
+            ("<a xmlns='urn:x'/>", "XER has no attributes."),
+            ("<n:a/>", "XER has no namespaces."),
+            ("<a><!-- c --></a>", "XER has no comments."),
+            ("<a/><!-- c -->", "XER has no comments."),
+            ("<?pi?><a/>", "XER has no processing instructions."),
+            ("<a><![CDATA[x]]></a>", "XER has no CDATA sections."),
+            ("\u{feff}<a/>", "XER has no byte order mark."),
+            (
+                " <a/>",
+                "XER has white-space before the document element only after the XML declaration.",
+            ),
+            (
+                "<?xml version=\"1.0\"?><a/>",
+                "The XML declaration of XER is <?xml version=\"1.0\" encoding=\"UTF-8\"?>.",
+            ),
+            (
+                "<?xml version='1.0' encoding='UTF-8'?><a/>",
+                "The XML declaration of XER is <?xml version=\"1.0\" encoding=\"UTF-8\"?>.",
+            ),
+            (
+                "<?xml  version=\"1.0\" encoding=\"UTF-8\"?><a/>",
+                "The XML declaration of XER is <?xml version=\"1.0\" encoding=\"UTF-8\"?>.",
+            ),
+            (
+                "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?><a/>",
+                "The XML declaration of XER is <?xml version=\"1.0\" encoding=\"UTF-8\"?>.",
+            ),
+        ] {
+            assert_eq!(parse(text, false), Err(Error::decode(what, 0)), "{text}");
+            assert!(parse(text, true).is_ok(), "{text}");
+        }
+
+        for text in [
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<a> <b/> </a>",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><a/>\n",
+            "<a>&lt;![CDATA[x]]&gt;</a>",
+        ] {
+            assert!(parse(text, false).is_ok(), "{text}");
+        }
+
+        // Read as UTF-8, another version or encoding would be other text.
+        for (text, what) in [
+            (
+                "<?xml version=\"1.1\"?><a/>",
+                "The document is not of XML 1.0.",
+            ),
+            (
+                "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a/>",
+                "The document is not in UTF-8.",
+            ),
+        ] {
+            assert_eq!(parse(text, false), Err(Error::decode(what, 0)), "{text}");
+            assert_eq!(parse(text, true), Err(Error::decode(what, 0)), "{text}");
+        }
     }
 
     #[test]

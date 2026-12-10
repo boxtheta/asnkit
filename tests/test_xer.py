@@ -6,12 +6,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 
+import json
 import math
+import os
 import unittest
 
 import asnkitrt
 from .utils import BaseTest
 from tests import compiled as fixtures
+from tests.vectors.values import to_json
 import sys
 from asnkitrt.codecs import utc_time_to_datetime as ut2dt
 from asnkitrt.codecs import generalized_time_to_datetime as gt2dt
@@ -177,9 +180,7 @@ class XerTest(BaseTest):
         with self.assertRaises(fixtures.DecodeError) as cm:
             foo.decode("A", b"<A></A>")
 
-        self.assertEqual(
-            str(cm.exception), "A: Expected an OBJECT IDENTIFIER, but got ''."
-        )
+        self.assertEqual(str(cm.exception), "A: Expected an OBJECT IDENTIFIER.")
 
     def test_external(self):
         foo = fixtures.compile_string(
@@ -235,26 +236,21 @@ class XerTest(BaseTest):
         with self.assertRaises(fixtures.DecodeError) as cm:
             foo.decode("A", b"<A><bar /></A>")
 
-        self.assertEqual(
-            str(cm.exception),
-            "A: Expected enumeration value 'r' or 't', but got 'bar'.",
-        )
+        self.assertEqual(str(cm.exception), "A: Expected an enumeration value.")
 
         # Encode of error.
         with self.assertRaises(fixtures.EncodeError) as cm:
             foo.encode("B", ["foo"])
 
         self.assertEqual(
-            str(cm.exception), "B: Expected enumeration value 'a', but got 'foo'."
+            str(cm.exception), "B[0]: Expected enumeration value 'a', but got 'foo'."
         )
 
         # Decode of error.
         with self.assertRaises(fixtures.DecodeError) as cm:
             foo.decode("B", b"<B><bar /></B>")
 
-        self.assertEqual(
-            str(cm.exception), "B: Expected enumeration value 'a', but got 'bar'."
-        )
+        self.assertEqual(str(cm.exception), "B[0]: Expected an enumeration value.")
 
     def test_sequence(self):
         foo = fixtures.compile_string(
@@ -371,7 +367,7 @@ class XerTest(BaseTest):
             foo.decode("A", b"<A><d><true /></d></A>")
 
         self.assertEqual(
-            str(cm.exception), "A: Expected choice 'a', 'b' or 'c', but got 'd'."
+            str(cm.exception), "A: Expected a name of an alternative of the CHOICE."
         )
 
         # Encode of error.
@@ -384,10 +380,11 @@ class XerTest(BaseTest):
 
         # Decode of error.
         with self.assertRaises(fixtures.DecodeError) as cm:
-            foo.decode("B", b"<A><d><true /></d></A>")
+            foo.decode("B", b"<B><d><true /></d></B>")
 
         self.assertEqual(
-            str(cm.exception), "B: Expected choice 'a', 'b' or 'c', but got 'd'."
+            str(cm.exception),
+            "B[0]: Expected a name of an alternative of the CHOICE.",
         )
 
     def test_utf8_string(self):
@@ -1155,6 +1152,129 @@ class XerTest(BaseTest):
 
         with self.assertRaises(NotImplementedError):
             foo.encode("T", {"id": 1, "value": b"\x05"})
+
+
+FILES = os.path.join(os.path.dirname(__file__), "files")
+
+
+def read_file(name):
+    with open(os.path.join(FILES, name), "rb") as fin:
+        return fin.read()
+
+
+def load_xer_decoding(lenient=False):
+    return asnkitrt.runtime.load(read_file("xer_decoding.asni"), "xer", lenient=lenient)
+
+
+class XerDecodingTest(unittest.TestCase):
+    """What a decoder makes of XML given as the types of
+    tests/files/xer_decoding.asn, and what it rejects, as
+    tests/files/xer_decoding.json says, worked out of X.693 and X.680.
+
+    """
+
+    maxDiff = None
+    CASES = json.loads(read_file("xer_decoding.json"))
+
+    def test_the_file_is_what_the_compiler_makes(self):
+        compiled = asnkitrt.syntax.from_asni(
+            fixtures.compile_files_to_asni("tests/files/xer_decoding.asn")
+        )
+
+        self.assertEqual(
+            asnkitrt.syntax.from_asni(read_file("xer_decoding.asni")).modules,
+            compiled.modules,
+        )
+
+    def test_decodes(self):
+        specs = {False: load_xer_decoding(), True: load_xer_decoding(lenient=True)}
+
+        for case in self.CASES["decodes"]:
+            with self.subTest(type=case["type"], xer=case["xer"]):
+                spec = specs[case.get("lenient", False)]
+                decoded = spec.decode(case["type"], case["xer"].encode("utf-8"))
+
+                # 0.0 == -0.0 in Python, so the values are compared as
+                # they are written, with the sign of a zero.
+                self.assertEqual(to_json(decoded), case["value"])
+
+                if "reencoded" in case:
+                    self.assertEqual(
+                        spec.encode(case["type"], decoded),
+                        case["reencoded"].encode("utf-8"),
+                    )
+
+    def test_errors(self):
+        """Each error tells where it is and what is wrong."""
+
+        specs = {False: load_xer_decoding(), True: load_xer_decoding(lenient=True)}
+
+        for case in self.CASES["errors"]:
+            with self.subTest(type=case["type"], xer=case["xer"]):
+                spec = specs[case.get("lenient", False)]
+
+                with self.assertRaises(asnkitrt.DecodeError) as cm:
+                    spec.decode(case["type"], case["xer"].encode("utf-8"))
+
+                self.assertEqual(cm.exception.location_str, case["location"])
+                self.assertEqual(cm.exception.message, case["message"])
+
+    def test_messages_of_reals(self):
+        spec = load_xer_decoding()
+
+        for encoded, message in [
+            (
+                b"<R><r>1E400</r></R>",
+                "The number is too large for a REAL, a float of 64 bits here.",
+            ),
+            (
+                b"<R><r>1E-400</r></R>",
+                "The number is not 0 and too close to 0 for a REAL, a float "
+                "of 64 bits here.",
+            ),
+        ]:
+            with self.subTest(encoded=encoded):
+                with self.assertRaises(asnkitrt.DecodeError) as cm:
+                    spec.decode("R", encoded)
+
+                self.assertEqual(str(cm.exception), "R.r: " + message)
+
+    def test_a_real_is_written_as_it_was(self):
+        """The special values are empty elements (X.693 8.3.8), and the
+        digits those of `repr()`.
+
+        """
+
+        spec = load_xer_decoding()
+
+        for value, written in [
+            (float("inf"), b"<R><r><PLUS-INFINITY /></r></R>"),
+            (float("-inf"), b"<R><r><MINUS-INFINITY /></r></R>"),
+            (float("nan"), b"<R><r><NOT-A-NUMBER /></r></R>"),
+            (-0.0, b"<R><r>-0</r></R>"),
+            (0.0, b"<R><r>0</r></R>"),
+            (0.1, b"<R><r>0.1E0</r></R>"),
+            (40.0, b"<R><r>4.0E1</r></R>"),
+            (5e-324, b"<R><r>5.0E-324</r></R>"),
+            (1.5e16, b"<R><r>1.5E16</r></R>"),
+            (1e-7, b"<R><r>1.0E-7</r></R>"),
+            (1.7976931348623157e308, b"<R><r>1.7976931348623157E308</r></R>"),
+        ]:
+            with self.subTest(value=value):
+                self.assertEqual(spec.encode("R", {"r": value}), written)
+
+    def test_members_of_a_sequence_are_written_in_their_order(self):
+        """The additions before the root members after them (X.680
+        25.20).
+
+        """
+
+        spec = load_xer_decoding()
+
+        self.assertEqual(
+            spec.encode("M", {"a": 1, "b": 2, "c": 3}),
+            b"<M><a>1</a><b>2</b><c>3</c></M>",
+        )
 
 
 if __name__ == "__main__":

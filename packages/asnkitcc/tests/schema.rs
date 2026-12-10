@@ -498,3 +498,69 @@ fn the_comment_is_what_made_it_or_the_pragma_schema_comment() {
         "{text}"
     );
 }
+
+const UNITS: &str = "\
+Units DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    G ::= SEQUENCE { a INTEGER, ..., [[ b INTEGER, d BOOLEAN OPTIONAL ]], e INTEGER OPTIONAL, ..., c INTEGER }
+    H ::= SET { a INTEGER, ..., b INTEGER, e INTEGER OPTIONAL }
+    O ::= SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL, c INTEGER DEFAULT 1 }
+    LZ ::= SEQUENCE OF z NULL
+END
+";
+
+/// An addition that must be there is so only in a value that has it, an
+/// addition of its group or one after it (X.680 25.13, 25.15), and an
+/// item that is a NULL is named after its type (X.680 26.4, Table 5).
+#[test]
+fn an_addition_is_there_with_those_before_it() {
+    let folder = folder();
+
+    fs::write(folder.path().join("units.asn"), UNITS).unwrap();
+
+    let dtd = schema(folder.path(), &["--format", "dtd", "units.asn"]);
+
+    for wanted in [
+        "<!ELEMENT G (a, (b, d?, (e?)?)?, c)>\n",
+        "<!ELEMENT H (a, (b, (e?)?)?)>\n",
+        // Additions that may all be left out are as they were.
+        "<!ELEMENT O (a, b?, c?)>\n",
+        "<!ELEMENT LZ (NULL)*>\n",
+    ] {
+        assert!(dtd.contains(wanted), "{wanted} not in {dtd}");
+    }
+
+    let json = compact(&schema(
+        folder.path(),
+        &["--format", "json-schema", "units.asn"],
+    ));
+
+    for wanted in [
+        r#""required":["a","c"],"dependentRequired":{"d":["b"],"e":["b"]}"#,
+        r#""required":["a"],"dependentRequired":{"e":["b"]}"#,
+    ] {
+        assert!(json.contains(wanted), "{wanted} not in {json}");
+    }
+
+    assert_eq!(json.matches("dependentRequired").count(), 2, "{json}");
+
+    let xsd = compact(&schema(folder.path(), &["--format", "xsd", "units.asn"]));
+
+    for wanted in [
+        concat!(
+            r#"<xs:elementname="a"type="xs:integer"/><xs:sequenceminOccurs="0">"#,
+            r#"<xs:elementname="b"type="xs:integer"/>"#,
+        ),
+        concat!(
+            r#"<xs:sequenceminOccurs="0"><xs:elementname="e"type="xs:integer"minOccurs="0"/>"#,
+            r#"</xs:sequence></xs:sequence><xs:elementname="c"type="xs:integer"/>"#,
+        ),
+        // An `all` has elements only.
+        concat!(
+            r#"<xs:all><xs:elementname="a"type="xs:integer"/>"#,
+            r#"<xs:elementname="b"type="xs:integer"minOccurs="0"/>"#,
+        ),
+        r#"<xs:elementname="NULL"minOccurs="0"maxOccurs="unbounded">"#,
+    ] {
+        assert!(xsd.contains(wanted), "{wanted} not in {xsd}");
+    }
+}

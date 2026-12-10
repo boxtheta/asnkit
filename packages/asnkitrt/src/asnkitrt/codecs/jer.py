@@ -33,6 +33,9 @@ from . import (
     utc_time_to_datetime,
     reports_decode_errors,
     object_identifier_arcs,
+    in_items,
+    missing_members,
+    read_or,
 )
 from .compiler import clean_bit_string_value, enum_values_as_dict
 
@@ -52,6 +55,189 @@ def expect(data, type_, what):
         raise DecodeError("Expected a JSON {}.".format(what))
 
     return data
+
+
+class Twice(dict):
+    """A JSON object with a name given more than once, `name`, the first
+    one, with the last value of each name.
+
+    """
+
+    name = ""
+
+
+def json_object(pairs):
+    """A JSON object as `json.loads()` reads it, with what it would leave
+    out, a name given twice, told.
+
+    """
+
+    value = dict(pairs)
+
+    if len(value) == len(pairs):
+        return value
+
+    twice = Twice(value)
+    seen = set()
+
+    for name, _ in pairs:
+        if name in seen:
+            twice.name = name
+            break
+
+        seen.add(name)
+
+    return twice
+
+
+class Unheld:
+    """A number with a fraction or an exponent that a float does not hold:
+    one too large for it if `large`, else one that is not 0 and too close
+    to 0, which a float would make infinite or 0.
+
+    """
+
+    def __init__(self, large):
+        self.large = large
+
+
+def json_float(text):
+    value = float(text)
+
+    if math.isinf(value):
+        return Unheld(True)
+
+    # Of digits that are not all 0.
+    if value == 0 and any(
+        digit in "123456789" for digit in text.split("e")[0].split("E")[0]
+    ):
+        return Unheld(False)
+
+    return value
+
+
+def json_constant(name):
+    # NaN, Infinity and -Infinity are no JSON (ECMA-404 8), and JER writes
+    # them as strings (X.697 23.2).
+    raise DecodeError("Expected a JSON value.")
+
+
+# What a text that is not of a time is, as the other runtimes have it.
+TIME = "Expected a date or a time."
+
+# The most digits of a JSON integer, as the other runtimes take.
+MAX_DIGITS = 4300
+
+
+def json_int(text):
+    if len(text.lstrip("-")) > MAX_DIGITS:
+        raise DecodeError("A JSON integer with too many digits.")
+
+    return int(text)
+
+
+def json_loads(text):
+    return json.loads(
+        text,
+        object_pairs_hook=json_object,
+        parse_float=json_float,
+        parse_int=json_int,
+        parse_constant=json_constant,
+    )
+
+
+class Member(BaseType):
+    """A member of an object that is not one of its type, as a location
+    of an error, which tells its name.
+
+    """
+
+    def __init__(self, name):
+        super().__init__(name, "member")
+
+
+def member_error(message, name):
+    """A `DecodeError` at the member `name` of an object."""
+
+    error = DecodeError(message)
+    error.add_location(Member(name))
+
+    return error
+
+
+def members_of(data):
+    """The members of the JSON object `data`, which has each name once
+    (X.697 27.3.1, 31.3.1, 24.3).
+
+    """
+
+    expect(data, dict, "object")
+
+    if isinstance(data, Twice):
+        raise member_error("The name is given more than once in the object.", data.name)
+
+    return data
+
+
+TOO_LARGE_FOR_REAL = "The number is too large for a REAL, a float of 64 bits here."
+
+# A REAL given as an integer that a float of 64 bits does not hold.
+INTEGER_TOO_LARGE_FOR_REAL = "The integer is too large for a REAL."
+
+
+def additions_flattened(descriptors):
+    """The members of `descriptors`, with those of a group each."""
+
+    members = []
+
+    for descriptor in descriptors:
+        if isinstance(descriptor, list):
+            members.extend(additions_flattened(descriptor))
+        elif descriptor != EXTENSION_MARKER:
+            members.append(descriptor)
+
+    return members
+
+
+def addition_units(descriptors):
+    """The indexes in the members of `descriptors`, with those of a group
+    each, of each addition after the extension marker: one of a member,
+    those of its members of a group.
+
+    """
+
+    units = []
+    count = 0
+    markers = 0
+
+    for descriptor in descriptors:
+        if descriptor == EXTENSION_MARKER:
+            markers += 1
+            continue
+
+        size = (
+            len(additions_flattened(descriptor)) if isinstance(descriptor, list) else 1
+        )
+
+        if markers == 1:
+            units.append(list(range(count, count + size)))
+
+        count += size
+
+    return units
+
+
+def may_be_null(member):
+    """Whether a value of the type of `member` is null, as one of a NULL
+    and an open type is, and so null is not that it is not there (X.697
+    27.3.4).
+
+    """
+
+    while isinstance(member, Recursive):
+        member = member._inner
+
+    return isinstance(member, (Null, Any))
 
 
 def unhexlify(text):
@@ -78,14 +264,20 @@ class StringType(Type):
 
 
 class MembersType(Type):
-    def __init__(self, name, members, type_name):
+    def __init__(self, name, members, type_name, has_extension_marker=False):
         super(MembersType, self).__init__(name, type_name)
         self.members = members
+        self.names = {member.name for member in members}
+        self.has_extension_marker = has_extension_marker
+        self.lenient = False
+        # The indexes of the members of each addition.
+        self.units = []
 
     def encode(self, data):
         values = {}
+        missing = missing_members(self.members, self.units, data)
 
-        for member in self.members:
+        for member, taken in zip(self.members, missing):
             name = member.name
 
             if name in data:
@@ -98,7 +290,7 @@ class MembersType(Type):
                     # Add member location
                     e.add_location(member)
                     raise e
-            elif member.optional or member.has_default():
+            elif taken != "error":
                 continue
             else:
                 raise EncodeError(
@@ -112,13 +304,37 @@ class MembersType(Type):
         return values
 
     def decode(self, data):
-        expect(data, dict, "object")
-        values: dict[str, typing.Any] = {}
+        # A member for each component that is there (X.697 27.3.1, 29).
+        # One of no member of a type with an extension marker is an
+        # addition of a later version, which is left out (X.680 6, 7.1).
+        # Of one without, it is left out only when the decoder is told to
+        # be lenient, as BER leaves out what is after the members.
+        members_of(data)
 
-        for member in self.members:
+        if not self.has_extension_marker and not self.lenient:
+            for name in data:
+                if name not in self.names:
+                    raise member_error("The type has no member of this name.", name)
+
+        values: dict[str, typing.Any] = {}
+        # An OPTIONAL or DEFAULT member that is not there may be given as
+        # null, if its type has no value that is null (X.697 27.3.4).
+        present = {
+            member.name
+            for member in self.members
+            if member.name in data
+            and not (
+                data[member.name] is None
+                and (member.optional or member.has_default())
+                and not may_be_null(member)
+            )
+        }
+        missing = missing_members(self.members, self.units, present)
+
+        for member, taken in zip(self.members, missing):
             name = member.name
 
-            if name in data:
+            if name in present:
                 try:
                     if isinstance(member, AnyDefinedBy):
                         value = member.decode(data[name], values)
@@ -129,19 +345,10 @@ class MembersType(Type):
                     e.add_location(member)
                     raise e
                 values[name] = value
-            elif member.optional:
-                pass
-            elif member.has_known_default():
+            elif taken == "default":
                 values[name] = member.get_default()
-            elif member.has_default():
-                # Of a value not known, it is not in the value.
-                pass
-            else:
-                raise DecodeError(
-                    "{} member '{}' not found in the object.".format(
-                        self.__class__.__name__, name
-                    )
-                )
+            elif taken == "error":
+                raise member_error("A member is not found in the object.", name)
 
         return values
 
@@ -182,8 +389,17 @@ class Real(Type):
         super(Real, self).__init__(name, "REAL")
 
     def encode(self, data):
+        # An integer is written as it is, if a float of 64 bits holds it,
+        # if only to the nearest one, as the decoder reads it.
+        if isinstance(data, int) and not isinstance(data, bool):
+            try:
+                float(data)
+            except OverflowError:
+                raise EncodeError(INTEGER_TOO_LARGE_FOR_REAL) from None
+
+            return data
         # The special values are strings (X.697 23.2).
-        if data == float("inf"):
+        elif data == float("inf"):
             return "INF"
         elif data == float("-inf"):
             return "-INF"
@@ -196,13 +412,26 @@ class Real(Type):
 
     def decode(self, data):
         if isinstance(data, float):
-            return data
+            # A number is the value it denotes (X.697 23.3), and the digits
+            # of -0 or -0.0 that of 0: minus zero is only the string "-0"
+            # (X.697 23.1.1, 23.2).
+            return 0.0 if data == 0 else data
         elif isinstance(data, int) and not isinstance(data, bool):
             # A number with no fraction is one too (X.697 23.3).
             try:
                 return float(data)
             except OverflowError:
-                return math.copysign(float("inf"), data)
+                raise DecodeError(TOO_LARGE_FOR_REAL) from None
+        elif isinstance(data, Unheld):
+            # A REAL is a float of 64 bits here, which never becomes
+            # another value.
+            if data.large:
+                raise DecodeError(TOO_LARGE_FOR_REAL)
+
+            raise DecodeError(
+                "The number is not 0 and too close to 0 for a REAL, a float of "
+                "64 bits here."
+            )
         elif isinstance(data, str) and data in self.SPECIAL:
             return self.SPECIAL[data]
         else:
@@ -264,6 +493,14 @@ class BitString(Type):
 
     def decode(self, data):
         if self.size is None:
+            if isinstance(data, dict):
+                # These two members only (X.697 24.3).
+                for name in members_of(data):
+                    if name not in ("value", "length"):
+                        raise member_error(
+                            "A BIT STRING has no member of this name.", name
+                        )
+
             if (
                 not isinstance(data, dict)
                 or not isinstance(data.get("value"), str)
@@ -348,21 +585,20 @@ class Enumerated(Type):
         return self.numbers[value] if self.numeric else value
 
     def decode(self, data):
-        if isinstance(data, str) and data in self.names:
+        # A string, also of an item of a later version (X.697 22).
+        expect(data, str, "string")
+
+        if data in self.names:
             return self.names[data] if self.numeric else data
         elif self.has_extension_marker:
             return None
         else:
-            raise DecodeError(
-                "Expected enumeration value {}, but got '{}'.".format(
-                    self.format_values(), data
-                )
-            )
+            raise DecodeError("Expected an enumeration value.")
 
 
 class Sequence(MembersType):
-    def __init__(self, name, members):
-        super(Sequence, self).__init__(name, members, "SEQUENCE")
+    def __init__(self, name, members, has_extension_marker=False):
+        super(Sequence, self).__init__(name, members, "SEQUENCE", has_extension_marker)
 
 
 class CharacterString(Sequence):
@@ -384,30 +620,18 @@ class SequenceOf(Type):
         self.element_type = element_type
 
     def encode(self, data):
-        values = []
-
-        for entry in data:
-            value = self.element_type.encode(entry)
-            values.append(value)
-
-        return values
+        return in_items(self.element_type.encode, data)
 
     def decode(self, data):
-        values = []
-
-        for element_data in expect(data, list, "array"):
-            value = self.element_type.decode(element_data)
-            values.append(value)
-
-        return values
+        return in_items(self.element_type.decode, expect(data, list, "array"))
 
     def __repr__(self):
         return "SequenceOf({}, {})".format(self.name, self.element_type)
 
 
 class Set(MembersType):
-    def __init__(self, name, members):
-        super(Set, self).__init__(name, members, "SET")
+    def __init__(self, name, members, has_extension_marker=False):
+        super(Set, self).__init__(name, members, "SET", has_extension_marker)
 
 
 class SetOf(Type):
@@ -416,22 +640,10 @@ class SetOf(Type):
         self.element_type = element_type
 
     def encode(self, data):
-        values = []
-
-        for entry in data:
-            value = self.element_type.encode(entry)
-            values.append(value)
-
-        return values
+        return in_items(self.element_type.encode, data)
 
     def decode(self, data):
-        values = []
-
-        for element_data in expect(data, list, "array"):
-            value = self.element_type.decode(element_data)
-            values.append(value)
-
-        return values
+        return in_items(self.element_type.decode, expect(data, list, "array"))
 
     def __repr__(self):
         return "SetOf({}, {})".format(self.name, self.element_type)
@@ -462,19 +674,22 @@ class Choice(Type):
             raise e
 
     def decode(self, data):
-        if not expect(data, dict, "object"):
+        # An object of exactly one member (X.697 31.3.1).
+        if not members_of(data):
             raise DecodeError("Expected an alternative of the CHOICE.")
+
+        if len(data) > 1:
+            raise DecodeError("Expected one alternative of the CHOICE, not more.")
 
         name, value = next(iter(data.items()))
 
         if name in self.name_to_member:
             member = self.name_to_member[name]
         elif self.has_extension_marker:
+            # An alternative of a later version (X.680 6, 7.2).
             return (None, None)
         else:
-            raise DecodeError(
-                "Expected choice {}, but got '{}'.".format(self.format_names(), name)
-            )
+            raise DecodeError("Expected a name of an alternative of the CHOICE.")
         try:
             return (name, member.decode(value))
         except ErrorWithLocation as e:
@@ -541,7 +756,7 @@ class UTCTime(StringType):
         return utc_time_from_datetime(data)
 
     def decode(self, data):
-        return utc_time_to_datetime(expect(data, str, "string"))
+        return read_or(TIME, utc_time_to_datetime, expect(data, str, "string"))
 
 
 class GeneralizedTime(StringType):
@@ -549,7 +764,7 @@ class GeneralizedTime(StringType):
         return generalized_time_from_datetime(data)
 
     def decode(self, data):
-        return generalized_time_to_datetime(expect(data, str, "string"))
+        return read_or(TIME, generalized_time_to_datetime, expect(data, str, "string"))
 
 
 class Date(StringType):
@@ -557,8 +772,10 @@ class Date(StringType):
         return str(data)
 
     def decode(self, data):
-        return datetime.date(
-            *time.strptime(expect(data, str, "string"), "%Y-%m-%d")[:3]
+        text = expect(data, str, "string")
+
+        return read_or(
+            TIME, lambda: datetime.date(*time.strptime(text, "%Y-%m-%d")[:3])
         )
 
 
@@ -569,8 +786,10 @@ class TimeOfDay(StringType):
         return str(data)
 
     def decode(self, data):
-        return datetime.time(
-            *time.strptime(expect(data, str, "string"), "%H:%M:%S")[3:6]
+        text = expect(data, str, "string")
+
+        return read_or(
+            TIME, lambda: datetime.time(*time.strptime(text, "%H:%M:%S")[3:6])
         )
 
 
@@ -580,7 +799,7 @@ class Duration(StringType):
         return data
 
     def decode(self, data):
-        validate_duration(expect(data, str, "string"))
+        read_or("Invalid DURATION.", validate_duration, expect(data, str, "string"))
         return data
 
 
@@ -591,8 +810,11 @@ class DateTime(StringType):
         return str(data).replace(" ", "T")
 
     def decode(self, data):
-        return datetime.datetime(
-            *time.strptime(expect(data, str, "string"), "%Y-%m-%dT%H:%M:%S")[:6]
+        text = expect(data, str, "string")
+
+        return read_or(
+            TIME,
+            lambda: datetime.datetime(*time.strptime(text, "%Y-%m-%dT%H:%M:%S")[:6]),
         )
 
 
@@ -699,7 +921,7 @@ class CompiledType(compiler.CompiledType):
     @reports_decode_errors
     def decode(self, data):
         try:
-            return self._type.decode(json.loads(data.decode("utf-8")))
+            return self._type.decode(json_loads(data.decode("utf-8")))
         except ErrorWithLocation as e:
             # Add member location
             e.add_location(self._type)
@@ -707,6 +929,10 @@ class CompiledType(compiler.CompiledType):
 
 
 class Compiler(compiler.Compiler):
+    def __init__(self, specification, numeric_enums=False, lenient=False):
+        super().__init__(specification, numeric_enums)
+        self._lenient = lenient
+
     def process_type(self, type_name, type_descriptor, module_name):
         compiled_type = self.compile_type(type_name, type_descriptor, module_name)
 
@@ -718,15 +944,17 @@ class Compiler(compiler.Compiler):
 
         compiled: Type
         if type_name == "SEQUENCE":
-            members, _ = self.compile_members(type_descriptor["members"], module_name)
-            compiled = Sequence(name, members)
+            compiled = Sequence(
+                name, *self.compile_members(type_descriptor["members"], module_name)
+            )
         elif type_name == "SEQUENCE OF":
             compiled = SequenceOf(
                 name, self.compile_type("", type_descriptor["element"], module_name)
             )
         elif type_name == "SET":
-            members, _ = self.compile_members(type_descriptor["members"], module_name)
-            compiled = Set(name, members)
+            compiled = Set(
+                name, *self.compile_members(type_descriptor["members"], module_name)
+            )
         elif type_name == "SET OF":
             compiled = SetOf(
                 name, self.compile_type("", type_descriptor["element"], module_name)
@@ -828,13 +1056,19 @@ class Compiler(compiler.Compiler):
                     compiled, type_descriptor, module_name
                 )
 
+        if self._lenient and isinstance(compiled, MembersType):
+            compiled.lenient = True
+
+        if isinstance(compiled, MembersType) and type_name in ("SEQUENCE", "SET"):
+            compiled.units = addition_units(type_descriptor["members"])
+
         return compiled
 
 
 class JERCodec(Codec):
     @staticmethod
     def compile_dict(specification, numeric_enums=False, lenient=False):
-        return Compiler(specification, numeric_enums).process()
+        return Compiler(specification, numeric_enums, lenient).process()
 
     @staticmethod
     def decode_full_length(data):

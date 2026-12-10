@@ -5,7 +5,8 @@
 //! XML Encoding Rules (XER), X.693.
 //!
 //! A value is an element named after its type or its member. A SEQUENCE
-//! and a SET have an element for each member, a CHOICE one for the
+//! and a SET have an element for each member, those of a SEQUENCE in the
+//! order they are defined in, a CHOICE one for the
 //! alternative, a SEQUENCE OF and a SET OF one for each item, named
 //! after the type of the items. A BOOLEAN is `<true />` or `<false />`
 //! and an ENUMERATED the element of its value, in an element. What is
@@ -19,7 +20,7 @@ use alloc::vec::Vec;
 
 use crate::decimal;
 use crate::time::{self, iso};
-use crate::types::{Kind, MemberInfo, Members, TypeId, Types};
+use crate::types::{Kind, MemberInfo, Members, Missing, TypeId, Types};
 use crate::value::Value;
 use crate::xml::{self, Element};
 use crate::{Error, Result};
@@ -66,12 +67,91 @@ pub fn encode_indented(types: &Types, id: TypeId, value: &Value, indent: usize) 
 }
 
 /// Decodes `data` as the type `id`.
+///
+/// What is not of the type is an error: an element a SEQUENCE or a SET
+/// does not have, but one of an addition of a later version if it has an
+/// extension marker (X.693 8.6), or one it has out of order or twice, an
+/// alternative of a CHOICE after the first, text where there are
+/// elements, an element where there is text, a REAL that is not a
+/// `realnumber` or that a float of 64 bits does not hold, and what XML
+/// has and BASIC-XER does not. Told to be lenient, a decoder leaves out
+/// the elements a SEQUENCE or a SET does not have, and attributes,
+/// namespaces, comments, processing instructions and CDATA sections,
+/// and reads what XER was written as before: a REAL as `0.0E0`, and an
+/// item of a SEQUENCE OF NULL with an identifier named after it.
 pub fn decode<'a>(types: &'a Types, id: TypeId, data: &[u8]) -> Result<Value<'a>> {
     let Ok(text) = core::str::from_utf8(data) else {
         return decode_error("Expected UTF-8.");
     };
+    let root = xml::parse(text, types.lenient)?;
 
-    Coder { types }.decode(id, &xml::parse(text)?, 0)
+    // The document element is named after the type (X.693 8.3.1).
+    if root.name != name_of(types, id).replace(' ', "_") {
+        return decode_error("The document element is not named as the type is.");
+    }
+
+    Coder { types }.decode(id, &root, 0)
+}
+
+const TOO_LARGE_FOR_REAL: &str = "The number is too large for a REAL, a float of 64 bits here.";
+
+const TOO_CLOSE_TO_ZERO_FOR_REAL: &str =
+    "The number is not 0 and too close to 0 for a REAL, a float of 64 bits here.";
+
+/// That `element` has no text but white-space, before, between and after
+/// its elements, as a value of elements has (X.680 16.2, X.693 8.3.4).
+fn only_elements(element: &Element) -> Result<()> {
+    if is_blank(&element.text) && element.children.iter().all(|child| is_blank(&child.tail)) {
+        Ok(())
+    } else {
+        decode_error("Expected elements, not text.")
+    }
+}
+
+/// That `element` is empty, as an element of a value that is its name.
+fn empty(element: &Element, what: &'static str) -> Result<()> {
+    if element.text.is_none() && element.children.is_empty() {
+        Ok(())
+    } else {
+        decode_error(what)
+    }
+}
+
+/// Whether `text` is an `XMLSignedNumber` (X.693 8.3.6): a `number`,
+/// with no zero before its first digit (X.680 12.8), after a `-` or not,
+/// but `-0` (X.680 19.9, 19.13).
+fn is_xml_integer(text: &str) -> bool {
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, text),
+    };
+
+    !digits.is_empty()
+        && digits.bytes().all(|c| c.is_ascii_digit())
+        && (digits.len() == 1 || !digits.starts_with('0'))
+        && !(negative && digits == "0")
+}
+
+/// The REAL of an XER real number, which has to be one a float holds: a
+/// number too large is not infinite, and one not 0 is not 0. A `-` before
+/// the number is that of minus zero too (X.680 21.8).
+fn xml_real(text: &str, lenient: bool) -> Result<f64> {
+    let Some(value) = text
+        .parse::<f64>()
+        .ok()
+        .filter(|_| decimal::is_xml_real(text, lenient))
+    else {
+        return decode_error("Expected a real.");
+    };
+    let mantissa = text.split(['e', 'E']).next().unwrap_or("");
+
+    if value.is_infinite() {
+        decode_error(TOO_LARGE_FOR_REAL)
+    } else if value == 0.0 && mantissa.bytes().any(|c| matches!(c, b'1'..=b'9')) {
+        decode_error(TOO_CLOSE_TO_ZERO_FOR_REAL)
+    } else {
+        Ok(value)
+    }
 }
 
 struct Coder<'a> {
@@ -138,6 +218,30 @@ impl<'a> Coder<'a> {
                 .ok_or_else(|| Error::encode("The integer has too many digits.")),
             _ => encode_error("Expected an integer."),
         }
+    }
+
+    /// The name of the elements of the items of the SEQUENCE OF or SET OF
+    /// `id`, of type `item`: the identifier they are given, or the name
+    /// of their type, which a NULL always has, as its value is empty
+    /// (X.680 26.4, 26.9, 26.10, Table 5).
+    fn item_name(&self, id: TypeId, item: TypeId) -> &'a str {
+        let node = self.types.node(self.types.node(id).concrete);
+
+        match self.types.kind(item) {
+            Kind::Null => node.item_type_name.as_deref(),
+            _ => node.element_name.as_deref(),
+        }
+        .unwrap_or("")
+    }
+
+    /// The name XER wrote the items of `id` with before: the identifier
+    /// they are given, for a NULL too.
+    fn old_item_name(&self, id: TypeId) -> &'a str {
+        self.types
+            .node(self.types.node(id).concrete)
+            .element_name
+            .as_deref()
+            .unwrap_or("")
     }
 
     /// The element of a value that is an item of a SEQUENCE OF or a
@@ -287,8 +391,27 @@ impl<'a> Coder<'a> {
                 let Value::Map(map) = value else {
                     return encode_error("Expected data of type dict.");
                 };
+                let missing = members
+                    .missing(|member| map.iter().any(|(candidate, _)| candidate == &member.name));
+                // The members of a SEQUENCE in the order they are defined in
+                // (X.680 25.20), the additions before the root members after
+                // them; those of a SET in any (X.680 27.9).
+                let members: Vec<(&MemberInfo, Missing)> = match kind {
+                    Kind::Set(members) => members.all().zip(missing).collect(),
+                    _ => members
+                        .defined()
+                        .map(|member| {
+                            let index = members
+                                .all()
+                                .position(|candidate| core::ptr::eq(candidate, member))
+                                .unwrap_or(0);
 
-                for member in members.all() {
+                            (member, missing[index])
+                        })
+                        .collect(),
+                };
+
+                for (member, missing) in members {
                     match map.iter().find(|(candidate, _)| candidate == &member.name) {
                         Some((_, value)) => element.children.push(
                             self.encode(
@@ -300,7 +423,7 @@ impl<'a> Coder<'a> {
                             )
                             .map_err(|error| error.in_member(&member.name))?,
                         ),
-                        None if member.optional || member.has_default() => {}
+                        None if missing != Missing::Error => {}
                         None => {
                             return encode_error("A member is not found in the SEQUENCE or SET.");
                         }
@@ -311,12 +434,7 @@ impl<'a> Coder<'a> {
                 let Value::List(items) = value else {
                     return encode_error("Expected data of type list.");
                 };
-                let item_name = self
-                    .types
-                    .node(self.types.node(id).concrete)
-                    .element_name
-                    .as_deref()
-                    .unwrap_or("");
+                let item_name = self.item_name(id, *item);
 
                 for (index, entry) in items.iter().enumerate() {
                     element.children.push(
@@ -390,13 +508,26 @@ impl<'a> Coder<'a> {
             .unwrap_or(Some(member.ty))
     }
 
-    /// Decodes an item of a SEQUENCE OF or a SET OF.
-    fn decode_of(&self, id: TypeId, element: &Element, depth: usize) -> Result<Value<'a>> {
+    /// Decodes an item of a SEQUENCE OF or a SET OF, named `name` but
+    /// for a BOOLEAN, an ENUMERATED and a CHOICE, which are their value
+    /// (X.680 26.5, Table 5).
+    fn decode_of(
+        &self,
+        list: TypeId,
+        id: TypeId,
+        element: &Element,
+        depth: usize,
+    ) -> Result<Value<'a>> {
+        let name = self.item_name(list, id);
+
         match self.types.kind(id) {
             Kind::Boolean => boolean(element).map(Value::Boolean),
             Kind::Enumerated { root, additions } => {
+                empty(element, "Expected an enumeration value.")?;
+
                 match names(root, additions).find(|(name, _)| name == &element.name) {
                     Some((name, number)) => Ok(self.enumeration_value(name, *number)),
+                    None if additions.is_some() => Ok(Value::Null),
                     None => decode_error("Expected an enumeration value."),
                 }
             }
@@ -408,10 +539,115 @@ impl<'a> Coder<'a> {
                         .map_err(|error| error.in_member(&member.name))?
                         .into(),
                 )),
+                None if members.additions.is_some() => {
+                    Ok(Value::Choice(Cow::Borrowed(""), Value::Null.into()))
+                }
                 None => decode_error("Expected a name of an alternative of the CHOICE."),
             },
+            // The name the item was written with before, if lenient.
+            Kind::Null
+                if self.types.lenient
+                    && element.name == self.old_item_name(list).replace(' ', "_") =>
+            {
+                self.decode(id, element, depth)
+            }
+            _ if element.name != name.replace(' ', "_") => {
+                decode_error("Expected an element named as the items of the type are.")
+            }
             _ => self.decode(id, element, depth),
         }
+    }
+
+    /// The members of a SEQUENCE or a SET: an element for each one that
+    /// is there, those of a SEQUENCE in the order they are defined in
+    /// (X.680 25.20), those of a SET in any (X.680 27.9). An element the
+    /// type does not have is an addition of a later version if the type
+    /// has an extension marker, which is left out (X.693 8.6.2, X.680 7.1):
+    /// in a SEQUENCE, after the root members before the additions and
+    /// before those after them. It is an error otherwise, but to a
+    /// lenient decoder, which leaves it out too.
+    fn decode_members(
+        &self,
+        members: &'a Members,
+        set: bool,
+        element: &Element,
+        depth: usize,
+    ) -> Result<Value<'a>> {
+        only_elements(element)?;
+
+        let defined: Vec<&MemberInfo> = members.defined().collect();
+        // Where the root members after the additions begin.
+        let after = defined.len() - members.root_after_additions;
+        let mut found: Vec<Option<&Element>> = alloc::vec![None; defined.len()];
+        // Where the next member of a SEQUENCE may be.
+        let mut next = 0;
+
+        for child in &element.children {
+            match defined.iter().position(|member| member.name == child.name) {
+                Some(index) => {
+                    let error = if found[index].is_some() {
+                        Some("The member is given more than once.")
+                    } else if !set && index < next {
+                        Some("The member is out of the order of the SEQUENCE.")
+                    } else {
+                        None
+                    };
+
+                    if let Some(what) = error {
+                        return Err(Error::decode(what, 0).in_member(&child.name));
+                    }
+
+                    found[index] = Some(child);
+                    next = index + 1;
+                }
+                None if self.types.lenient => {}
+                None if members.additions.is_some() && (set || next <= after) => {
+                    next = next.max(after);
+                }
+                None => {
+                    return Err(Error::decode("The type has no member of this name.", 0)
+                        .in_member(&child.name));
+                }
+            }
+        }
+
+        let mut map = Vec::new();
+        let found_of = |member: &MemberInfo| {
+            defined
+                .iter()
+                .position(|candidate| core::ptr::eq(*candidate, member))
+                .and_then(|index| found[index])
+        };
+        let missing = members.missing(|member| found_of(member).is_some());
+
+        // In the order of the members the runtime has, in which the member
+        // an ANY DEFINED BY is defined by is before it.
+        for (member, missing) in members.all().zip(missing) {
+            match found_of(member) {
+                Some(inner) => {
+                    let ty = self
+                        .member_type(member, &map)
+                        .ok_or_else(|| Error::decode("Bad AnyDefinedBy choice.", 0))?;
+                    let value = self
+                        .decode(ty, inner, depth + 1)
+                        .map_err(|error| error.in_member(&member.name))?;
+
+                    map.push((Cow::Borrowed(member.name.as_str()), value));
+                }
+                None => match (missing, &member.default) {
+                    (Missing::Default, Some(default)) => {
+                        map.push((Cow::Borrowed(member.name.as_str()), default.reborrow()))
+                    }
+                    (Missing::Error, _) => {
+                        return Err(Error::decode("A member is not found in the element.", 0)
+                            .in_member(&member.name));
+                    }
+                    _ => {}
+                },
+            }
+        }
+
+        Ok(Value::Map(map))
     }
 
     fn enumeration_value(&self, name: &str, number: i64) -> Value<'static> {
@@ -422,10 +658,26 @@ impl<'a> Coder<'a> {
         }
     }
 
+    /// The text of `element`, which has no elements in it.
     fn text<'e>(&self, element: &'e Element) -> Result<&'e str> {
         match &element.text {
+            _ if !element.children.is_empty() => decode_error("Expected text, not elements."),
             Some(text) => Ok(text),
             None => decode_error("Expected text in the XML element."),
+        }
+    }
+
+    /// The text of `element`, which has no elements in it, without the
+    /// white-space around it.
+    fn trimmed<'e>(&self, element: &'e Element) -> Result<&'e str> {
+        self.text(element).map(|text| text.trim_matches(is_space))
+    }
+
+    /// The text of `element`, which has no elements in it, or nothing.
+    fn text_or_nothing<'e>(&self, element: &'e Element) -> Result<&'e str> {
+        match &element.text {
+            _ if !element.children.is_empty() => decode_error("Expected text, not elements."),
+            text => Ok(text.as_deref().unwrap_or("")),
         }
     }
 
@@ -462,24 +714,25 @@ impl<'a> Coder<'a> {
                 }
                 _ => decode_error("Expected <true/> or <false/>."),
             },
-            Kind::Integer(_) => match decimal::decimal_to_value(self.text(element)?.trim()) {
-                Some(value) => Ok(value),
-                None => decode_error("Expected an integer."),
-            },
-            Kind::Real => match element.children.as_slice() {
-                [] => {
-                    let text = self.text(element)?.trim();
+            // Space around it is white-space of XML only (X.693 8.3.4).
+            Kind::Integer(_) => {
+                let text = self.text(element)?.trim_matches(is_space);
 
-                    match text.parse::<f64>() {
-                        Ok(value) if decimal::is_xml_real(text) => Ok(Value::Real(value)),
-                        _ => decode_error("Expected a real."),
-                    }
+                match decimal::decimal_to_value(text).filter(|_| is_xml_integer(text)) {
+                    Some(value) => Ok(value),
+                    None => decode_error("Expected an integer."),
                 }
-                [special]
-                    if element.text.as_deref().unwrap_or("").trim().is_empty()
-                        && special.text.is_none()
-                        && special.children.is_empty() =>
-                {
+            }
+            Kind::Real => match element.children.as_slice() {
+                [] => xml_real(
+                    self.text(element)?.trim_matches(is_space),
+                    self.types.lenient,
+                )
+                .map(Value::Real),
+                // The special values are empty elements (X.693 8.3.8).
+                [special] if is_blank(&element.text) && is_blank(&special.tail) => {
+                    empty(special, "Expected a real.")?;
+
                     match special.name.as_str() {
                         "PLUS-INFINITY" => Ok(Value::Real(f64::INFINITY)),
                         "MINUS-INFINITY" => Ok(Value::Real(f64::NEG_INFINITY)),
@@ -489,13 +742,13 @@ impl<'a> Coder<'a> {
                 }
                 _ => decode_error("Expected a real."),
             },
-            Kind::Null => Ok(Value::Null),
+            // Nothing, but white-space (X.680 24.3, X.693 8.3.4).
+            Kind::Null if element.children.is_empty() && is_blank(&element.text) => Ok(Value::Null),
+            Kind::Null => decode_error("Expected nothing in the element of a NULL."),
             // An `xmlbstring` may have space in it (X.680 12.10).
             Kind::BitString(_) => {
-                let text: String = element
-                    .text
-                    .as_deref()
-                    .unwrap_or("")
+                let text: String = self
+                    .text_or_nothing(element)?
                     .chars()
                     .filter(|c| !is_space(*c))
                     .collect();
@@ -514,10 +767,8 @@ impl<'a> Coder<'a> {
             // An `xmlhstring` may have space in it (X.680 12.12), and an
             // odd number of digits is ended by a zero (X.680 22.3).
             Kind::OctetString => {
-                let mut text: String = element
-                    .text
-                    .as_deref()
-                    .unwrap_or("")
+                let mut text: String = self
+                    .text_or_nothing(element)?
                     .chars()
                     .filter(|c| !is_space(*c))
                     .collect();
@@ -531,17 +782,31 @@ impl<'a> Coder<'a> {
                     None => decode_error("Expected hex."),
                 }
             }
-            Kind::ObjectIdentifier => match self.text(element)?.parse() {
+            // White-space may be around a lexical item (X.680 12.1.4, X.693
+            // 8.3.4), as around the `number`s of an OBJECT IDENTIFIER and
+            // an `xmltstring` (X.680 32.3, 38.3.2), but not in the
+            // `xmlcstring` of a UTCTime or a GeneralizedTime, of which it is
+            // a character.
+            Kind::ObjectIdentifier => match self.text(element)?.trim_matches(is_space).parse() {
                 Ok(oid) => Ok(Value::ObjectIdentifier(oid)),
                 Err(_) => decode_error("Expected an OBJECT IDENTIFIER."),
             },
             Kind::Str(_) => self
                 .string(element)
                 .map(|text| Value::Text(Cow::Owned(text))),
+            // One empty element, of the item (X.693 8.3.7), which is one of
+            // a later version if the type has an extension marker and does
+            // not have it (X.693 8.6.4).
             Kind::Enumerated { root, additions } => {
-                let Some(inner) = element.children.first() else {
-                    return decode_error("Expected an enumeration value.");
+                only_elements(element)?;
+
+                let inner = match element.children.as_slice() {
+                    [] => return decode_error("Expected an enumeration value."),
+                    [inner] => inner,
+                    _ => return decode_error("Expected one enumeration value, not more."),
                 };
+
+                empty(inner, "Expected an enumeration value.")?;
 
                 match names(root, additions).find(|(name, _)| name == &inner.name) {
                     Some((name, number)) => Ok(self.enumeration_value(name, *number)),
@@ -554,47 +819,24 @@ impl<'a> Coder<'a> {
             Kind::CharacterString(_) if element.child("data-value-descriptor").is_some() => {
                 decode_error("A CHARACTER STRING has no data-value-descriptor.")
             }
-            Kind::Sequence(members)
-            | Kind::Set(members)
-            | Kind::External(members)
-            | Kind::CharacterString(members) => {
-                let mut map = Vec::new();
-
-                for member in members.all() {
-                    match element.child(&member.name) {
-                        Some(inner) => {
-                            let ty = self
-                                .member_type(member, &map)
-                                .ok_or_else(|| Error::decode("Bad AnyDefinedBy choice.", 0))?;
-
-                            let value = self
-                                .decode(ty, inner, depth + 1)
-                                .map_err(|error| error.in_member(&member.name))?;
-
-                            map.push((Cow::Borrowed(member.name.as_str()), value));
-                        }
-                        None if member.may_be_absent() => {}
-                        None => match &member.default {
-                            Some(default) => {
-                                map.push((Cow::Borrowed(member.name.as_str()), default.reborrow()))
-                            }
-                            None => return decode_error("A member is not found in the element."),
-                        },
-                    }
-                }
-
-                Ok(Value::Map(map))
+            Kind::Set(members) => self.decode_members(members, true, element, depth),
+            Kind::Sequence(members) | Kind::External(members) | Kind::CharacterString(members) => {
+                self.decode_members(members, false, element, depth)
             }
-            Kind::SequenceOf(item) | Kind::SetOf(item) => element
-                .children
-                .iter()
-                .enumerate()
-                .map(|(index, child)| {
-                    self.decode_of(*item, child, depth + 1)
-                        .map_err(|error| error.in_element(index))
-                })
-                .collect::<Result<Vec<_>>>()
-                .map(Value::List),
+            Kind::SequenceOf(item) | Kind::SetOf(item) => {
+                only_elements(element)?;
+
+                element
+                    .children
+                    .iter()
+                    .enumerate()
+                    .map(|(index, child)| {
+                        self.decode_of(id, *item, child, depth + 1)
+                            .map_err(|error| error.in_element(index))
+                    })
+                    .collect::<Result<Vec<_>>>()
+                    .map(Value::List)
+            }
             Kind::Utc => time_error(time::utc_time_from_string(self.text(element)?, false))
                 .map(Value::DateTime),
             Kind::Generalized => time_error(time::generalized_time_from_string(
@@ -602,21 +844,30 @@ impl<'a> Coder<'a> {
                 false,
             ))
             .map(Value::DateTime),
-            Kind::Date => time_error(iso::date_from_string(self.text(element)?)).map(Value::Date),
+            Kind::Date => {
+                time_error(iso::date_from_string(self.trimmed(element)?)).map(Value::Date)
+            }
             Kind::TimeOfDay => {
-                time_error(iso::time_from_string(self.text(element)?)).map(Value::Time)
+                time_error(iso::time_from_string(self.trimmed(element)?)).map(Value::Time)
             }
             Kind::DateTime => {
-                time_error(iso::date_time_from_string(self.text(element)?)).map(Value::DateTime)
+                time_error(iso::date_time_from_string(self.trimmed(element)?)).map(Value::DateTime)
             }
             Kind::Duration => {
-                let text = self.text(element)?;
+                let text = self.trimmed(element)?;
                 time::validate_duration(text).map_err(|_| Error::decode("Invalid DURATION.", 0))?;
                 Ok(Value::text(text))
             }
+            // One element, of the alternative (X.680 29.11), which is one
+            // of a later version if the type has an extension marker and
+            // does not have it (X.693 8.6.3).
             Kind::Choice(members) => {
-                let Some(inner) = element.children.first() else {
-                    return decode_error("Expected an alternative of the CHOICE.");
+                only_elements(element)?;
+
+                let inner = match element.children.as_slice() {
+                    [] => return decode_error("Expected an alternative of the CHOICE."),
+                    [inner] => inner,
+                    _ => return decode_error("Expected one alternative of the CHOICE, not more."),
                 };
 
                 match members.all().find(|member| member.name == inner.name) {

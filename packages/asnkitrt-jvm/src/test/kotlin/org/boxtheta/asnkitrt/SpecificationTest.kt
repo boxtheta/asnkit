@@ -45,7 +45,9 @@ class SpecificationTest {
 
         assertEquals("<Question><id>1</id><question>Is 1+1=3?</question></Question>", String(spec.encode("Question", question)))
         assertEquals("<Question>\n  <id>1</id>\n  <question>Is 1+1=3?</question>\n</Question>\n", String(spec.encodeIndented("Question", question, 2)))
-        assertEquals(question, spec.decode("Question", "<?xml version=\"1.0\"?><Question><question>Is 1+1=3?</question><id> 1 </id></Question>".toByteArray()))
+        assertEquals(question, spec.decode("Question", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Question><id> 1 </id><question>Is 1+1=3?</question></Question>".toByteArray()))
+        // The members of a SEQUENCE are in their order (X.680 25.20).
+        assertThrows<DecodeException> { spec.decode("Question", "<Question><question>Is 1+1=3?</question><id>1</id></Question>".toByteArray()) }
         assertThrows<UnsupportedException> { spec.decodeWithLength("Question", spec.encode("Question", question)) }
     }
 

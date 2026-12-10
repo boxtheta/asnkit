@@ -398,26 +398,11 @@ internal object Ber {
     }
 
     /**
-     * An integer as a REAL: the nearest double to one of up to 128 bits, as
-     * the runtime for Rust has it, and one of more as it adds up its bytes.
+     * An integer as a REAL: the nearest double to it, with a tie to the even
+     * one, of any size, as Python and the runtime for Rust make it.
      */
     fun realOfInteger(value: BigInteger): Double {
-        val real =
-            if (value.bitLength() < 128) {
-                value.toDouble()
-            } else {
-                val bytes = value.toByteArray()
-                val negative = value.signum() < 0
-                var sum = 0.0
-
-                for (byte in bytes) {
-                    val b = if (negative) byte.toInt().inv() and 0xff else byte.toInt() and 0xff
-
-                    sum = sum * 256.0 + b
-                }
-
-                if (negative) -(sum + 1.0) else sum
-            }
+        val real = value.toDouble()
 
         if (real.isInfinite()) encodeError("The integer is too large for a REAL.")
 

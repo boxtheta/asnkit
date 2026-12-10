@@ -73,19 +73,48 @@ fn xml_is_written_as_python_writes_it() {
     );
     assert_eq!(foo.decode("Question", &encoded).unwrap(), value);
 
-    // What is not in the way it is written: space, a comment, another
-    // order, the other ways to write a character, an XML declaration.
+    // What is not in the way it is written: space, the other ways to
+    // write a character, an XML declaration.
     let other = r#"<?xml version="1.0" encoding="UTF-8"?>
-<!-- a question -->
-<Question xmlns="urn:x">
-  <question>a&#60;b&#x26;c&gt;<![CDATA[é]]></question>
+<Question>
   <id>1</id>
+  <question>a&#60;b&#x26;c&gt;&#xE9;</question>
 </Question>"#;
 
     assert_eq!(
         foo.decode("Question", other.as_bytes()).unwrap(),
         question(1, "a<b&c>é")
     );
+
+    // A comment, a namespace and a CDATA section are not of BASIC-XER
+    // (X.693 8.1.2, 8.3.1), but a lenient decoder leaves them out, and
+    // reads the text of the section. The members of a SEQUENCE
+    // are in their order (X.680 25.20), whatever the decoder.
+    let other = r#"<!-- a question --><Question xmlns="urn:x"><id>1</id><question><![CDATA[a]]></question></Question>"#;
+    let mut options = Options::new(Codec::Xer);
+
+    options.lenient = true;
+
+    let lenient = Specification::from_asni(
+        &fs::read(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/compiled/foo.asni"),
+        )
+        .unwrap(),
+        &Checks::default(),
+        options,
+    )
+    .unwrap();
+
+    assert!(foo.decode("Question", other.as_bytes()).is_err());
+    assert_eq!(
+        lenient.decode("Question", other.as_bytes()).unwrap(),
+        question(1, "a")
+    );
+
+    let reordered = b"<Question><question>a</question><id>1</id></Question>";
+
+    assert!(foo.decode("Question", reordered).is_err());
+    assert!(lenient.decode("Question", reordered).is_err());
 }
 
 #[test]

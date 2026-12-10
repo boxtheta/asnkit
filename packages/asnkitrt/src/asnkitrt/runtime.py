@@ -311,8 +311,23 @@ def load(
     the members of a SEQUENCE or a SET either, but for the additions
     after an extension marker, each all of a tag, a length and its
     contents, and nothing after what an explicit tag is around. Told
-    to be lenient, both codecs leave out whatever is there. No other
-    codec looks at it.
+    to be lenient, both codecs leave out whatever is there.
+
+    The `'jer'` codec takes no member of an object that a SEQUENCE or
+    a SET does not have, unless the type has an extension marker, when
+    the member is an addition of a later version and is left out. Told
+    to be lenient, it leaves out such a member of any SEQUENCE or SET.
+
+    The `'xer'` codec takes no element that a SEQUENCE or a SET does not
+    have either, on the same terms, nor an attribute, a namespace, a
+    comment, a processing instruction, a CDATA section or an XML
+    declaration but `<?xml version="1.0" encoding="UTF-8"?>`, which
+    BASIC-XER does not have. Told to be lenient, it leaves them out, reads
+    any declaration of XML 1.0 in UTF-8, a byte order mark and white-space
+    before the document element, and what XER was written as before: a
+    REAL as `0.0E0` and an item that is a NULL named as the items are.
+
+    No other codec looks at `lenient`.
 
     What ends after the contents it is in is never accepted, and
     neither is what is left after the data, as in `decode`.

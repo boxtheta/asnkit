@@ -71,8 +71,15 @@ It is not on Maven Central yet.
 - **Decoding is strict**: data that is not what the codec writes for
   the type is a `DecodeException`. DER reads only DER, and BER and DER
   nothing after the members of a `SEQUENCE` or a `SET` but the
-  additions after an extension marker, unless `lenient` of `Options` is
-  set.
+  additions after an extension marker, and JER no member of an object
+  that a `SEQUENCE` or a `SET` does not have but those of a type with an
+  extension marker, and XER no element of one either, and no
+  attribute, namespace, comment, processing instruction, CDATA section
+  or XML declaration but that of XER, unless `lenient` of `Options` is set. A `CHOICE` in JER is an object of one
+  member and in XER one element, an object has each name once and a
+  member is given once in XER, a `SEQUENCE` in XER has its members in
+  order, text and elements are where XER has them, and a `REAL` is one
+  a float holds, lenient or not.
 - **Errors** tell where in the value they are: an `EncodeException`,
   a `DecodeException` or a `ConstraintsException` has a `location`, and
   its message is as `Question.question: Expected data of type str.`.
@@ -114,11 +121,10 @@ those visible to PER (X.691 10.3); a value outside the root of one with an
 extension marker is taken, of every type (X.680 52.1), and nothing of an
 inner type constraint with one is checked.
 
-The decoders of JER and XER are lenient: they leave out members of a
-`SEQUENCE` or a `SET` they do not know, take one of a member given
-twice, one of two alternatives of a `CHOICE` given, and the text in the
-element of a `NULL`, as `<fixed>x</fixed>`. A `data-value-descriptor`
-of a `CHARACTER STRING` is refused.
+The decoders of JER and XER refuse a `data-value-descriptor` of a
+`CHARACTER STRING`. The decoder of JER does not read the `base10Value`
+of a `REAL` that X.697 23.4 allows with an encoding instruction, which
+the runtimes do not have, and reads JSON integers of up to 4300 digits.
 
 Other known limits, each of which a decoder takes in and none of which
 makes a wrong value of one that is right:

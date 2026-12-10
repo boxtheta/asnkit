@@ -1,0 +1,43 @@
+-- Types to decode JER of: a CHOICE, a SEQUENCE and a SET with an
+-- extension marker and without, a REAL, a BIT STRING of no fixed size, an
+-- ENUMERATED with an extension marker, a SEQUENCE OF, a SEQUENCE of
+-- OPTIONAL and DEFAULT members, and SEQUENCEs with a group of additions
+-- and with a DEFAULT addition. tests/files/jer_decoding.json
+-- has what a decoder makes of JSON given as these types, and what it
+-- rejects, worked out of X.697.
+
+JerDecoding DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+
+C ::= CHOICE { x INTEGER, y BOOLEAN }
+
+E ::= SEQUENCE { c C }
+
+S ::= SEQUENCE { a INTEGER }
+
+R ::= SEQUENCE { r REAL }
+
+CX ::= CHOICE { x INTEGER, ... }
+
+SX ::= SEQUENCE { a INTEGER, ..., b BOOLEAN OPTIONAL }
+
+T ::= SET { a INTEGER }
+
+B ::= BIT STRING
+
+N ::= ENUMERATED { a, b, ... }
+
+L ::= SEQUENCE OF INTEGER
+
+P ::= SEQUENCE {
+  a INTEGER OPTIONAL,
+  d INTEGER DEFAULT 5,
+  n NULL OPTIONAL,
+  c C OPTIONAL,
+  z CHOICE { z NULL, i INTEGER } OPTIONAL
+}
+
+G ::= SEQUENCE { a INTEGER, ..., [[ b INTEGER, d BOOLEAN OPTIONAL ]], e INTEGER OPTIONAL, ..., c INTEGER }
+
+D ::= SEQUENCE { a INTEGER, ..., b INTEGER DEFAULT 7, c INTEGER OPTIONAL }
+
+END

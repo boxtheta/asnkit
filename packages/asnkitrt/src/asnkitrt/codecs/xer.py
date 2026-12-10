@@ -13,6 +13,7 @@ import re
 import time
 import typing
 from xml.etree import ElementTree
+from xml.parsers import expat
 
 from .duration import canonical_duration, validate_duration
 from asnkitrt.codecs.codec import Codec
@@ -34,20 +35,30 @@ from . import (
     utc_time_to_datetime,
     reports_decode_errors,
     object_identifier_arcs,
+    in_items,
+    missing_members,
+    read_or,
 )
 from .compiler import enum_values_as_dict
+from .jer import (
+    INTEGER_TOO_LARGE_FOR_REAL,
+    TIME,
+    addition_units,
+    additions_flattened,
+    member_error,
+)
 
 
-def element_name_of(type_descriptor):
+def element_name_of(type_descriptor, given=True):
     """The name of the elements of a SEQUENCE OF or a SET OF: the one they
-    are given, or else the name of their type, which is SEQUENCE for an
-    EXTERNAL and a CHARACTER STRING (X.680 12.36, Table 4).
+    are given, if `given`, or else the name of their type, which is
+    SEQUENCE for an EXTERNAL and a CHARACTER STRING (X.680 12.36, Table 4).
 
     """
 
     element_type = type_descriptor["element"]["type"]
 
-    if type_descriptor.get("element_name"):
+    if given and type_descriptor.get("element_name"):
         return type_descriptor["element_name"]
     elif element_type in ["CHARACTER STRING", "EXTERNAL"]:
         return "SEQUENCE"
@@ -80,8 +91,12 @@ def add_text(element, text):
 
     last = None
 
-    for part in re.split(r"([\x00-\x08\x0b\x0c\x0e-\x1f])", text):
-        if len(part) == 1 and ord(part) < 32:
+    # The control characters are those split at, each between two parts
+    # of text, which may be a tab, a line feed or a carriage return alone.
+    parts = re.split(r"([\x00-\x08\x0b\x0c\x0e-\x1f])", text)
+
+    for index, part in enumerate(parts):
+        if index % 2:
             last = ElementTree.SubElement(element, CONTROL_PREFIX + CONTROLS[ord(part)])
         elif part:
             if last is None:
@@ -109,10 +124,252 @@ def text_of(element):
 
 
 XML_SPACE = re.compile("[ \t\n\r]")
+XML_SPACES = " \t\n\r"
 
 
 def without_space(text):
     return XML_SPACE.sub("", text or "")
+
+
+def is_blank(text):
+    """Whether `text` is nothing but white-space of XML (X.693 8.3.4)."""
+
+    return not (text or "").strip(XML_SPACES)
+
+
+def only_elements(element):
+    """That `element` has no text but white-space, before, between and
+    after its elements, as a value of elements has (X.680 16.2, X.693
+    8.3.4).
+
+    """
+
+    if not is_blank(element.text) or not all(is_blank(child.tail) for child in element):
+        raise DecodeError("Expected elements, not text.")
+
+
+def check_empty(element, message):
+    """That `element` is empty, as an element of a value that is its name."""
+
+    if element.text is not None or len(element):
+        raise DecodeError(message)
+
+
+def text_or_nothing(element):
+    """The text of `element`, which has no elements in it, or ''."""
+
+    if len(element):
+        raise DecodeError("Expected text, not elements.")
+
+    return element.text or ""
+
+
+def text_in(element):
+    """The text of `element`, which has no elements in it."""
+
+    if len(element):
+        raise DecodeError("Expected text, not elements.")
+
+    if element.text is None:
+        raise DecodeError("Expected text in the XML element.")
+
+    return element.text
+
+
+def time_text(element):
+    """The `xmltstring` of `element`, with no white-space around it
+    (X.680 12.1.4, 38.3.2), as it is not of the value, and not as in the
+    `xmlcstring` of a UTCTime or a GeneralizedTime, which it is a character
+    of.
+
+    """
+
+    return text_in(element).strip(XML_SPACES)
+
+
+# The XML declaration of XER (X.693 8.2.1, 8.2.2).
+DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>'
+
+
+def pseudo_attribute(declaration, name):
+    """The value of the pseudo-attribute `name` of an XML declaration, or
+    None if it does not have it.
+
+    """
+
+    at = declaration.find(name)
+
+    if at < 0:
+        return None
+
+    rest = declaration[at + len(name) :].lstrip(XML_SPACES)
+
+    if not rest.startswith("="):
+        return None
+
+    rest = rest[1:].lstrip(XML_SPACES)
+
+    if not rest or rest[0] not in "\"'":
+        return None
+
+    end = rest.find(rest[0], 1)
+
+    return rest[1:end] if end >= 0 else None
+
+
+def prolog(text, lenient):
+    """What comes before the document element (X.693 8.2): nothing, or the
+    declaration of XER and white-space, or if `lenient`, a byte order mark,
+    white-space, and any declaration of XML 1.0 in UTF-8. Another version
+    or encoding would be read as another text, and is an error even then.
+    Returns the text after the byte order mark.
+
+    """
+
+    if text.startswith("\ufeff"):
+        if not lenient:
+            raise DecodeError("XER has no byte order mark.")
+
+        text = text[1:]
+
+    if text.startswith("<?xml") and (
+        text[5:6] in tuple(XML_SPACES) or text[5:7] == "?>"
+    ):
+        end = text.find("?>")
+        declaration = text[: end + 2] if end >= 0 else text
+
+        if pseudo_attribute(declaration, "version") != "1.0":
+            raise DecodeError("The document is not of XML 1.0.")
+
+        encoding = pseudo_attribute(declaration, "encoding")
+
+        if encoding is not None and encoding.upper() != "UTF-8":
+            raise DecodeError("The document is not in UTF-8.")
+
+        if not lenient and not text.startswith(DECLARATION):
+            raise DecodeError(
+                'The XML declaration of XER is <?xml version="1.0" encoding="UTF-8"?>.'
+            )
+    elif not lenient and text[:1] in tuple(XML_SPACES) and text[:1]:
+        raise DecodeError(
+            "XER has white-space before the document element only after the XML "
+            "declaration."
+        )
+
+    return text
+
+
+class TreeBuilder:
+    """The elements of a document, as expat reads them, with what BASIC-XER
+    does not have an error, or left out if `lenient`.
+
+    """
+
+    def __init__(self, lenient):
+        self.lenient = lenient
+        self.root = None
+        self.stack = []
+        # The text read since the last element began or ended.
+        self.pieces = []
+
+    def flush(self):
+        """Puts the text read before the first child of the element that
+        is open, or after its last child.
+
+        """
+
+        if self.pieces and self.stack:
+            text = "".join(self.pieces)
+            parent = self.stack[-1]
+
+            if len(parent):
+                parent[-1].tail = text
+            else:
+                parent.text = text
+
+        self.pieces = []
+
+    def start(self, name, attributes):
+        self.flush()
+
+        if self.lenient:
+            name = name.rpartition(":")[2]
+        elif attributes:
+            # A namespace is declared with an attribute too.
+            raise DecodeError("XER has no attributes.")
+        elif ":" in name:
+            raise DecodeError("XER has no namespaces.")
+
+        element = ElementTree.Element(name)
+
+        if self.stack:
+            self.stack[-1].append(element)
+        else:
+            self.root = element
+
+        self.stack.append(element)
+
+    def end(self, _name):
+        self.flush()
+        self.stack.pop()
+
+    def data(self, text):
+        # Around the document element, it is white-space, as expat has it.
+        if self.stack:
+            self.pieces.append(text)
+
+    def comment(self, _text):
+        if not self.lenient:
+            raise DecodeError("XER has no comments.")
+
+    def processing_instruction(self, _target, _data):
+        if not self.lenient:
+            raise DecodeError("XER has no processing instructions.")
+
+    def cdata(self):
+        if not self.lenient:
+            raise DecodeError("XER has no CDATA sections.")
+
+    def doctype(self, *_args):
+        # A document type declaration can define entities, which are made
+        # as large as they say and read from where they say.
+        raise DecodeError("A document type declaration is not supported.")
+
+
+def parse(data, lenient):
+    """The document element of `data`. BASIC-XER has no attributes,
+    namespaces, comments, processing instructions or CDATA sections, and
+    no XML declaration but one (X.693 8.1.2, 8.2.1, 8.3.1), so each is an
+    error, but if `lenient`, when they are left out, the name of an element
+    is its local name, and any declaration of XML 1.0 in UTF-8 is taken.
+
+    """
+
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise DecodeError("Expected UTF-8.") from None
+
+    text = prolog(text, lenient)
+    builder = TreeBuilder(lenient)
+    # With no namespaces, a prefix is part of a name, as it is read in
+    # the other runtimes, also one that is not declared.
+    parser = expat.ParserCreate()
+    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    parser.StartElementHandler = builder.start
+    parser.EndElementHandler = builder.end
+    parser.CharacterDataHandler = builder.data
+    parser.CommentHandler = builder.comment
+    parser.ProcessingInstructionHandler = builder.processing_instruction
+    parser.StartCdataSectionHandler = builder.cdata
+    parser.StartDoctypeDeclHandler = builder.doctype
+
+    try:
+        parser.Parse(text, True)
+    except expat.ExpatError:
+        raise DecodeError("Bad XML.") from None
+
+    return builder.root
 
 
 def decode_boolean(element):
@@ -150,6 +407,9 @@ def indent_xml(element, indent, level=0):
 
 
 class Type(BaseType):
+    # Whether it reads what XER was written as before.
+    lenient = False
+
     def __init__(self, name, type_name):
         super().__init__(name.replace(" ", "_"), type_name)
 
@@ -161,7 +421,11 @@ class Type(BaseType):
         return self.encode(data)
 
     def decode_of(self, element):
-        # Used by ArrayType
+        # Used by ArrayType. An item is named after its type, or as the
+        # SEQUENCE OF or the SET OF names it (X.680 26.9, 26.10).
+        if element.tag != self.name:
+            raise DecodeError("Expected an element named as the items of the type are.")
+
         return self.decode(element)
 
 
@@ -188,14 +452,20 @@ class StringType(Type):
 
 
 class MembersType(Type):
-    def __init__(self, name, members, type_name):
+    def __init__(self, name, members, type_name, additions=None):
         super(MembersType, self).__init__(name, type_name)
         self.members = members
+        # Where the additions begin and end in the members, if there is
+        # an extension marker.
+        self.additions = additions
+        # The indexes of the members of each addition.
+        self.units = []
 
     def encode(self, data):
         element = ElementTree.Element(self.name)
+        missing = missing_members(self.members, self.units, data)
 
-        for member in self.members:
+        for member, taken in zip(self.members, missing):
             name = member.name
 
             if name in data:
@@ -209,7 +479,7 @@ class MembersType(Type):
                     e.add_location(member)
                     raise e
 
-            elif member.optional or member.has_default():
+            elif taken != "error":
                 continue
             else:
                 raise EncodeError(
@@ -223,11 +493,54 @@ class MembersType(Type):
         return element
 
     def decode(self, element):
-        values: dict[str, typing.Any] = {}
+        """An element for each member that is there, those of a SEQUENCE in
+        the order they are defined in (X.680 25.20), those of a SET in any
+        (X.680 27.9). An element the type does not have is an addition of
+        a later version if the type has an extension marker, which is left
+        out (X.693 8.6.2, X.680 7.1): in a SEQUENCE, after the root members
+        before the additions and before those after them. It is an error
+        otherwise, but to a lenient decoder, which leaves it out too.
 
-        for member in self.members:
+        """
+
+        only_elements(element)
+
+        in_any_order = isinstance(self, Set)
+        indexes = {member.name: index for index, member in enumerate(self.members)}
+        # Where the root members after the additions begin.
+        after = self.additions[1] if self.additions else len(self.members)
+        found = {}
+        # Where the next member of a SEQUENCE may be.
+        next_index = 0
+
+        for child in element:
+            name = child.tag
+            index = indexes.get(name)
+
+            if index is not None:
+                if name in found:
+                    raise member_error("The member is given more than once.", name)
+
+                if not in_any_order and index < next_index:
+                    raise member_error(
+                        "The member is out of the order of the SEQUENCE.", name
+                    )
+
+                found[name] = child
+                next_index = index + 1
+            elif self.lenient:
+                pass
+            elif self.additions is not None and (in_any_order or next_index <= after):
+                next_index = max(next_index, after)
+            else:
+                raise member_error("The type has no member of this name.", name)
+
+        values: dict[str, typing.Any] = {}
+        missing = missing_members(self.members, self.units, found)
+
+        for member, taken in zip(self.members, missing):
             name = member.name
-            member_element = element.find(name)
+            member_element = found.get(name)
 
             if member_element is not None:
                 try:
@@ -240,19 +553,10 @@ class MembersType(Type):
                     e.add_location(member)
                     raise e
                 values[name] = value
-            elif member.optional:
-                pass
-            elif member.has_known_default():
+            elif taken == "default":
                 values[name] = member.get_default()
-            elif member.has_default():
-                # Of a value not known, it is not in the value.
-                pass
-            else:
-                raise DecodeError(
-                    "{} member '{}' not found in the element.".format(
-                        self.__class__.__name__, name
-                    )
-                )
+            elif taken == "error":
+                raise member_error("A member is not found in the element.", name)
 
         return values
 
@@ -271,20 +575,14 @@ class ArrayType(Type):
 
     def encode(self, data):
         element = ElementTree.Element(self.name)
-
-        for entry in data:
-            element.append(self.element_type.encode_of(entry))
+        element.extend(in_items(self.element_type.encode_of, data))
 
         return element
 
     def decode(self, element):
-        values = []
+        only_elements(element)
 
-        for member_element in list(element):
-            value = self.element_type.decode_of(member_element)
-            values.append(value)
-
-        return values
+        return in_items(self.element_type.decode_of, list(element))
 
     def __repr__(self):
         return "{}({}, {})".format(
@@ -332,33 +630,54 @@ class Integer(NamedNumbersMixin, Type):
         return element
 
     def decode(self, element):
-        text = (element.text or "").strip()
+        text = text_or_nothing(element).strip(XML_SPACES)
 
-        # Digits after a sign or not, and not all that int() takes, as
-        # the "_" of 1_000.
-        if INTEGER.match(text) is None:
-            raise DecodeError("Expected an INTEGER, but got '{}'.".format(text))
+        # An XMLSignedNumber (X.693 8.3.6): a number, with no zero before
+        # its first digit (X.680 12.8), after a "-" or not, but -0 (X.680
+        # 19.9, 19.13), and not all that int() takes, as the "_" of 1_000.
+        if INTEGER.match(text) is None or text == "-0" or len(text.lstrip("-")) > 4300:
+            raise DecodeError("Expected an integer.")
 
         return int(text)
 
 
-INTEGER = re.compile(r"[-+]?[0-9]+\Z")
+INTEGER = re.compile(r"-?(0|[1-9][0-9]*)\Z")
 
-# A realnumber (X.680 12.9), after a "-" or not (X.680 21.9).
-REAL_NUMBER = re.compile(r"-?[0-9]+(\.[0-9]*)?([eE][-+]?[0-9]+)?")
+TOO_LARGE_FOR_REAL = "The number is too large for a REAL, a float of 64 bits here."
+
+TOO_CLOSE_TO_ZERO_FOR_REAL = (
+    "The number is not 0 and too close to 0 for a REAL, a float of 64 bits here."
+)
+
+# A realnumber (X.680 12.9), after a "-" or not (X.680 21.6): its first
+# digit is 0 only if it is its only digit or is before a point and a
+# fraction that is not all 0, and the exponent has no 0 before its first
+# digit (X.693 9.2.4).
+REAL_NUMBER = re.compile(
+    r"-?(0\.?|[1-9][0-9]*(\.[0-9]*)?([eE][-+]?(0|[1-9][0-9]*))?"
+    r"|0\.[0-9]*[1-9][0-9]*([eE][-+]?(0|[1-9][0-9]*))?)"
+)
+
+# Any digits, as XER was written with, as 0.0E0, which a lenient decoder
+# reads.
+OLD_REAL_NUMBER = re.compile(r"-?[0-9]+(\.[0-9]*)?([eE][-+]?[0-9]+)?")
 
 
 def xml_real(value):
-    """A finite float as an XER realnumber with an exponent: as repr()
-    has it and E0 if it is 0 or at least 0.0001 and less than 10, else
-    its fewest digits with one before the point. The digits are those of
-    the float, so it reads back as the same float.
+    """A finite float as an XER realnumber, after "-" or not: 0 as "0"
+    and minus zero as "-0" (X.680 21.6, X.693 9.2.1), and any other with an
+    exponent, as repr() has it and E0 if it is at least 0.0001 and less
+    than 10, else its fewest digits with one before the point. The digits
+    are those of the float, so it reads back as the same float.
 
     """
 
     text = repr(value)
 
-    if value == 0 or (abs(value) < 10 and "e" not in text):
+    if value == 0:
+        return "-0" if math.copysign(1.0, value) < 0 else "0"
+
+    if abs(value) < 10 and "e" not in text:
         return text + "E0"
 
     number = decimal.Decimal(repr(abs(value)))
@@ -377,7 +696,11 @@ class Real(Type):
         super(Real, self).__init__(name, "REAL")
 
     def encode(self, data):
-        data = float(data)
+        try:
+            data = float(data)
+        except OverflowError:
+            raise EncodeError(INTEGER_TOO_LARGE_FOR_REAL) from None
+
         element = ElementTree.Element(self.name)
 
         # The special values are empty elements (X.680 21.9).
@@ -393,13 +716,14 @@ class Real(Type):
         return element
 
     def decode(self, element):
-        text = (element.text or "").strip()
         children = list(element)
 
         if not children:
-            if REAL_NUMBER.fullmatch(text):
-                return float(text)
-        elif len(children) == 1 and not text:
+            return decode_real(text_in(element).strip(XML_SPACES), self.lenient)
+        elif (
+            len(children) == 1 and is_blank(element.text) and is_blank(children[0].tail)
+        ):
+            # The special values are empty elements (X.693 8.3.8).
             special = children[0]
 
             if special.text is None and len(special) == 0:
@@ -413,6 +737,27 @@ class Real(Type):
         raise DecodeError("Expected a real.")
 
 
+def decode_real(text, lenient=False):
+    """The REAL of an XER real number, which has to be one a float holds:
+    a number too large is not infinite, and one not 0 is not 0. A "-"
+    before the number is that of minus zero too (X.680 21.8).
+
+    """
+
+    if not (OLD_REAL_NUMBER if lenient else REAL_NUMBER).fullmatch(text):
+        raise DecodeError("Expected a real.")
+
+    value = float(text)
+
+    if math.isinf(value):
+        raise DecodeError(TOO_LARGE_FOR_REAL)
+
+    if value == 0 and re.search("[1-9]", re.split("[eE]", text)[0]):
+        raise DecodeError(TOO_CLOSE_TO_ZERO_FOR_REAL)
+
+    return value
+
+
 class Null(Type):
     def __init__(self, name):
         super(Null, self).__init__(name, "NULL")
@@ -421,7 +766,19 @@ class Null(Type):
         return ElementTree.Element(self.name)
 
     def decode(self, element):
+        # Nothing, but white-space (X.680 24.3, X.693 8.3.4).
+        if len(element) or not is_blank(element.text):
+            raise DecodeError("Expected nothing in the element of a NULL.")
+
         return None
+
+    def decode_of(self, element):
+        # Named as an item was written before, the identifier the items
+        # are given, if lenient.
+        if self.lenient and element.tag == getattr(self, "old_name", None):
+            return self.decode(element)
+
+        return super().decode_of(element)
 
 
 class BitString(Type):
@@ -440,7 +797,7 @@ class BitString(Type):
 
     def decode(self, element):
         # An xmlbstring may have space in it (X.680 12.10).
-        encoded = without_space(element.text)
+        encoded = without_space(text_or_nothing(element))
 
         if encoded.strip("01"):
             raise DecodeError("Expected 0 and 1 in a BIT STRING.")
@@ -477,7 +834,7 @@ class OctetString(Type):
     def decode(self, element):
         # An xmlhstring may have space in it (X.680 12.12), and an odd
         # number of digits is ended by a zero (X.680 22.3).
-        encoded = without_space(element.text)
+        encoded = without_space(text_or_nothing(element))
 
         if len(encoded) % 2:
             encoded += "0"
@@ -501,12 +858,13 @@ class ObjectIdentifier(StringType):
         return super().encode(data)
 
     def decode(self, element):
-        text = text_of(element)
+        # White-space may be around a lexical item (X.680 12.1.4, X.693
+        # 8.3.4), as around the numbers of an OBJECT IDENTIFIER (X.680
+        # 32.3).
+        text = text_or_nothing(element).strip(XML_SPACES)
 
         if object_identifier_arcs(text) is None:
-            raise DecodeError(
-                "Expected an OBJECT IDENTIFIER, but got '{}'.".format(text)
-            )
+            raise DecodeError("Expected an OBJECT IDENTIFIER.")
 
         return text
 
@@ -546,6 +904,18 @@ class Enumerated(Type):
         return element
 
     def decode(self, element):
+        # One empty element, of the item (X.693 8.3.7), which is one of a
+        # later version if the type has an extension marker and does not
+        # have it (X.693 8.6.4).
+        only_elements(element)
+
+        if len(element) == 0:
+            raise DecodeError("Expected an enumeration value.")
+
+        if len(element) > 1:
+            raise DecodeError("Expected one enumeration value, not more.")
+
+        check_empty(element[0], "Expected an enumeration value.")
         value = element[0].tag
 
         if value in self.value_to_data:
@@ -553,11 +923,7 @@ class Enumerated(Type):
         elif self.has_extension_marker:
             return None
         else:
-            raise DecodeError(
-                "Expected enumeration value {}, but got '{}'.".format(
-                    self.format_values(), value
-                )
-            )
+            raise DecodeError("Expected an enumeration value.")
 
     def encode_of(self, data):
         try:
@@ -572,21 +938,21 @@ class Enumerated(Type):
         return ElementTree.Element(value)
 
     def decode_of(self, element):
+        check_empty(element, "Expected an enumeration value.")
         value = element.tag
 
         try:
             return self.value_to_data[value]
         except KeyError:
-            raise DecodeError(
-                "Expected enumeration value {}, but got '{}'.".format(
-                    self.format_values(), value
-                )
-            )
+            if self.has_extension_marker:
+                return None
+
+            raise DecodeError("Expected an enumeration value.")
 
 
 class Sequence(MembersType):
-    def __init__(self, name, members):
-        super(Sequence, self).__init__(name, members, "SEQUENCE")
+    def __init__(self, name, members, additions=None):
+        super(Sequence, self).__init__(name, members, "SEQUENCE", additions)
 
 
 class CharacterString(Sequence):
@@ -608,8 +974,8 @@ class SequenceOf(ArrayType):
 
 
 class Set(MembersType):
-    def __init__(self, name, members):
-        super(Set, self).__init__(name, members, "SET")
+    def __init__(self, name, members, additions=None):
+        super(Set, self).__init__(name, members, "SET", additions)
 
 
 class SetOf(ArrayType):
@@ -647,6 +1013,17 @@ class Choice(Type):
         return element
 
     def decode(self, element):
+        # One element, of the alternative (X.680 29.11), which is one of a
+        # later version if the type has an extension marker and does not
+        # have it (X.693 8.6.3).
+        only_elements(element)
+
+        if len(element) == 0:
+            raise DecodeError("Expected an alternative of the CHOICE.")
+
+        if len(element) > 1:
+            raise DecodeError("Expected one alternative of the CHOICE, not more.")
+
         member_element = element[0]
         name = member_element.tag
 
@@ -655,9 +1032,7 @@ class Choice(Type):
         elif self.has_extension_marker:
             return (None, None)
         else:
-            raise DecodeError(
-                "Expected choice {}, but got '{}'.".format(self.format_names(), name)
-            )
+            raise DecodeError("Expected a name of an alternative of the CHOICE.")
         try:
             return (name, member.decode(member_element))
         except ErrorWithLocation as e:
@@ -687,9 +1062,10 @@ class Choice(Type):
         try:
             member = self.name_to_member[name]
         except KeyError:
-            raise DecodeError(
-                "Expected choice {}, but got '{}'.".format(self.format_names(), name)
-            )
+            if self.has_extension_marker:
+                return (None, None)
+
+            raise DecodeError("Expected a name of an alternative of the CHOICE.")
         try:
             return (name, member.decode(element))
         except ErrorWithLocation as e:
@@ -762,7 +1138,7 @@ class UTCTime(Type):
         return element
 
     def decode(self, element):
-        return utc_time_to_datetime(element.text)
+        return read_or(TIME, utc_time_to_datetime, text_in(element))
 
 
 class GeneralizedTime(Type):
@@ -776,7 +1152,7 @@ class GeneralizedTime(Type):
         return element
 
     def decode(self, element):
-        return generalized_time_to_datetime(element.text)
+        return read_or(TIME, generalized_time_to_datetime, text_in(element))
 
 
 class Date(StringType):
@@ -787,7 +1163,11 @@ class Date(StringType):
         return element
 
     def decode(self, element):
-        return datetime.date(*time.strptime(element.text, "%Y-%m-%d")[:3])
+        text = time_text(element)
+
+        return read_or(
+            TIME, lambda: datetime.date(*time.strptime(text, "%Y-%m-%d")[:3])
+        )
 
 
 class TimeOfDay(StringType):
@@ -800,7 +1180,11 @@ class TimeOfDay(StringType):
         return element
 
     def decode(self, element):
-        return datetime.time(*time.strptime(element.text, "%H:%M:%S")[3:6])
+        text = time_text(element)
+
+        return read_or(
+            TIME, lambda: datetime.time(*time.strptime(text, "%H:%M:%S")[3:6])
+        )
 
 
 class Duration(StringType):
@@ -811,8 +1195,8 @@ class Duration(StringType):
         return element
 
     def decode(self, element):
-        text = element.text or ""
-        validate_duration(text)
+        text = text_or_nothing(element).strip(XML_SPACES)
+        read_or("Invalid DURATION.", validate_duration, text)
         return text
 
 
@@ -826,7 +1210,12 @@ class DateTime(StringType):
         return element
 
     def decode(self, element):
-        return datetime.datetime(*time.strptime(element.text, "%Y-%m-%dT%H:%M:%S")[:6])
+        text = time_text(element)
+
+        return read_or(
+            TIME,
+            lambda: datetime.datetime(*time.strptime(text, "%Y-%m-%dT%H:%M:%S")[:6]),
+        )
 
 
 class Any(Type):
@@ -933,15 +1322,19 @@ class CompiledType(compiler.CompiledType):
 
         return CONTROL_TAG.sub(rb"<\1/>", encoded)
 
+    def __init__(self, type_, lenient=False):
+        super().__init__(type_)
+        self._lenient = lenient
+
     @reports_decode_errors
     def decode(self, data):
-        # A document type declaration can define entities, which are
-        # made as large as they say and read from where they say.
-        if b"<!DOCTYPE" in data:
-            raise DecodeError("A document type declaration is not supported.")
-
-        element = ElementTree.fromstring(data.decode("utf-8"))
         try:
+            element = parse(data, self._lenient)
+
+            # The document element is named after the type (X.693 8.3.1).
+            if element.tag != self._type.name:
+                raise DecodeError("The document element is not named as the type is.")
+
             return self._type.decode(element)
         except ErrorWithLocation as e:
             # Add member location
@@ -949,11 +1342,38 @@ class CompiledType(compiler.CompiledType):
             raise e
 
 
+def additions_of(descriptors):
+    """Where the additions begin and end in the members of `descriptors`,
+    with those of a group each, or None if there is no extension marker.
+
+    """
+
+    markers = []
+    count = 0
+
+    for descriptor in descriptors:
+        if descriptor == EXTENSION_MARKER:
+            markers.append(count)
+        elif isinstance(descriptor, list):
+            count += len(additions_flattened(descriptor))
+        else:
+            count += 1
+
+    if not markers:
+        return None
+
+    return (markers[0], markers[1] if len(markers) > 1 else count)
+
+
 class Compiler(compiler.Compiler):
+    def __init__(self, specification, numeric_enums=False, lenient=False):
+        super().__init__(specification, numeric_enums)
+        self._lenient = lenient
+
     def process_type(self, type_name, type_descriptor, module_name):
         compiled_type = self.compile_type(type_name, type_descriptor, module_name)
 
-        return CompiledType(compiled_type)
+        return CompiledType(compiled_type, self._lenient)
 
     def compile_type(self, name, type_descriptor, module_name):
         module_name = self.get_module_name(type_descriptor, module_name)
@@ -962,26 +1382,14 @@ class Compiler(compiler.Compiler):
         compiled: Type
         if type_name == "SEQUENCE":
             members, _ = self.compile_members(type_descriptor["members"], module_name)
-            compiled = Sequence(name, members)
+            compiled = Sequence(name, members, additions_of(type_descriptor["members"]))
         elif type_name == "SEQUENCE OF":
-            element = type_descriptor["element"]
-            compiled = SequenceOf(
-                name,
-                self.compile_type(
-                    element_name_of(type_descriptor), element, module_name
-                ),
-            )
+            compiled = SequenceOf(name, self.compile_item(type_descriptor, module_name))
         elif type_name == "SET":
             members, _ = self.compile_members(type_descriptor["members"], module_name)
-            compiled = Set(name, members)
+            compiled = Set(name, members, additions_of(type_descriptor["members"]))
         elif type_name == "SET OF":
-            element = type_descriptor["element"]
-            compiled = SetOf(
-                name,
-                self.compile_type(
-                    element_name_of(type_descriptor), element, module_name
-                ),
-            )
+            compiled = SetOf(name, self.compile_item(type_descriptor, module_name))
         elif type_name == "CHOICE":
             compiled = Choice(
                 name, *self.compile_members(type_descriptor["members"], module_name)
@@ -1074,13 +1482,37 @@ class Compiler(compiler.Compiler):
             else:
                 compiled = self.compile_user_type(name, type_name, module_name)
 
+        compiled.lenient = self._lenient
+
+        if isinstance(compiled, MembersType) and type_name in ("SEQUENCE", "SET"):
+            compiled.units = addition_units(type_descriptor["members"])
+
         return compiled
+
+    def compile_item(self, type_descriptor, module_name):
+        """The type of the items of a SEQUENCE OF or a SET OF, named as
+        their elements are: a NULL as its type, whatever its items are
+        named, as its value is empty (X.680 26.4, 26.9, 26.10, Table 5), and
+        that name before, which a lenient decoder still reads.
+
+        """
+
+        item = self.compile_type(
+            element_name_of(type_descriptor), type_descriptor["element"], module_name
+        )
+
+        if isinstance(item, Null):
+            item = self.copy(item)
+            item.old_name = item.name
+            item.name = element_name_of(type_descriptor, False).replace(" ", "_")
+
+        return item
 
 
 class XERCodec(Codec):
     @staticmethod
     def compile_dict(specification, numeric_enums: bool = False, lenient=False):
-        return Compiler(specification, numeric_enums).process()
+        return Compiler(specification, numeric_enums, lenient).process()
 
     @staticmethod
     def decode_full_length(data):

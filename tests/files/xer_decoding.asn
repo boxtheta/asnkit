@@ -1,0 +1,70 @@
+-- Types to decode XER of: a CHOICE, a SEQUENCE and a SET with an
+-- extension marker and without, a SEQUENCE with root members after its
+-- additions, a REAL, an INTEGER, a NULL, an ENUMERATED with an extension
+-- marker, SEQUENCE OFs and a SET OF, of NULL too, a character string,
+-- the types of text with no white-space in it, and SEQUENCEs with a group
+-- of additions and with a DEFAULT addition. tests/files/xer_decoding.json has what a
+-- decoder makes of XML given as these types, and what it rejects, worked
+-- out of X.693 and X.680.
+
+XerDecoding DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+
+C ::= CHOICE { x INTEGER, y BOOLEAN }
+
+E ::= SEQUENCE { c C }
+
+S ::= SEQUENCE { a INTEGER }
+
+R ::= SEQUENCE { r REAL }
+
+CX ::= CHOICE { x INTEGER, ... }
+
+SX ::= SEQUENCE { a INTEGER, ..., b BOOLEAN OPTIONAL }
+
+T ::= SET { a INTEGER, b BOOLEAN }
+
+TX ::= SET { a INTEGER, ... }
+
+O ::= SEQUENCE { a INTEGER, b INTEGER OPTIONAL, c INTEGER }
+
+M ::= SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL, ..., c INTEGER }
+
+I ::= INTEGER
+
+N ::= SEQUENCE { n NULL }
+
+EN ::= ENUMERATED { one, two, ... }
+
+Q ::= SEQUENCE { e EN }
+
+L ::= SEQUENCE OF INTEGER
+
+LC ::= SEQUENCE OF CX
+
+LE ::= SEQUENCE OF EN
+
+LN ::= SEQUENCE OF NULL
+
+LZ ::= SEQUENCE OF z NULL
+
+NN ::= NULL
+
+LNN ::= SET OF NN
+
+ST ::= SEQUENCE { s UTF8String }
+
+TM ::= SEQUENCE {
+  o OBJECT IDENTIFIER,
+  d DATE,
+  t TIME-OF-DAY,
+  dt DATE-TIME,
+  du DURATION
+}
+
+GT ::= GeneralizedTime
+
+G ::= SEQUENCE { a INTEGER, ..., [[ b INTEGER, d BOOLEAN OPTIONAL ]], e INTEGER OPTIONAL, ..., c INTEGER }
+
+D ::= SEQUENCE { a INTEGER, ..., b INTEGER DEFAULT 7, c INTEGER OPTIONAL }
+
+END

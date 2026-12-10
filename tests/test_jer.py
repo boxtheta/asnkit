@@ -7,8 +7,12 @@
 
 
 import json
+import os
 import unittest
+
+import asnkitrt
 from tests import compiled as fixtures
+from tests.vectors.values import from_json, to_json
 import sys
 import math
 from asnkitrt.codecs import utc_time_to_datetime as ut2dt
@@ -176,9 +180,7 @@ class JerTest(unittest.TestCase):
         with self.assertRaises(fixtures.DecodeError) as cm:
             foo.decode("A", b'"c"')
 
-        self.assertEqual(
-            str(cm.exception), "A: Expected enumeration value 'a' or 'b', but got 'c'."
-        )
+        self.assertEqual(str(cm.exception), "A: Expected an enumeration value.")
 
     def test_sequence(self):
         foo = fixtures.compile_string(
@@ -271,7 +273,7 @@ class JerTest(unittest.TestCase):
             foo.decode("A", b'{"c": null}')
 
         self.assertEqual(
-            str(cm.exception), "A: Expected choice 'a' or 'b', but got 'c'."
+            str(cm.exception), "A: Expected a name of an alternative of the CHOICE."
         )
 
     def test_utf8_string(self):
@@ -947,6 +949,136 @@ class JerTest(unittest.TestCase):
 
         with self.assertRaises(NotImplementedError):
             foo.encode("T", {"id": 1, "value": b"\x05"})
+
+
+FILES = os.path.join(os.path.dirname(__file__), "files")
+
+
+def read_file(name):
+    with open(os.path.join(FILES, name), "rb") as fin:
+        return fin.read()
+
+
+def load_jer_decoding(lenient=False):
+    return asnkitrt.runtime.load(read_file("jer_decoding.asni"), "jer", lenient=lenient)
+
+
+class JerDecodingTest(unittest.TestCase):
+    """What a decoder makes of JSON given as the types of
+    tests/files/jer_decoding.asn, and what it rejects, as
+    tests/files/jer_decoding.json says, worked out of X.697.
+
+    """
+
+    maxDiff = None
+    CASES = json.loads(read_file("jer_decoding.json"))
+
+    def test_the_file_is_what_the_compiler_makes(self):
+        compiled = asnkitrt.syntax.from_asni(
+            fixtures.compile_files_to_asni("tests/files/jer_decoding.asn")
+        )
+
+        self.assertEqual(
+            asnkitrt.syntax.from_asni(read_file("jer_decoding.asni")).modules,
+            compiled.modules,
+        )
+
+    def test_decodes(self):
+        specs = {False: load_jer_decoding(), True: load_jer_decoding(lenient=True)}
+
+        for case in self.CASES["decodes"]:
+            with self.subTest(type=case["type"], jer=case["jer"]):
+                spec = specs[case.get("lenient", False)]
+                decoded = spec.decode(case["type"], case["jer"].encode("utf-8"))
+
+                # 0.0 == -0.0 in Python, so the values are compared as
+                # they are written, with the sign of a zero.
+                self.assertEqual(to_json(decoded), case["value"])
+                self.assertEqual(from_json(case["value"]), decoded)
+
+                if "reencoded" in case:
+                    self.assertEqual(
+                        spec.encode(case["type"], decoded),
+                        case["reencoded"].encode("utf-8"),
+                    )
+
+    def test_errors(self):
+        """Each error tells where it is and what is wrong."""
+
+        specs = {False: load_jer_decoding(), True: load_jer_decoding(lenient=True)}
+
+        for case in self.CASES["errors"]:
+            with self.subTest(type=case["type"], jer=case["jer"]):
+                spec = specs[case.get("lenient", False)]
+
+                with self.assertRaises(asnkitrt.DecodeError) as cm:
+                    spec.decode(case["type"], case["jer"].encode("utf-8"))
+
+                self.assertEqual(cm.exception.location_str, case["location"])
+                self.assertEqual(cm.exception.message, case["message"])
+                self.assertEqual(
+                    str(cm.exception), case["location"] + ": " + case["message"]
+                )
+
+    def test_a_real_is_written_as_it_was(self):
+        """The special values, of a type that has them, are the strings of
+        X.697 23.2, and the digits those of `repr()`.
+
+        """
+
+        spec = load_jer_decoding()
+
+        for value, written in [
+            (float("inf"), b'{"r":"INF"}'),
+            (float("-inf"), b'{"r":"-INF"}'),
+            (float("nan"), b'{"r":"NaN"}'),
+            (-0.0, b'{"r":"-0"}'),
+            (0.0, b'{"r":0.0}'),
+            (0.1, b'{"r":0.1}'),
+            (40.0, b'{"r":40.0}'),
+            (5e-324, b'{"r":5e-324}'),
+            (1.5e16, b'{"r":1.5e+16}'),
+            (1e-7, b'{"r":1e-07}'),
+            (1.7976931348623157e308, b'{"r":1.7976931348623157e+308}'),
+        ]:
+            with self.subTest(value=value):
+                self.assertEqual(spec.encode("R", {"r": value}), written)
+
+    def test_a_real_given_as_an_integer_is_written_as_one(self):
+        """An integer given to the encoder as a REAL is written as an
+        integer, and a REAL decoded is a float, written with a fraction.
+
+        """
+
+        spec = load_jer_decoding()
+
+        # Integers that are bigints in JavaScript, of which the runtime for
+        # WebAssembly writes a REAL as an integer too: a number there is
+        # always a float. The tests of the runtimes for Rust and the JVM
+        # have 40. One a float holds only to the nearest one is written as
+        # it is, and the decoder reads the nearest one.
+        self.assertEqual(spec.encode("R", {"r": 2**60}), b'{"r":1152921504606846976}')
+        self.assertEqual(
+            spec.encode("R", {"r": 2**60 + 1}), b'{"r":1152921504606846977}'
+        )
+        self.assertEqual(spec.encode("R", {"r": 40.0}), b'{"r":40.0}')
+
+        # One a float does not hold is not a REAL here.
+        for value in [10**400, -(10**400), 2**1024 - 2**970]:
+            with self.subTest(value=value):
+                with self.assertRaises(asnkitrt.EncodeError) as cm:
+                    spec.encode("R", {"r": value})
+
+                self.assertEqual(
+                    str(cm.exception), "R.r: The integer is too large for a REAL."
+                )
+
+        self.assertEqual(
+            spec.encode("R", {"r": 2**1024 - 2**970 - 1}),
+            b'{"r":' + str(2**1024 - 2**970 - 1).encode() + b"}",
+        )
+        self.assertEqual(spec.decode("R", b'{"r":40}'), {"r": 40.0})
+        self.assertIsInstance(spec.decode("R", b'{"r":40}')["r"], float)
 
 
 if __name__ == "__main__":

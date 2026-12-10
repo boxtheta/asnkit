@@ -1,0 +1,880 @@
+{
+ "comment": [
+  "XML given to a BASIC-XER decoder as types of tests/files/xer_decoding.asn, compiled to",
+  "tests/files/xer_decoding.asni: what it decodes to, and what XER writes of that value",
+  "again, in 'decodes', and what is an error, in 'errors', worked out by hand of X.693 and",
+  "X.680, as 'why' tells, and not taken from a runtime. 'lenient' is how the specification",
+  "is loaded, false if it is not there. Values are written as in tests/vectors",
+  "(tests/vectors/values.py), and 'reencoded', when there is one, is the text XER writes",
+  "of the value decoded. An error has the 'location' of what is wrong, with the index of an",
+  "item in [], and the 'message' the runtimes give.",
+  "Licensed under the Apache License 2.0, see LICENSE-COMPILER."
+ ],
+ "decodes": [
+  {
+   "type": "E",
+   "xer": "<E><c><x>1</x></c></E>",
+   "value": {"c": {"$choice": ["x", 1]}},
+   "reencoded": "<E><c><x>1</x></c></E>",
+   "why": "A CHOICE is the element of one alternative (X.680 29.11)."
+  },
+  {
+   "type": "CX",
+   "xer": "<CX><z>1</z></CX>",
+   "value": {"$choice": ["", null]},
+   "why": "An element in place of an alternative a CHOICE with an extension marker does not have is one of a later version (X.693 8.6.3), which a decoder never takes as an error (X.680 6, 7.2)."
+  },
+  {
+   "type": "SX",
+   "xer": "<SX><a>1</a><zzz>2</zzz></SX>",
+   "value": {"a": 1},
+   "reencoded": "<SX><a>1</a></SX>",
+   "why": "An element a SEQUENCE with an extension marker does not have is an addition of a later version (X.693 8.6.1, 8.6.2), which a decoder never takes as an error (X.680 6, 7.1); the runtimes leave it out."
+  },
+  {
+   "type": "SX",
+   "xer": "<SX><a>1</a><b><true/></b><zzz>2</zzz><yyy/></SX>",
+   "value": {"a": 1, "b": true},
+   "reencoded": "<SX><a>1</a><b><true /></b></SX>",
+   "why": "The additions a decoder does not know are after those it knows, as they are added at the end (X.680 25.20, X.693 8.6.2)."
+  },
+  {
+   "type": "S",
+   "xer": "<S><a>1</a><zzz>2</zzz></S>",
+   "lenient": true,
+   "value": {"a": 1},
+   "reencoded": "<S><a>1</a></S>",
+   "why": "Told to be lenient, a decoder leaves out an element the type does not have, as BER leaves out what is after the members."
+  },
+  {
+   "type": "S",
+   "xer": "<S><zzz>2</zzz><a>1</a></S>",
+   "lenient": true,
+   "value": {"a": 1},
+   "reencoded": "<S><a>1</a></S>",
+   "why": "Wherever it is."
+  },
+  {
+   "type": "S",
+   "xer": "<S x=\"1\" xmlns=\"urn:x\"><!-- c --><a>1</a><?pi?></S>",
+   "lenient": true,
+   "value": {"a": 1},
+   "reencoded": "<S><a>1</a></S>",
+   "why": "Told to be lenient, a decoder leaves out attributes, namespaces, comments and processing instructions, which BASIC-XER does not have (X.693 8.1.2, 8.3.1)."
+  },
+  {
+   "type": "T",
+   "xer": "<T><b><true/></b><a>1</a></T>",
+   "value": {"a": 1, "b": true},
+   "reencoded": "<T><a>1</a><b><true /></b></T>",
+   "why": "The members of a SET are in any order (X.680 27.9)."
+  },
+  {
+   "type": "TX",
+   "xer": "<TX><zzz/><a>1</a></TX>",
+   "value": {"a": 1},
+   "reencoded": "<TX><a>1</a></TX>",
+   "why": "An addition of a later version of a SET is anywhere, as the members are (X.680 27.9, X.693 8.6.2)."
+  },
+  {
+   "type": "M",
+   "xer": "<M><a>1</a><b>2</b><c>3</c></M>",
+   "value": {"a": 1, "b": 2, "c": 3},
+   "reencoded": "<M><a>1</a><b>2</b><c>3</c></M>",
+   "why": "The members of a SEQUENCE are in the order they are defined in (X.680 25.20): the additions before the root members after the second extension marker."
+  },
+  {
+   "type": "M",
+   "xer": "<M><a>1</a><zzz/><c>3</c></M>",
+   "value": {"a": 1, "c": 3},
+   "reencoded": "<M><a>1</a><c>3</c></M>",
+   "why": "An addition of a later version is where the additions are (X.693 8.6.2)."
+  },
+  {
+   "type": "O",
+   "xer": "<O>\n  <a>1</a>\n  <c>3</c>\n</O>",
+   "value": {"a": 1, "c": 3},
+   "reencoded": "<O><a>1</a><c>3</c></O>",
+   "why": "An OPTIONAL member may be absent (X.680 25.20), and white-space is between the elements (X.693 8.3.4)."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>-0</r></R>",
+   "value": {"r": {"$float": "-0.0"}},
+   "reencoded": "<R><r>-0</r></R>",
+   "why": "A \"-\" before 0 is that of minus zero (X.680 21.8), which XER writes so (X.680 21.6, X.693 9.2.1)."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>0</r></R>",
+   "value": {"r": 0.0},
+   "reencoded": "<R><r>0</r></R>",
+   "why": "Zero is 0 (X.680 21.6 NOTE, X.693 9.2.1)."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r> 1.7976931348623157E308 </r></R>",
+   "value": {"r": 1.7976931348623157e308},
+   "reencoded": "<R><r>1.7976931348623157E308</r></R>",
+   "why": "The largest number a float of 64 bits holds."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>4E-324</r></R>",
+   "value": {"r": 5e-324},
+   "reencoded": "<R><r>5.0E-324</r></R>",
+   "why": "A number a float of 64 bits does not hold, but rounds to one that is not 0."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r> <MINUS-INFINITY/> </r></R>",
+   "value": {"r": {"$float": "-inf"}},
+   "reencoded": "<R><r><MINUS-INFINITY /></r></R>",
+   "why": "A special value is an empty element (X.680 21.6, X.693 8.3.8)."
+  },
+  {
+   "type": "I",
+   "xer": "<I> -12 </I>",
+   "value": -12,
+   "reencoded": "<I>-12</I>",
+   "why": "An XMLSignedNumber (X.680 19.9, X.693 8.3.6), with white-space around it (X.693 8.3.4)."
+  },
+  {
+   "type": "N",
+   "xer": "<N><n> </n></N>",
+   "value": {"n": null},
+   "reencoded": "<N><n /></N>",
+   "why": "A NULL is empty (X.680 24.3), but for white-space (X.693 8.3.4)."
+  },
+  {
+   "type": "Q",
+   "xer": "<Q><e><three/></e></Q>",
+   "value": {"e": null},
+   "why": "An item an ENUMERATED with an extension marker does not have is one of a later version (X.693 8.6.4)."
+  },
+  {
+   "type": "L",
+   "xer": "<L><INTEGER>1</INTEGER> <INTEGER>2</INTEGER></L>",
+   "value": [1, 2],
+   "reencoded": "<L><INTEGER>1</INTEGER><INTEGER>2</INTEGER></L>",
+   "why": "An item is an element named after its type (X.680 26.10, Table 4)."
+  },
+  {
+   "type": "LC",
+   "xer": "<LC><x>1</x><z>2</z></LC>",
+   "value": [{"$choice": ["x", 1]}, {"$choice": ["", null]}],
+   "why": "An item of a CHOICE is the element of the alternative (X.680 26.5, Table 5), and one of an alternative of a later version (X.693 8.6.3)."
+  },
+  {
+   "type": "LE",
+   "xer": "<LE><one/><three/></LE>",
+   "value": ["one", null],
+   "why": "An item of an ENUMERATED is the empty element of its value (X.680 26.7, X.693 8.3.7), and one of an item of a later version (X.693 8.6.4)."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>0.05E3</r></R>",
+   "value": {"r": 50.0},
+   "reencoded": "<R><r>5.0E1</r></R>",
+   "why": "The first digit is 0 before a point and a fraction that is not all 0 (X.680 12.9)."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>-0.0E5</r></R>",
+   "lenient": true,
+   "value": {"r": {"$float": "-0.0"}},
+   "reencoded": "<R><r>-0</r></R>",
+   "why": "Told to be lenient, a decoder reads any digits, as XER was written with: -0.0E0."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>0.0E0</r></R>",
+   "lenient": true,
+   "value": {"r": 0.0},
+   "reencoded": "<R><r>0</r></R>",
+   "why": "As 0 was written."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>01.5</r></R>",
+   "lenient": true,
+   "value": {"r": 1.5},
+   "reencoded": "<R><r>1.5E0</r></R>",
+   "why": "Any digits."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>1E05</r></R>",
+   "lenient": true,
+   "value": {"r": 100000.0},
+   "reencoded": "<R><r>1.0E5</r></R>",
+   "why": "Any digits of the exponent."
+  },
+  {
+   "type": "LN",
+   "xer": "<LN><NULL/></LN>",
+   "value": [null],
+   "reencoded": "<LN><NULL /></LN>",
+   "why": "An item that is a NULL is the empty element named as its type (X.680 26.4, Table 5)."
+  },
+  {
+   "type": "LZ",
+   "xer": "<LZ><NULL/><NULL/></LZ>",
+   "value": [null, null],
+   "reencoded": "<LZ><NULL /><NULL /></LZ>",
+   "why": "Whatever name the items are given, which is that of an item of an XMLDelimitedItem only, and a NULL is an XMLValueList (X.680 26.4, 26.9, 26.10, Table 5)."
+  },
+  {
+   "type": "LNN",
+   "xer": "<LNN><NN/></LNN>",
+   "value": [null],
+   "reencoded": "<LNN><NN /></LNN>",
+   "why": "The name of the type is the name it is defined as (X.680 26.10)."
+  },
+  {
+   "type": "LZ",
+   "xer": "<LZ><z/></LZ>",
+   "lenient": true,
+   "value": [null],
+   "reencoded": "<LZ><NULL /></LZ>",
+   "why": "Told to be lenient, a decoder reads an item named as the items are given, as XER was written with."
+  },
+  {
+   "type": "ST",
+   "xer": "<ST><s>\n</s></ST>",
+   "value": {"s": "\n"},
+   "reencoded": "<ST><s>\n</s></ST>",
+   "why": "A line feed is a character of an xmlcstring, written as it is (X.680 12.15)."
+  },
+  {
+   "type": "ST",
+   "xer": "<ST><s>\t</s></ST>",
+   "value": {"s": "\t"},
+   "reencoded": "<ST><s>\t</s></ST>",
+   "why": "So is a tab."
+  },
+  {
+   "type": "ST",
+   "xer": "<ST><s>&#13;</s></ST>",
+   "value": {"s": "\r"},
+   "reencoded": "<ST><s>&#13;</s></ST>",
+   "why": "A carriage return is a reference, as XML reads one as a line feed (XML 1.0 2.11)."
+  },
+  {
+   "type": "ST",
+   "xer": "<ST><s> \n\t&#13;</s></ST>",
+   "value": {"s": " \n\t\r"},
+   "reencoded": "<ST><s> \n\t&#13;</s></ST>",
+   "why": "White-space and nothing else."
+  },
+  {
+   "type": "ST",
+   "xer": "<ST><s>&lt;!DOCTYPE x&gt;</s></ST>",
+   "value": {"s": "<!DOCTYPE x>"},
+   "reencoded": "<ST><s>&lt;!DOCTYPE x&gt;</s></ST>",
+   "why": "Text that reads as a document type declaration is not one."
+  },
+  {
+   "type": "ST",
+   "xer": "<ST><s><![CDATA[<!DOCTYPE x>]]></s></ST>",
+   "lenient": true,
+   "value": {"s": "<!DOCTYPE x>"},
+   "reencoded": "<ST><s>&lt;!DOCTYPE x&gt;</s></ST>",
+   "why": "Told to be lenient, a decoder reads a CDATA section as its text."
+  },
+  {
+   "type": "TM",
+   "xer": "<TM><o> 1.2 </o><d> 2024-01-02 </d><t>\n10:11:12 </t><dt> 2024-01-02T10:11:12</dt><du> P1D </du></TM>",
+   "value": {"o": "1.2", "d": {"$date": "2024-01-02"}, "t": {"$time": "10:11:12"}, "dt": {"$datetime": "2024-01-02T10:11:12"}, "du": "P1D"},
+   "reencoded": "<TM><o>1.2</o><d>2024-01-02</d><t>10:11:12</t><dt>2024-01-02T10:11:12</dt><du>P1D</du></TM>",
+   "why": "White-space may be around a lexical item (X.680 12.1.4, X.693 8.3.4), as the numbers of an OBJECT IDENTIFIER (X.680 32.3) and the xmltstring of a time (X.680 38.3.2)."
+  },
+  {
+   "type": "S",
+   "xer": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<S><a>1</a></S>",
+   "value": {"a": 1},
+   "reencoded": "<S><a>1</a></S>",
+   "why": "The XML declaration of XER, and white-space after it (X.693 8.2.1, 8.2.2)."
+  },
+  {
+   "type": "S",
+   "xer": "<?xml version='1.0'?><S><a>1</a></S>",
+   "lenient": true,
+   "value": {"a": 1},
+   "reencoded": "<S><a>1</a></S>",
+   "why": "Told to be lenient, a decoder reads any declaration of XML 1.0 in UTF-8."
+  },
+  {
+   "type": "S",
+   "xer": "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?><S><a>1</a></S>",
+   "lenient": true,
+   "value": {"a": 1},
+   "reencoded": "<S><a>1</a></S>",
+   "why": "In UTF-8, whichever way it is spelled."
+  },
+  {
+   "type": "S",
+   "xer": "﻿ <S><a>1</a></S>",
+   "lenient": true,
+   "value": {"a": 1},
+   "reencoded": "<S><a>1</a></S>",
+   "why": "And a byte order mark and white-space before the document element."
+  },
+  {
+   "type": "S",
+   "xer": "<n:S><a>1</a></n:S>",
+   "lenient": true,
+   "value": {"a": 1},
+   "reencoded": "<S><a>1</a></S>",
+   "why": "And the local name of an element of a prefix not declared."
+  },
+  {
+   "type": "G",
+   "xer": "<G><a>1</a><c>3</c></G>",
+   "value": {"a": 1, "c": 3},
+   "reencoded": "<G><a>1</a><c>3</c></G>",
+   "why": "A group of additions is there or not as a whole (X.680 25.13): with none of its members it is not, though b is not OPTIONAL, and a value of no addition is of the version before them."
+  },
+  {
+   "type": "G",
+   "xer": "<G><a>1</a><b>2</b><c>3</c></G>",
+   "value": {"a": 1, "b": 2, "c": 3},
+   "reencoded": "<G><a>1</a><b>2</b><c>3</c></G>",
+   "why": "A group that is there has its members that are not OPTIONAL."
+  },
+  {
+   "type": "D",
+   "xer": "<D><a>1</a></D>",
+   "value": {"a": 1},
+   "reencoded": "<D><a>1</a></D>",
+   "why": "A value of no addition is of the version before them, in which b is not, so it has no default, as PER decodes it."
+  },
+  {
+   "type": "D",
+   "xer": "<D><a>1</a><c>2</c></D>",
+   "value": {"a": 1, "b": 7, "c": 2},
+   "reencoded": "<D><a>1</a><b>7</b><c>2</c></D>",
+   "why": "A value of a later addition has those before it, so b, not given, is its default."
+  }
+ ],
+ "errors": [
+  {
+   "type": "S",
+   "xer": "<S><a>1</a><zzz>2</zzz></S>",
+   "location": "S.zzz",
+   "message": "The type has no member of this name.",
+   "why": "A SEQUENCE without an extension marker has an element for each of its members and nothing else (X.680 25.18, 25.20)."
+  },
+  {
+   "type": "S",
+   "xer": "<S><zzz>2</zzz><a>1</a></S>",
+   "location": "S.zzz",
+   "message": "The type has no member of this name.",
+   "why": "The same."
+  },
+  {
+   "type": "T",
+   "xer": "<T><a>1</a><zzz/><b><true/></b></T>",
+   "location": "T.zzz",
+   "message": "The type has no member of this name.",
+   "why": "The same of a SET (X.680 27.7)."
+  },
+  {
+   "type": "M",
+   "xer": "<M><a>1</a><c>3</c><zzz/></M>",
+   "location": "M.zzz",
+   "message": "The type has no member of this name.",
+   "why": "An addition of a later version is not after the root members after the additions (X.680 25.20, X.693 8.6.2)."
+  },
+  {
+   "type": "E",
+   "xer": "<E><c><x>1</x><y><true/></y></c></E>",
+   "location": "E.c",
+   "message": "Expected one alternative of the CHOICE, not more.",
+   "why": "A CHOICE is the element of one alternative (X.680 29.11), not two."
+  },
+  {
+   "type": "E",
+   "xer": "<E><c><x>1</x><y><true/></y></c></E>",
+   "lenient": true,
+   "location": "E.c",
+   "message": "Expected one alternative of the CHOICE, not more.",
+   "why": "Also to a lenient decoder, which would have to choose one."
+  },
+  {
+   "type": "E",
+   "xer": "<E><c><x>1</x><x>2</x></c></E>",
+   "location": "E.c",
+   "message": "Expected one alternative of the CHOICE, not more.",
+   "why": "Nor the same twice."
+  },
+  {
+   "type": "CX",
+   "xer": "<CX><z>1</z><x>1</x></CX>",
+   "location": "CX",
+   "message": "Expected one alternative of the CHOICE, not more.",
+   "why": "An alternative of a later version is one element in place of one the decoder knows (X.693 8.6.3), not one more."
+  },
+  {
+   "type": "E",
+   "xer": "<E><c></c></E>",
+   "location": "E.c",
+   "message": "Expected an alternative of the CHOICE.",
+   "why": "Nor none."
+  },
+  {
+   "type": "E",
+   "xer": "<E><c><x>1</x></c><c><x>2</x></c></E>",
+   "location": "E.c",
+   "message": "The member is given more than once.",
+   "why": "A SEQUENCE has one element for each member that is there (X.680 25.18, 25.20)."
+  },
+  {
+   "type": "S",
+   "xer": "<S><a>1</a><a>2</a></S>",
+   "location": "S.a",
+   "message": "The member is given more than once.",
+   "why": "The same."
+  },
+  {
+   "type": "S",
+   "xer": "<S><a>1</a><a>2</a></S>",
+   "lenient": true,
+   "location": "S.a",
+   "message": "The member is given more than once.",
+   "why": "Also to a lenient decoder, which would have to choose one."
+  },
+  {
+   "type": "T",
+   "xer": "<T><a>1</a><b><true/></b><a>2</a></T>",
+   "location": "T.a",
+   "message": "The member is given more than once.",
+   "why": "The same of a SET (X.680 27.7, 27.9)."
+  },
+  {
+   "type": "O",
+   "xer": "<O><c>3</c><a>1</a></O>",
+   "location": "O.a",
+   "message": "The member is out of the order of the SEQUENCE.",
+   "why": "The members of a SEQUENCE are in the order they are defined in (X.680 25.20)."
+  },
+  {
+   "type": "O",
+   "xer": "<O><a>1</a><c>3</c><b>2</b></O>",
+   "location": "O.b",
+   "message": "The member is out of the order of the SEQUENCE.",
+   "why": "The same."
+  },
+  {
+   "type": "O",
+   "xer": "<O><a>1</a><c>3</c><b>2</b></O>",
+   "lenient": true,
+   "location": "O.b",
+   "message": "The member is out of the order of the SEQUENCE.",
+   "why": "Also to a lenient decoder: the member is one of the type."
+  },
+  {
+   "type": "M",
+   "xer": "<M><a>1</a><c>3</c><b>2</b></M>",
+   "location": "M.b",
+   "message": "The member is out of the order of the SEQUENCE.",
+   "why": "The additions are before the root members after the second extension marker (X.680 25.20)."
+  },
+  {
+   "type": "SX",
+   "xer": "<SX><zzz>2</zzz><a>1</a></SX>",
+   "location": "SX.a",
+   "message": "The member is out of the order of the SEQUENCE.",
+   "why": "An addition of a later version is after the root members before the additions (X.693 8.6.2)."
+  },
+  {
+   "type": "O",
+   "xer": "<O><a>1</a></O>",
+   "location": "O.c",
+   "message": "A member is not found in the element.",
+   "why": "A member not OPTIONAL and with no DEFAULT is there (X.680 25.20)."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>1E400</r></R>",
+   "location": "R.r",
+   "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "why": "A finite number, which a float of 64 bits would make infinite, another value (X.680 21.3)."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>-1E400</r></R>",
+   "location": "R.r",
+   "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "why": "The same."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>1E-400</r></R>",
+   "location": "R.r",
+   "message": "The number is not 0 and too close to 0 for a REAL, a float of 64 bits here.",
+   "why": "A number that is not 0, which a float of 64 bits would make 0, another value."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>-2E-400</r></R>",
+   "location": "R.r",
+   "message": "The number is not 0 and too close to 0 for a REAL, a float of 64 bits here.",
+   "why": "The same, which would be minus zero."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>INF</r></R>",
+   "location": "R.r",
+   "message": "Expected a real.",
+   "why": "A special value is an empty element in BASIC-XER, not the text of X.680 21.6 (X.693 8.3.8)."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>NaN</r></R>",
+   "location": "R.r",
+   "message": "Expected a real.",
+   "why": "The same."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r><MINUS-ZERO/></r></R>",
+   "location": "R.r",
+   "message": "Expected a real.",
+   "why": "There is no such special value: minus zero is \"-0\" (X.680 21.6, 21.8)."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r><PLUS-INFINITY/>x</r></R>",
+   "location": "R.r",
+   "message": "Expected a real.",
+   "why": "A special value is the empty element and nothing else (X.680 21.6)."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>+1</r></R>",
+   "location": "R.r",
+   "message": "Expected a real.",
+   "why": "A realnumber has no sign (X.680 12.9, 21.6)."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>&#xA0;1</r></R>",
+   "location": "R.r",
+   "message": "Expected a real.",
+   "why": "White-space is a space, a tab, a line feed or a carriage return (X.693 8.1.4, 8.3.4), not a no-break space."
+  },
+  {
+   "type": "I",
+   "xer": "<I>+1</I>",
+   "location": "I",
+   "message": "Expected an integer.",
+   "why": "An XMLSignedNumber is a number after a \"-\" or not (X.680 19.9, X.693 8.3.6)."
+  },
+  {
+   "type": "I",
+   "xer": "<I>01</I>",
+   "location": "I",
+   "message": "Expected an integer.",
+   "why": "A number has no zero before its first digit (X.680 12.8)."
+  },
+  {
+   "type": "I",
+   "xer": "<I>-0</I>",
+   "location": "I",
+   "message": "Expected an integer.",
+   "why": "0 has no \"-\" (X.680 19.13)."
+  },
+  {
+   "type": "S",
+   "xer": "<S>x<a>1</a></S>",
+   "location": "S",
+   "message": "Expected elements, not text.",
+   "why": "A value of elements has white-space between them and nothing else (X.680 25.18, X.693 8.3.4)."
+  },
+  {
+   "type": "S",
+   "xer": "<S><a>1</a>x</S>",
+   "location": "S",
+   "message": "Expected elements, not text.",
+   "why": "The same."
+  },
+  {
+   "type": "E",
+   "xer": "<E><c>x<x>1</x></c></E>",
+   "location": "E.c",
+   "message": "Expected elements, not text.",
+   "why": "The same of a CHOICE (X.680 29.11)."
+  },
+  {
+   "type": "S",
+   "xer": "<S><a>1<b/></a></S>",
+   "location": "S.a",
+   "message": "Expected text, not elements.",
+   "why": "An INTEGER is text (X.680 19.9)."
+  },
+  {
+   "type": "N",
+   "xer": "<N><n>x</n></N>",
+   "location": "N.n",
+   "message": "Expected nothing in the element of a NULL.",
+   "why": "A NULL is empty (X.680 24.3)."
+  },
+  {
+   "type": "N",
+   "xer": "<N><n><x/></n></N>",
+   "location": "N.n",
+   "message": "Expected nothing in the element of a NULL.",
+   "why": "The same."
+  },
+  {
+   "type": "Q",
+   "xer": "<Q><e><one/><two/></e></Q>",
+   "location": "Q.e",
+   "message": "Expected one enumeration value, not more.",
+   "why": "An ENUMERATED is one empty element (X.680 20.8, X.693 8.3.7)."
+  },
+  {
+   "type": "Q",
+   "xer": "<Q><e>one</e></Q>",
+   "location": "Q.e",
+   "message": "Expected elements, not text.",
+   "why": "An ENUMERATED is an empty element in BASIC-XER, not text (X.693 8.3.7)."
+  },
+  {
+   "type": "Q",
+   "xer": "<Q><e><one>x</one></e></Q>",
+   "location": "Q.e",
+   "message": "Expected an enumeration value.",
+   "why": "The element is empty (X.680 20.8)."
+  },
+  {
+   "type": "L",
+   "xer": "<L><INTEGER>1</INTEGER><X>2</X></L>",
+   "location": "L[1]",
+   "message": "Expected an element named as the items of the type are.",
+   "why": "An item is an element named after its type (X.680 26.10, Table 4)."
+  },
+  {
+   "type": "L",
+   "xer": "<L>x<INTEGER>1</INTEGER></L>",
+   "location": "L",
+   "message": "Expected elements, not text.",
+   "why": "A value of elements has white-space between them and nothing else (X.680 26.3, X.693 8.3.4)."
+  },
+  {
+   "type": "S",
+   "xer": "<X><a>1</a></X>",
+   "location": "S",
+   "message": "The document element is not named as the type is.",
+   "why": "The document element is named after the type (X.693 8.3.1, X.680 16.2)."
+  },
+  {
+   "type": "S",
+   "xer": "<S x=\"1\"><a>1</a></S>",
+   "location": "S",
+   "message": "XER has no attributes.",
+   "why": "BASIC-XER has no attributes (X.693 8.1.2, 8.3.1)."
+  },
+  {
+   "type": "S",
+   "xer": "<S xmlns=\"urn:x\"><a>1</a></S>",
+   "location": "S",
+   "message": "XER has no attributes.",
+   "why": "Nor namespaces, which are declared with an attribute."
+  },
+  {
+   "type": "S",
+   "xer": "<S><!-- c --><a>1</a></S>",
+   "location": "S",
+   "message": "XER has no comments.",
+   "why": "Nor comments (X.693 8.1.2)."
+  },
+  {
+   "type": "S",
+   "xer": "<S><a>1</a></S><!-- c -->",
+   "location": "S",
+   "message": "XER has no comments.",
+   "why": "Nor after the document element (X.693 8.1.1)."
+  },
+  {
+   "type": "S",
+   "xer": "<?pi?><S><a>1</a></S>",
+   "location": "S",
+   "message": "XER has no processing instructions.",
+   "why": "Nor processing instructions (X.693 8.1.2)."
+  },
+  {
+   "type": "M",
+   "xer": "<M><a>1</a><c>3</c><b>2</b></M>",
+   "lenient": true,
+   "location": "M.b",
+   "message": "The member is out of the order of the SEQUENCE.",
+   "why": "Also to a lenient decoder: an element out of order is not left out, as it is of the type."
+  },
+  {
+   "type": "E",
+   "xer": "<E><c><z>1</z></c></E>",
+   "location": "E.c",
+   "message": "Expected a name of an alternative of the CHOICE.",
+   "why": "A CHOICE with no extension marker has no other alternatives (X.680 29.11)."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>0.0E0</r></R>",
+   "location": "R.r",
+   "message": "Expected a real.",
+   "why": "The first digit of a realnumber is 0 only if it is its only digit, or before a point and a fraction that is not all 0 (X.680 12.9)."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>-0.0E5</r></R>",
+   "location": "R.r",
+   "message": "Expected a real.",
+   "why": "The same after a \"-\"."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>00</r></R>",
+   "location": "R.r",
+   "message": "Expected a real.",
+   "why": "Nor before another digit."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>01.5</r></R>",
+   "location": "R.r",
+   "message": "Expected a real.",
+   "why": "Before a point after another digit."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>0.E5</r></R>",
+   "location": "R.r",
+   "message": "Expected a real.",
+   "why": "Nor before a point and no fraction and an exponent."
+  },
+  {
+   "type": "R",
+   "xer": "<R><r>1E05</r></R>",
+   "location": "R.r",
+   "message": "Expected a real.",
+   "why": "An exponent has no 0 before its first digit (X.680 12.9, X.693 9.2.4)."
+  },
+  {
+   "type": "I",
+   "xer": "<I>11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111</I>",
+   "location": "I",
+   "message": "Expected an integer.",
+   "why": "The runtimes read integers of up to 4300 digits."
+  },
+  {
+   "type": "LZ",
+   "xer": "<LZ><z/></LZ>",
+   "location": "LZ[0]",
+   "message": "Expected an element named as the items of the type are.",
+   "why": "An item that is a NULL is named as its type, not as the items are given (X.680 26.4, Table 5)."
+  },
+  {
+   "type": "LNN",
+   "xer": "<LNN><NULL/></LNN>",
+   "location": "LNN[0]",
+   "message": "Expected an element named as the items of the type are.",
+   "why": "The name of the type of a NULL that is defined is that it is defined as (X.680 26.10)."
+  },
+  {
+   "type": "GT",
+   "xer": "<GT> 20240102101112Z </GT>",
+   "location": "GT",
+   "message": "Expected a date or a time.",
+   "why": "The value of a GeneralizedTime is an xmlcstring, of which white-space is a character, and not of a GeneralizedTime."
+  },
+  {
+   "type": "S",
+   "xer": "<?xml version=\"1.0\"?><S><a>1</a></S>",
+   "location": "S",
+   "message": "The XML declaration of XER is <?xml version=\"1.0\" encoding=\"UTF-8\"?>.",
+   "why": "The XML declaration of XER is that one (X.693 8.2.1)."
+  },
+  {
+   "type": "S",
+   "xer": "<?xml version='1.0' encoding='UTF-8'?><S><a>1</a></S>",
+   "location": "S",
+   "message": "The XML declaration of XER is <?xml version=\"1.0\" encoding=\"UTF-8\"?>.",
+   "why": "Spelled that way."
+  },
+  {
+   "type": "S",
+   "xer": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><S><a>1</a></S>",
+   "location": "S",
+   "message": "The XML declaration of XER is <?xml version=\"1.0\" encoding=\"UTF-8\"?>.",
+   "why": "With nothing else."
+  },
+  {
+   "type": "S",
+   "xer": "<?xml version=\"1.1\" encoding=\"UTF-8\"?><S><a>1</a></S>",
+   "lenient": true,
+   "location": "S",
+   "message": "The document is not of XML 1.0.",
+   "why": "Of another version of XML, a document is read otherwise, also by a lenient decoder."
+  },
+  {
+   "type": "S",
+   "xer": "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><S><a>1</a></S>",
+   "lenient": true,
+   "location": "S",
+   "message": "The document is not in UTF-8.",
+   "why": "XER is in UTF-8 (X.693 8.2.1), and a document in another encoding is read otherwise, also by a lenient decoder."
+  },
+  {
+   "type": "S",
+   "xer": "﻿<S><a>1</a></S>",
+   "location": "S",
+   "message": "XER has no byte order mark.",
+   "why": "XER is the XML declaration or nothing before the document element (X.693 8.2.1)."
+  },
+  {
+   "type": "S",
+   "xer": " <S><a>1</a></S>",
+   "location": "S",
+   "message": "XER has white-space before the document element only after the XML declaration.",
+   "why": "XER is the XML declaration and white-space, or nothing, before the document element (X.693 8.2.1, 8.2.2)."
+  },
+  {
+   "type": "ST",
+   "xer": "<ST><s><![CDATA[x]]></s></ST>",
+   "location": "ST",
+   "message": "XER has no CDATA sections.",
+   "why": "BASIC-XER is the XML that X.693 tells, which has none (X.693 8.1.2)."
+  },
+  {
+   "type": "S",
+   "xer": "<!DOCTYPE S><S><a>1</a></S>",
+   "lenient": true,
+   "location": "S",
+   "message": "A document type declaration is not supported.",
+   "why": "It can define entities, which are made as large as they say and read from where they say, so it is refused, also by a lenient decoder."
+  },
+  {
+   "type": "S",
+   "xer": "<S><a>1</a><xml:zz/></S>",
+   "location": "S",
+   "message": "XER has no namespaces.",
+   "why": "BASIC-XER has no namespaces (X.693 8.1.2), of which a prefix is a part of a name."
+  },
+  {
+   "type": "G",
+   "xer": "<G><a>1</a><e>5</e><c>3</c></G>",
+   "location": "G.b",
+   "message": "A member is not found in the element.",
+   "why": "A value of an addition has those before it, and so the group, which has b, that is not OPTIONAL (X.680 25.13)."
+  },
+  {
+   "type": "G",
+   "xer": "<G><a>1</a><d><true/></d><c>3</c></G>",
+   "location": "G.b",
+   "message": "A member is not found in the element.",
+   "why": "A group that is there has its members that are not OPTIONAL (X.680 25.13)."
+  }
+ ]
+}

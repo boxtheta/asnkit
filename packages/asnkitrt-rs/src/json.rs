@@ -22,10 +22,16 @@ pub(crate) enum Json {
     /// An integer: a `Value::Integer` or a `Value::BigInteger`.
     Int(Value<'static>),
     Float(f64),
+    /// A number with a fraction or an exponent that a float does not
+    /// hold: one too large for it if `large`, else one that is not 0
+    /// and too close to 0, which a float would make infinite or 0.
+    Unheld {
+        large: bool,
+    },
     Str(String),
     Array(Vec<Json>),
-    /// In the order of the first appearance of each name, with the last
-    /// value of a name given twice.
+    /// In the order they are given in, with a name given twice as often
+    /// as it is given: `twice()` tells.
     Object(Vec<(String, Json)>),
 }
 
@@ -38,6 +44,17 @@ impl Json {
                 .map(|(_, value)| value),
             _ => None,
         }
+    }
+
+    /// A name given more than once in an object, if there is one.
+    pub fn twice(members: &[(String, Json)]) -> Option<&str> {
+        let mut names: Vec<&str> = members.iter().map(|(name, _)| name.as_str()).collect();
+
+        names.sort_unstable();
+        names
+            .windows(2)
+            .find(|pair| pair[0] == pair[1])
+            .map(|pair| pair[0])
     }
 }
 
@@ -82,10 +99,11 @@ impl Parser<'_> {
             Some(b't') if self.literal("true") => Ok(Json::Bool(true)),
             Some(b'f') if self.literal("false") => Ok(Json::Bool(false)),
             Some(b'n') if self.literal("null") => Ok(Json::Null),
-            // Python reads these too.
-            Some(b'N') if self.literal("NaN") => Ok(Json::Float(f64::NAN)),
-            Some(b'I') if self.literal("Infinity") => Ok(Json::Float(f64::INFINITY)),
-            Some(b'-') if self.literal("-Infinity") => Ok(Json::Float(f64::NEG_INFINITY)),
+            // Not `NaN`, `Infinity` or `-Infinity`, which are no JSON
+            // (ECMA-404 8), and which JER writes as strings (X.697 23.2).
+            Some(b'-') if self.bytes[self.at + 1..].starts_with(b"Infinity") => {
+                error("Expected a JSON value.", self.at)
+            }
             Some(b'-' | b'0'..=b'9') => self.number(),
             Some(_) => error("Expected a JSON value.", self.at),
         }
@@ -144,6 +162,17 @@ impl Parser<'_> {
 
         if is_float {
             match text.parse::<f64>() {
+                Ok(value) if value.is_infinite() => Ok(Json::Unheld { large: true }),
+                // Of digits that are not all 0.
+                Ok(value)
+                    if value == 0.0
+                        && text
+                            .bytes()
+                            .take_while(|byte| !matches!(byte, b'e' | b'E'))
+                            .any(|byte| matches!(byte, b'1'..=b'9')) =>
+                {
+                    Ok(Json::Unheld { large: false })
+                }
                 Ok(value) => Ok(Json::Float(value)),
                 Err(_) => error("Bad JSON number.", start),
             }
@@ -311,10 +340,7 @@ impl Parser<'_> {
 
             let value = self.value(depth + 1)?;
 
-            match members.iter_mut().find(|(candidate, _)| *candidate == name) {
-                Some(entry) => entry.1 = value,
-                None => members.push((name, value)),
-            }
+            members.push((name, value));
 
             self.skip_space();
 
@@ -455,13 +481,35 @@ mod tests {
             parse("\"a\\u00e9\\ud83d\\ude00\\n\"").unwrap(),
             Json::Str(String::from("aé😀\n"))
         );
+        let object = parse("{\"a\":[1,{\"b\":null}],\"a\":2,\"c\":\"\"}").unwrap();
+
         assert_eq!(
-            parse("{\"a\":[1,{\"b\":null}],\"a\":2,\"c\":\"\"}").unwrap(),
+            object,
             Json::Object(alloc::vec![
+                (
+                    String::from("a"),
+                    Json::Array(alloc::vec![
+                        Json::Int(Value::Integer(1)),
+                        Json::Object(alloc::vec![(String::from("b"), Json::Null)]),
+                    ])
+                ),
                 (String::from("a"), Json::Int(Value::Integer(2))),
                 (String::from("c"), Json::Str(String::new())),
             ])
         );
+
+        let Json::Object(members) = &object else {
+            panic!("{object:?}");
+        };
+
+        assert_eq!(Json::twice(members), Some("a"));
+        assert_eq!(Json::twice(&members[1..]), None);
+        assert_eq!(parse("1e400").unwrap(), Json::Unheld { large: true });
+        assert_eq!(parse("-1e400").unwrap(), Json::Unheld { large: true });
+        assert_eq!(parse("1e-400").unwrap(), Json::Unheld { large: false });
+        assert_eq!(parse("-0.0e-400").unwrap(), Json::Float(-0.0));
+        assert_eq!(parse("0e400").unwrap(), Json::Float(0.0));
+        assert_eq!(parse("5e-324").unwrap(), Json::Float(5e-324));
 
         for bad in [
             "",
@@ -481,6 +529,9 @@ mod tests {
             "{1:2}",
             "'a'",
             "1 2",
+            "NaN",
+            "Infinity",
+            "-Infinity",
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
