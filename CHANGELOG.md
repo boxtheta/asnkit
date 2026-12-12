@@ -63,8 +63,10 @@ scripts that worked with 1.2.0 is marked **Breaking:**.
   as an `ANY`, is an error, or left out with `--skip-unsupported`. The
   schemas have the sizes, alphabets and single values of strings, the
   values of a `REAL` and the defaults of members, and never refuse a
-  value of the type. `asnkit-compiler` on npm has `schema()`, and the
-  playground makes them.
+  value of the type: the JSON Schema takes `null` for an `OPTIONAL` or
+  `DEFAULT` member that is not a `NULL`, as the JER decoders read it
+  as the member not being there (X.697 27.3.4). `asnkit-compiler` on
+  npm has `schema()`, and the playground makes them.
 - Warnings of the compiler: `RecursiveType`; `UnknownObjectClass`,
   `ObjectNotOfSyntax`, `UnknownType`, `SettingOfWrongKind`,
   `MissingSetting` and `UnknownObject`, of information objects that are
