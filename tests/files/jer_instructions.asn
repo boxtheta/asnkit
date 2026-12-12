@@ -21,6 +21,18 @@ JsonValue ::= [JER:UNWRAPPED] CHOICE {
     object   [JER:OBJECT] SET OF SEQUENCE { key UTF8String, value JsonValue }
 }
 
+-- A REAL that is a number only, by a reference to its type, beside one
+-- that is a string only, of the special values its JER-visible
+-- constraints have (X.697 7.2.1 b, 23.2): an encoder writes neither as
+-- the kind of JSON value of the other, which a decoder would take as it.
+Number ::= REAL (0 | WITH COMPONENTS {..., base (10)})
+
+Measure ::= [JER:UNWRAPPED] CHOICE {
+    number   Number,
+    special  REAL (-0 | PLUS-INFINITY | MINUS-INFINITY | NOT-A-NUMBER),
+    flag     BOOLEAN
+}
+
 -- An object of any names, each with an integer.
 Attributes ::= [JER:OBJECT] SET OF Attribute
 

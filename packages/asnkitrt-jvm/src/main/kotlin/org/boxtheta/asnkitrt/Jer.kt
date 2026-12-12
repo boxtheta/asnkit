@@ -19,6 +19,25 @@ private const val MAX_DEPTH = 128
 private const val TOO_LARGE_FOR_REAL = "The number is too large for a REAL, a float of 64 bits here."
 
 /**
+ * The error of a value of an alternative of a CHOICE with UNWRAPPED that is written as a kind of JSON value the
+ * alternative is not, as a REAL that is a number only is of minus zero, an infinity or NaN.
+ */
+private const val NOT_OF_ALTERNATIVE =
+    "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints " +
+        "of the alternative leave it out (X.697 19.2.2)."
+
+/** The bit of the kind of JSON value of which [first] is the first character, of compact JSON. */
+private fun jsonKind(first: Char?): Int =
+    when (first) {
+        'n' -> JerKinds.NULL
+        't', 'f' -> JerKinds.BOOLEAN
+        '"' -> JerKinds.STRING
+        '[' -> JerKinds.ARRAY
+        '{' -> JerKinds.OBJECT
+        else -> JerKinds.NUMBER
+    }
+
+/**
  * Where the UTF-8 in `data` stops being UTF-8: the offset of the first byte of the first sequence
  * that is not a character, or that the data ends in, as `valid_up_to()` of Rust tells it. -1 if
  * all of it is UTF-8. A surrogate, a character after U+10FFFF and an encoding longer than it has to
@@ -770,9 +789,20 @@ internal class Jer(
 
                 val member = kind.members.named(value.name) ?: encodeError("Expected a name of an alternative of the CHOICE.")
 
-                // The alternative alone, with UNWRAPPED (X.697 31.2).
-                if (jer?.unwrapped != null) {
-                    inMember(value.name) { encode(member.type, value.value, out, depth + 1) }
+                // The alternative alone, with UNWRAPPED (X.697 31.2), as a kind of JSON value it is written as, which
+                // a decoder takes as it.
+                val kinds = jer?.unwrapped
+                if (kinds != null) {
+                    inMember(value.name) {
+                        val start = out.length
+
+                        encode(member.type, value.value, out, depth + 1)
+
+                        val index = kind.members.defined.indexOfFirst { it === member }
+                        val of = kinds.getOrNull(index)
+
+                        if (of != null && (of and jsonKind(out.getOrNull(start))) == 0) encodeError(NOT_OF_ALTERNATIVE)
+                    }
 
                     return
                 }

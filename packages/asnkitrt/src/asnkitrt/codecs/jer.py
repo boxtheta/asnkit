@@ -607,6 +607,15 @@ TOO_LARGE_FOR_REAL = "The number is too large for a REAL, a float of 64 bits her
 # A REAL given as an integer that a float of 64 bits does not hold.
 INTEGER_TOO_LARGE_FOR_REAL = "The integer is too large for a REAL."
 
+# A value of an alternative of a CHOICE with UNWRAPPED that is written as a
+# kind of JSON value the alternative is not, as a REAL that is a number
+# only is of minus zero, an infinity or NaN.
+NOT_OF_ALTERNATIVE = (
+    "The value is written as a kind of JSON value its alternative of the "
+    "UNWRAPPED CHOICE is not, as the constraints of the alternative leave it "
+    "out (X.697 19.2.2)."
+)
+
 
 def additions_flattened(descriptors):
     """The members of `descriptors`, with those of a group each."""
@@ -1432,8 +1441,9 @@ class UnwrappedChoice(Choice):
     """
 
     # The kinds of JSON values each alternative is written as, in the order
-    # they are defined in, as bits.
+    # they are defined in, as bits, and by the name of the alternative.
     kinds: list
+    kinds_by_name: dict
 
     def encode(self, data):
         try:
@@ -1442,7 +1452,14 @@ class UnwrappedChoice(Choice):
             raise EncodeError("Expected a name of an alternative of the CHOICE.")
 
         try:
-            return member.encode(data[1])
+            encoded = member.encode(data[1])
+
+            # As a kind of JSON value the alternative is written as, which
+            # a decoder takes as it.
+            if not self.kinds_by_name.get(member.name, -1) & json_kind(encoded):
+                raise EncodeError(NOT_OF_ALTERNATIVE)
+
+            return encoded
         except ErrorWithLocation as e:
             e.add_location(member)
             raise e
@@ -1958,6 +1975,10 @@ def with_jer(compiled, jer):
         if jer.get("unwrapped") is not None:
             compiled = recast(compiled, UnwrappedChoice)
             compiled.kinds = list(jer["unwrapped"])
+            compiled.kinds_by_name = {
+                member.name: kinds
+                for member, kinds in zip(compiled.members, compiled.kinds)
+            }
         else:
             compiled = recast(compiled, Choice)
     elif isinstance(compiled, SetOf):

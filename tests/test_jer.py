@@ -1302,6 +1302,63 @@ class JerInstructionsTest(unittest.TestCase):
                 self.assertEqual(cm.exception.location_str, case["location"])
                 self.assertEqual(cm.exception.message, case["message"])
 
+    def test_only_jer_refuses_a_special_value_of_a_real_that_is_a_number_only(self):
+        """JER writes minus zero, the infinities and NaN of a REAL as strings
+        (X.697 23.2), which a decoder takes as the alternative of a CHOICE
+        with UNWRAPPED written as a string, and so refuses them of a REAL
+        that its JER-visible constraints make a number only, alone, through
+        a reference to its type and nested. The other codecs have no such
+        clash, and write the same values.
+
+        """
+
+        values = [
+            ("JsonValue", ("number", -0.0), "JsonValue.number"),
+            ("Measure", ("number", float("-inf")), "Measure.number"),
+            (
+                "JsonValue",
+                ("array", [("number", 1.5), ("number", float("inf"))]),
+                "JsonValue.array[1].number",
+            ),
+        ]
+        spec = load_jer_instructions()
+
+        for name, value, location in values:
+            with self.subTest(name=name, value=value):
+                with self.assertRaises(asnkitrt.EncodeError) as cm:
+                    spec.encode(name, value)
+
+                self.assertEqual(cm.exception.location_str, location)
+                self.assertIn("UNWRAPPED CHOICE is not", cm.exception.message)
+
+        for codec in ["ber", "der", "oer", "per", "uper", "xer"]:
+            other = asnkitrt.runtime.load(read_file("jer_instructions.asni"), codec)
+
+            for name, value, _ in values:
+                # Of XER, an item of a SEQUENCE OF a CHOICE that refers to
+                # itself is not written alike by the runtimes for Python
+                # and Rust, which is not of JER: it is left out here.
+                if codec == "xer" and value[0] == "array":
+                    continue
+
+                with self.subTest(codec=codec, name=name, value=value):
+                    decoded = other.decode(name, other.encode(name, value))
+
+                    # With the sign of a zero.
+                    self.assertEqual(to_json(decoded), to_json(value))
+
+        # GSER, which is encoded only, has no minus zero, as before.
+        gser = asnkitrt.runtime.load(read_file("jer_instructions.asni"), "gser")
+
+        self.assertEqual(
+            gser.encode("Measure", ("number", float("-inf"))),
+            b"measure Measure ::= number : MINUS-INFINITY",
+        )
+        self.assertEqual(
+            gser.encode("JsonValue", ("number", -0.0)),
+            b"jsonvalue JsonValue ::= number : 0",
+        )
+
     def test_lenient(self):
         """Told to be lenient, the decoder takes an alternative of a CHOICE
         with UNWRAPPED of which the object has other members too, if it is
