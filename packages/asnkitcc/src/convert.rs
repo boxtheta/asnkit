@@ -205,12 +205,11 @@ pub fn convert(conversion: &Conversion<'_>) -> Result<(), String> {
         }
     }
 
+    // A file of text ends with a new line, which JER, XER and GSER take
+    // as the white-space they allow after a value, so the data is given
+    // as it is, and an error is at its offset in the file.
     if conversion.input_hex {
         data = decode_hex(&data)?;
-    } else if is_text(from) {
-        // A file of text ends with a new line, which is not in the value.
-        let end = data.trim_ascii_end().len();
-        data.truncate(end);
     }
 
     let name = conversion.type_name;
