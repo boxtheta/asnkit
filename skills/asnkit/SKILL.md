@@ -85,7 +85,11 @@ Do not treat proposal documents as implemented APIs.
   `[JER:UNWRAPPED] CHOICE { null NULL, boolean BOOLEAN, number REAL
   (0 | WITH COMPONENTS {..., base (10)}), string UTF8String, array
   SEQUENCE OF JsonValue, object [JER:OBJECT] SET OF SEQUENCE { key
-  UTF8String, value JsonValue } }`.
+  UTF8String, value JsonValue } }`. A REAL beside a string alternative
+  of an UNWRAPPED CHOICE must leave out -0, INF, -INF and NaN with
+  JER-visible constraints, as `REAL (0 | WITH COMPONENTS {..., base
+  (10)})`: a value range such as `(0<..<PLUS-INFINITY)` is not
+  JER-visible (X.697 7.2) and is refused.
 - `.asni` is version 2.x, or 3.0 when a type has JER encoding
   instructions; this release reads both. It has a 10-byte header (`ASNI`, major/minor version,
   then the big-endian CRC-32 of the rest of the file, as `zlib.crc32`),

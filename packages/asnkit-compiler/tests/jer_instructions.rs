@@ -308,8 +308,8 @@ fn alternatives_of_a_choice_that_is_unwrapped_that_are_not_told_apart_are_an_err
             2,
         ),
         (
-            "T ::= [JER:UNWRAPPED] CHOICE { a REAL, b UTF8String }",
-            "and its alternatives 'a' and 'b' may both be written as a string, which only one may \
+            "T ::= [JER:UNWRAPPED] CHOICE { a BOOLEAN, b NULL, c UTF8String, d VisibleString }",
+            "and its alternatives 'c' and 'd' may both be written as a string, which only one may \
              be (X.697 19.2.2)",
             2,
         ),
@@ -348,6 +348,105 @@ fn alternatives_of_a_choice_that_is_unwrapped_that_are_not_told_apart_are_an_err
             "{body}"
         );
     }
+}
+
+/// The constraints of a REAL that leave out minus zero, the infinities
+/// and NaN, which are written as strings (X.697 23.2), make it a number
+/// only, if they are JER-visible: single values of plus zero, `WITH
+/// COMPONENTS` on its base, of single values and value ranges, which have
+/// no special value and no zero (X.680 21.5 NOTE 2), and the unions and
+/// intersections of those, through references and `INCLUDES` (X.697
+/// 7.2.1). A value range of a REAL is not JER-visible (7.2.2 m), nor what
+/// follows EXCEPT (7.2.6), nor an extensible constraint (7.2.2 g).
+#[test]
+fn a_real_is_a_number_only_if_its_jer_visible_constraints_leave_out_the_special_values() {
+    let choice = |constraint: &str| {
+        module(&format!(
+            "ten INTEGER ::= 10\n\
+             Number ::= REAL (0 | WITH COMPONENTS {{..., base (10)}})\n\
+             T ::= [JER:UNWRAPPED] CHOICE {{ a REAL {constraint}, b UTF8String }}"
+        ))
+    };
+
+    for constraint in [
+        "(0)",
+        "(0 | WITH COMPONENTS {..., base (10)})",
+        "(0 | WITH COMPONENTS {..., base (2)})",
+        "(WITH COMPONENTS {..., base (10)})",
+        "(0 | WITH COMPONENTS {..., base (2..10)})",
+        "(0 | WITH COMPONENTS {..., base (10..MAX)})",
+        "(0 | WITH COMPONENTS {..., base (2<..MAX)})",
+        "(0 | WITH COMPONENTS {..., base (MIN..<10)})",
+        "(0 | WITH COMPONENTS {..., base (ten)})",
+        "(0 | WITH COMPONENTS {..., base (2 | 10 EXCEPT 10)})",
+        "(0 | WITH COMPONENTS { mantissa (1..9), base (10), exponent (0..3) })",
+        "(WITH COMPONENTS {..., base (10)} ^ (0..1))",
+        "(WITH COMPONENTS {..., base (10)}) (0..1)",
+        "(INCLUDES Number)",
+        "(Number)",
+    ] {
+        let nodes = compiled(&choice(constraint));
+
+        // A number, and a string.
+        assert!(nodes.contains("[68,[0,4,8]]"), "{constraint}: {nodes}");
+    }
+
+    // Through a reference.
+    let nodes = compiled(&module(
+        "Number ::= REAL (0 | WITH COMPONENTS {..., base (10)})\n\
+         T ::= [JER:UNWRAPPED] CHOICE { a Number, b UTF8String }",
+    ));
+
+    assert!(nodes.contains("[68,[0,4,8]]"), "{nodes}");
+
+    let why = "and its alternatives 'a' and 'b' may both be written as a string, which only one may \
+               be (X.697 19.2.2); 'a' is a REAL, which is written as a string for minus zero, the \
+               infinities and NaN unless its JER-visible constraints leave them out, as those of \
+               REAL (0 | WITH COMPONENTS {..., base (10)}) do; a value range of a REAL, what \
+               follows EXCEPT and a constraint with an extension marker are not JER-visible \
+               (X.697 7.2, 23.2)";
+
+    for constraint in [
+        "",
+        // Of which no value range is JER-visible, and in which minus zero,
+        // which is greater than every negative number and less than plus
+        // zero (X.680 51.4.2 NOTE), is.
+        "(MINUS-INFINITY<..<PLUS-INFINITY)",
+        "(-1e300..1e300)",
+        "(MIN..MAX)",
+        // Of which none is either, though minus zero is not in them.
+        "(0<..<PLUS-INFINITY)",
+        "(0..1e300)",
+        "(1 | 2)",
+        "(0 | 1)",
+        // What follows EXCEPT is ignored.
+        "(ALL EXCEPT -0)",
+        "(-0 EXCEPT -0 | 0)",
+        // Minus zero and the special values themselves.
+        "(0 | -0)",
+        "(-0)",
+        "(PLUS-INFINITY)",
+        "(WITH COMPONENTS {..., base (10)} | NOT-A-NUMBER)",
+        // A constraint with an extension marker.
+        "(0, ...)",
+        "(WITH COMPONENTS {..., base (10)}, ...)",
+        "(0 | WITH COMPONENTS {..., base (10, ...)})",
+        // A WITH COMPONENTS of no value of the base.
+        "(0 | WITH COMPONENTS {..., mantissa (1..9)})",
+    ] {
+        assert_eq!(
+            error_of(&choice(constraint)),
+            instruction_error("T", "UNWRAPPED", why, 4, 12),
+            "{constraint}"
+        );
+    }
+
+    let nodes = compiled(&module(
+        "T ::= [JER:UNWRAPPED] CHOICE { a REAL (MINUS-INFINITY<..<PLUS-INFINITY), b BOOLEAN }",
+    ));
+
+    // A number and a string, of a REAL with no other string beside it.
+    assert!(nodes.contains("[68,[0,12,2]]"), "{nodes}");
 }
 
 #[test]

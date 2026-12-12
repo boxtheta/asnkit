@@ -15,6 +15,7 @@ are skipped.
 
 import gzip
 import json
+import math
 import os
 import subprocess
 import tempfile
@@ -494,6 +495,94 @@ class SchemaTest(unittest.TestCase):
                 etree.fromstring(b"<PositiveFinite><PLUS-INFINITY/></PositiveFinite>")
             )
         )
+
+    def test_a_real_that_is_a_number_only(self) -> None:
+        """A REAL of which the JER-visible constraints leave out minus zero,
+        the infinities and NaN is a number only beside a string in a CHOICE
+        that is UNWRAPPED (X.697 7.2, 19.2.2): the JSON Schema has it as a
+        number only, and the decoders of the Rust and the Python runtimes
+        give those strings to the string, the number -0 being plus zero
+        (X.697 23.3)."""
+
+        import asnkitrt
+
+        assert BINARY is not None
+
+        specials = ["-0", "INF", "-INF", "NaN"]
+
+        for constraint in [
+            "(0)",
+            "(0 | WITH COMPONENTS {..., base (10)})",
+            "(WITH COMPONENTS {..., base (2)})",
+            "(0 | WITH COMPONENTS {..., base (2..10)})",
+            "(0 | WITH COMPONENTS {..., base (10..MAX)})",
+            "(0 | WITH COMPONENTS {..., base (ten)})",
+            "(WITH COMPONENTS {..., base (10)} ^ (0..1))",
+            "(INCLUDES Number)",
+            "Number",
+        ]:
+            with self.subTest(constraint=constraint):
+                type_ = constraint if constraint == "Number" else f"REAL {constraint}"
+                text = (
+                    "E DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+                    "ten INTEGER ::= 10\n"
+                    "Number ::= REAL (0 | WITH COMPONENTS {..., base (10)})\n"
+                    f"T ::= [JER:UNWRAPPED] CHOICE {{ number {type_}, text UTF8String }}\n"
+                    "END\n"
+                )
+
+                with open(self.compiled_schema(text, "json-schema", "-t", "T")) as fin:
+                    document = json.load(fin)
+
+                jsonschema.Draft202012Validator.check_schema(document)
+
+                number, string = document["$defs"]["T"]["anyOf"]
+                # With the definitions, of which it may be a reference.
+                number = dict(document, **number)
+
+                self.assertEqual(string, {"type": "string"})
+
+                for value in specials:
+                    self.assertFalse(
+                        jsonschema.Draft202012Validator(number).is_valid(value), value
+                    )
+
+                self.assertTrue(
+                    any(
+                        jsonschema.Draft202012Validator(number).is_valid(value)
+                        for value in [0, 0.5]
+                    )
+                )
+
+                source = os.path.join(self.directory.name, "spec.asn")
+                asni = os.path.join(self.directory.name, "spec.asni")
+
+                subprocess.run(
+                    [BINARY, "compile", "--quiet", "-o", asni, source],
+                    check=True,
+                    capture_output=True,
+                )
+
+                with open(asni, "rb") as fin:
+                    python = asnkitrt.load_asni(fin.read(), "jer")
+
+                for value in specials:
+                    encoded = json.dumps(value).encode()
+
+                    self.assertEqual(python.decode("T", encoded), ("text", value))
+                    self.assertEqual(
+                        self.convert(text, "T", value, "xer"),
+                        f"<T><text>{value}</text></T>\n".encode(),
+                    )
+
+                name, zero = python.decode("T", b"-0")
+
+                self.assertEqual((name, zero), ("number", 0.0))
+                self.assertEqual(math.copysign(1.0, zero), 1.0)
+                self.assertEqual(
+                    self.convert(text, "T", -0.0, "xer"),
+                    b"<T><number>0</number></T>\n",
+                )
 
     def test_defaults_are_values_of_their_members(self) -> None:
         """The default of a member is in the JSON Schema as its JER, an
