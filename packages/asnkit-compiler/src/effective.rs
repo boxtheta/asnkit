@@ -906,6 +906,10 @@ pub(super) struct Effective {
     values: Dim<Strs>,
     /// The values of a REAL.
     real: Dim<Reals>,
+    /// Of a REAL that is extensible, the values it may have at all, of
+    /// the root of the type its last constraint is applied to (X.680
+    /// 50.11, I.4.2.3), or `None` if any.
+    real_limit: Option<Reals>,
 }
 
 impl Effective {
@@ -917,6 +921,16 @@ impl Effective {
             inner: Dim::all(),
             values: Dim::all(),
             real: Dim::all(),
+            real_limit: None,
+        }
+    }
+
+    /// The values of a REAL it may have at all: those of its root if it
+    /// is not extensible, and else its `real_limit`; `None` if any.
+    fn real_may(&self) -> Option<&Reals> {
+        match self.real.extensible {
+            false => self.real.root.as_ref(),
+            true => self.real_limit.as_ref(),
         }
     }
 
@@ -928,6 +942,8 @@ impl Effective {
         let mut inner = Vec::new();
         let mut values = Vec::new();
         let mut real = Vec::new();
+        let limits: Option<Vec<Reals>> =
+            parts.iter().map(|part| part.real_may().cloned()).collect();
 
         for part in parts {
             range.push(part.range);
@@ -945,6 +961,7 @@ impl Effective {
             inner: Dim::union_all(inner),
             values: Dim::union_all(values),
             real: Dim::union_all(real),
+            real_limit: limits.and_then(Reals::union_all),
         }
     }
 
@@ -956,6 +973,7 @@ impl Effective {
             inner: self.inner.intersection(&other.inner),
             values: self.values.intersection(&other.values),
             real: self.real.intersection(&other.real),
+            real_limit: intersect_roots(&self.real_may().cloned(), &other.real_may().cloned()),
         }
     }
 
@@ -967,6 +985,13 @@ impl Effective {
             inner: self.inner.serial(&next.inner),
             values: self.values.serial(&next.values),
             real: self.real.serial(&next.real),
+            // The values of the root and of the additions of a type are
+            // of the root of its parent, whatever an extensible constraint
+            // applied to it permits (X.680 50.11, I.4.2.3).
+            real_limit: match next.real.extensible {
+                true => intersect_roots(&self.real.root, &next.real_may().cloned()),
+                false => None,
+            },
         }
     }
 
@@ -978,6 +1003,7 @@ impl Effective {
             inner: self.inner.root_only(),
             values: self.values.root_only(),
             real: self.real.root_only(),
+            real_limit: None,
         }
     }
 
@@ -988,6 +1014,9 @@ impl Effective {
         self.inner.extensible = true;
         self.values.extensible = true;
         self.real.extensible = true;
+        // A constraint with an extension marker may permit any value of
+        // the type it is applied to.
+        self.real_limit = None;
 
         self
     }
@@ -2460,12 +2489,8 @@ impl Compiler {
         if kind == Kind::Real {
             let written = common.restricted_to.is_some() || common.with_components.is_some();
 
-            common.real_values = reals_values(
-                &effective.real,
-                inherited.as_ref().map(|inherited| &inherited.real),
-                written,
-            )
-            .map(Box::new);
+            common.real_values =
+                reals_values(&effective, inherited.as_ref(), written).map(Box::new);
         } else {
             common.restricted_to = constraint.restricted_to;
         }
@@ -2696,17 +2721,30 @@ fn real_value_of(at: Real) -> Value {
 /// The root of effective values of a REAL as the values and ranges it may
 /// have, in order, with MIN and MAX for MINUS-INFINITY and NOT-A-NUMBER
 /// at the ends of a range, followed by an `UnsupportedValue` if they may
-/// be more than it has, and an extension marker if it is extensible.
-/// `None` as of `ints_values()`, and if it may have any value, with no
-/// `restricted_to` nor `with_components`, `written`, which a reader
-/// would take for those of a file of an earlier version.
+/// be more than it has, and an extension marker if it is extensible,
+/// then, if it is and they are known and not all values, those it may
+/// have at all, as the root is written. `None` as of `ints_values()`,
+/// and if it may have any value, with no `restricted_to` nor
+/// `with_components`, `written`, which a reader would take for those of
+/// a file of an earlier version.
 fn reals_values(
-    dim: &Dim<Reals>,
-    inherited: Option<&Dim<Reals>>,
+    effective: &Effective,
+    inherited: Option<&Effective>,
     written: bool,
 ) -> Option<Vec<Value>> {
+    fn limit(effective: &Effective) -> Option<&Reals> {
+        match effective.real.extensible {
+            true => effective
+                .real_limit
+                .as_ref()
+                .filter(|limit| limit.may != all_spans()),
+            false => None,
+        }
+    }
+
+    let dim = &effective.real;
     let unchanged = match inherited {
-        Some(inherited) => dim == inherited,
+        Some(inherited) => *dim == inherited.real && limit(effective) == limit(inherited),
         None => {
             !dim.extensible
                 && dim
@@ -2730,12 +2768,10 @@ fn reals_values(
             false => real_value_of(end.at),
         }
     };
-    let all = Reals::all();
-    let reals = dim.root.as_ref().unwrap_or(&all);
-    let mut values: Vec<Value> = reals
-        .may
-        .iter()
-        .map(|span| {
+    let written = |reals: &Reals, values: &mut Vec<Value>| {
+        let count = values.len();
+
+        values.extend(reals.may.iter().map(|span| {
             if span.lower == span.upper {
                 real_value_of(span.lower.at)
             } else {
@@ -2744,16 +2780,24 @@ fn reals_values(
                     Box::new(end(span.upper, Real::NotANumber, Value::Max)),
                 )
             }
-        })
-        .collect();
+        }));
 
-    // A root with no value surely has none.
-    if !reals.exact && !values.is_empty() {
-        values.push(Value::UnsupportedValue);
-    }
+        // A root with no value surely has none.
+        if !reals.exact && values.len() > count {
+            values.push(Value::UnsupportedValue);
+        }
+    };
+    let all = Reals::all();
+    let mut values = Vec::new();
+
+    written(dim.root.as_ref().unwrap_or(&all), &mut values);
 
     if dim.extensible {
         values.push(Value::ExtensionMarker);
+
+        if let Some(limit) = limit(effective) {
+            written(limit, &mut values);
+        }
     }
 
     Some(values)

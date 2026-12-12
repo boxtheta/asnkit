@@ -900,6 +900,114 @@ fn the_values_of_a_real() {
     );
 }
 
+/// A REAL with a constraint that has an extension marker may have values
+/// its root does not have, but only those of the root of the type the
+/// constraint is applied to (X.680 50.11, I.4.2.3): `REAL (0 | WITH COMPONENTS {..., base (10)})
+/// (0, ...)` is a number, as the compiler holds it of its JER-visible
+/// constraints, of which the extensible one is not (X.697 7.2.2 g), and
+/// the JSON Schema and the XML Schema have no special value of it, in a
+/// CHOICE that is UNWRAPPED or not, whose decoder gives a string to the
+/// string. `REAL (0, ...)` may have any value.
+#[test]
+fn an_extensible_real_has_the_values_of_the_type_its_constraint_is_applied_to() {
+    let folder = folder();
+    let path = folder.path();
+
+    fs::write(
+        path.join("extensible.asn"),
+        "Extensible DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    Number ::= REAL (0 | WITH COMPONENTS {..., base (10)})
+    A ::= REAL (0 | WITH COMPONENTS {..., base (10)}) (0, ...)
+    B ::= REAL (0 | WITH COMPONENTS {..., base (10)}) (MINUS-INFINITY<..<PLUS-INFINITY, ...)
+    C ::= Number (0, ...)
+    D ::= REAL (0..10) (5, ...)
+    E ::= REAL (0, ...)
+    T ::= [JER:UNWRAPPED] CHOICE {
+        number REAL (0 | WITH COMPONENTS {..., base (10)}) (0, ...),
+        string UTF8String
+    }
+END
+",
+    )
+    .unwrap();
+
+    let (text, warnings) =
+        schema_and_warnings(path, &["--format", "json-schema", "extensible.asn"]);
+    let json = compact(&text);
+    let number =
+        r##"{"anyOf":[{"type":"number","exclusiveMaximum":0},{"type":"number","minimum":0}]}"##;
+
+    for wanted in [
+        format!(r##""A":{number}"##),
+        format!(r##""B":{number}"##),
+        format!(r##""C":{number}"##),
+        r##""D":{"type":"number","minimum":0,"maximum":10}"##.to_string(),
+        r##""E":{"anyOf":[{"type":"number"},{"enum":["-0","INF","-INF","NaN"]}]}"##.to_string(),
+        format!(r##""T":{{"anyOf":[{number},{{"type":"string"}}]}}"##),
+    ] {
+        assert!(json.contains(&compact(&wanted)), "{wanted} not in {text}");
+    }
+
+    // Of a WITH COMPONENTS, which may permit fewer numbers.
+    assert_eq!(
+        warnings,
+        [
+            inexact("Number"),
+            inexact("A"),
+            inexact("B"),
+            inexact("C"),
+            inexact("T.number")
+        ]
+    );
+
+    let (text, _) = schema_and_warnings(
+        path,
+        &["--format", "xsd", "-t", "A", "-t", "E", "extensible.asn"],
+    );
+
+    assert!(
+        text.contains("<xs:complexType mixed=\"true\" name=\"A\"/>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<xs:complexType mixed=\"true\" name=\"E\">"),
+        "{text}"
+    );
+
+    // The decoder of JER gives the strings of the special values to the
+    // string, and the number -0 is plus zero (X.697 23.3).
+    for (json, xer) in [
+        ("\"INF\"", "<T><string>INF</string></T>"),
+        ("\"-0\"", "<T><string>-0</string></T>"),
+        ("\"NaN\"", "<T><string>NaN</string></T>"),
+        ("-0", "<T><number>0</number></T>"),
+    ] {
+        fs::write(path.join("value.json"), json).unwrap();
+
+        let output = run(
+            path,
+            &[
+                "convert",
+                "--quiet",
+                "-t",
+                "T",
+                "--to",
+                "xer",
+                "-i",
+                "value.json",
+                "extensible.asn",
+            ],
+        );
+
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8(output.stdout).unwrap().trim_end(), xer);
+    }
+}
+
 /// What `asnkitcc schema` tells of a REAL of which the JSON Schema may
 /// have more values than the REAL.
 fn inexact(path: &str) -> String {
