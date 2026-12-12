@@ -1358,6 +1358,9 @@ internal class Xer(
 
                 when {
                     member != null -> Value.Choice(member.name, inMember(member.name) { decode(member.type, element, depth + 1) })
+                    // An element named as the items are, with that of the alternative in it, as
+                    // the Python runtime wrote an item of a recursive type before, if lenient.
+                    types.lenient && element.name == name.replace(' ', '_') -> decode(id, element, depth)
                     kind.members.additions != null -> Value.Choice("", Value.Null)
                     else -> error("Expected a name of an alternative of the CHOICE.", element)
                 }

@@ -366,9 +366,83 @@
    "value": {"a": 1, "b": 7, "c": 2},
    "reencoded": "<D><a>1</a><b>7</b><c>2</c></D>",
    "why": "A value of a later addition has those before it, so b, not given, is its default."
+  },
+  {
+   "type": "JV",
+   "xer": "<JV><array><number>1.5E0</number><array><array/><string>a</string></array></array></JV>",
+   "value": {"$choice": ["array", [{"$choice": ["number", 1.5]}, {"$choice": ["array", [{"$choice": ["array", []]}, {"$choice": ["string", "a"]}]]}]]},
+   "reencoded": "<JV><array><number>1.5E0</number><array><array /><string>a</string></array></array></JV>",
+   "why": "An item of a SEQUENCE OF a type that refers to a CHOICE is the element of the alternative, as one of the CHOICE is (X.680 26.5, 26.8, Table 5), however deep the CHOICE refers to itself, and an empty list is no item (X.680 26.3)."
+  },
+  {
+   "type": "JI",
+   "xer": "<JI><list><i>1</i><list/></list></JI>",
+   "value": {"$choice": ["list", [{"$choice": ["i", 1]}, {"$choice": ["list", []]}]]},
+   "reencoded": "<JI><list><i>1</i><list /></list></JI>",
+   "why": "Whatever name the items are given, which is that of an item of an XMLDelimitedItem only (X.680 26.5, 26.9, Table 5)."
+  },
+  {
+   "type": "JS",
+   "xer": "<JS><set><b><true/></b><e><two/></e><n/><set><set/></set></set></JS>",
+   "value": {"$choice": ["set", [{"$choice": ["b", true]}, {"$choice": ["e", "two"]}, {"$choice": ["n", null]}, {"$choice": ["set", [{"$choice": ["set", []]}]]}]]},
+   "reencoded": "<JS><set><b><true /></b><e><two /></e><n /><set><set /></set></set></JS>",
+   "why": "The same of a SET OF (X.680 28.3), with alternatives of a BOOLEAN, an ENUMERATED and a NULL, which are empty elements in the element of the alternative (X.680 18.3, 20.8, 24.3, X.693 8.3.5, 8.3.7)."
+  },
+  {
+   "type": "JR",
+   "xer": "<JR><list><i>1</i><list><i>2</i></list></list></JR>",
+   "value": {"$choice": ["list", [{"$choice": ["i", 1]}, {"$choice": ["list", [{"$choice": ["i", 2]}]]}]]},
+   "reencoded": "<JR><list><i>1</i><list><i>2</i></list></list></JR>",
+   "why": "The same of a CHOICE that refers to itself through another type (X.680 26.8)."
+  },
+  {
+   "type": "JMC",
+   "xer": "<JMC><m><items><b><true/></b><m><items/></m></items></m></JMC>",
+   "value": {"$choice": ["m", {"items": [{"$choice": ["b", true]}, {"$choice": ["m", {"items": []}]}]}]},
+   "reencoded": "<JMC><m><items><b><true /></b><m><items /></m></items></m></JMC>",
+   "why": "The same of one that does through a member of a SEQUENCE."
+  },
+  {
+   "type": "TR",
+   "xer": "<TR><a>1</a><kids><TR><a>2</a><kids/></TR></kids></TR>",
+   "value": {"a": 1, "kids": [{"a": 2, "kids": []}]},
+   "reencoded": "<TR><a>1</a><kids><TR><a>2</a><kids /></TR></kids></TR>",
+   "why": "An item of a SEQUENCE OF a type that refers to a SEQUENCE is an element named after that type (X.680 26.5, 26.10, Table 5), which a SEQUENCE that refers to itself is too."
+  },
+  {
+   "type": "JV",
+   "xer": "<JV><array><JV><number>1.5E0</number></JV><JV><array/></JV></array></JV>",
+   "lenient": true,
+   "value": {"$choice": ["array", [{"$choice": ["number", 1.5]}, {"$choice": ["array", []]}]]},
+   "reencoded": "<JV><array><number>1.5E0</number><array /></array></JV>",
+   "why": "Told to be lenient, a decoder reads an item of a CHOICE that is an element named as the items are, with the element of the alternative in it, as XER of a type that refers to itself was written with."
+  },
+  {
+   "type": "JI",
+   "xer": "<JI><list><item><i>1</i></item></list></JI>",
+   "lenient": true,
+   "value": {"$choice": ["list", [{"$choice": ["i", 1]}]]},
+   "reencoded": "<JI><list><i>1</i></list></JI>",
+   "why": "Named as the items are given."
   }
  ],
  "errors": [
+  {
+   "type": "JV",
+   "xer": "<JV><array><JV><number>1.5E0</number></JV></array></JV>",
+   "location": "JV.array[0]",
+   "message": "Expected a name of an alternative of the CHOICE.",
+   "offset": 11,
+   "why": "An item of a SEQUENCE OF a CHOICE that refers to itself is the element of the alternative, not one named as the items are with it in it (X.680 26.5, 26.8, Table 5)."
+  },
+  {
+   "type": "JV",
+   "xer": "<JV><array><array><number>x</number></array></array></JV>",
+   "location": "JV.array[0].array[0].number",
+   "message": "Expected a real.",
+   "offset": 18,
+   "why": "The error of an item is where it is, in each list."
+  },
   {
    "type": "S",
    "xer": "<S><a>1</a><zzz>2</zzz></S>",

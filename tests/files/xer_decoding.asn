@@ -3,9 +3,11 @@
 -- additions, a REAL, an INTEGER, a NULL, an ENUMERATED with an extension
 -- marker, SEQUENCE OFs and a SET OF, of NULL too, a character string,
 -- the types of text with no white-space in it, and SEQUENCEs with a group
--- of additions and with a DEFAULT addition. tests/files/xer_decoding.json has what a
--- decoder makes of XML given as these types, and what it rejects, worked
--- out of X.693 and X.680.
+-- of additions and with a DEFAULT addition, and CHOICEs that refer to
+-- themselves through a SEQUENCE OF, a SET OF, another type and a member
+-- of a SEQUENCE, and a SEQUENCE that does. tests/files/xer_decoding.json
+-- has what a decoder makes of XML given as these types, and what it
+-- rejects, worked out of X.693 and X.680.
 
 XerDecoding DEFINITIONS AUTOMATIC TAGS ::= BEGIN
 
@@ -66,5 +68,21 @@ GT ::= GeneralizedTime
 G ::= SEQUENCE { a INTEGER, ..., [[ b INTEGER, d BOOLEAN OPTIONAL ]], e INTEGER OPTIONAL, ..., c INTEGER }
 
 D ::= SEQUENCE { a INTEGER, ..., b INTEGER DEFAULT 7, c INTEGER OPTIONAL }
+
+JV ::= CHOICE { number REAL, string UTF8String, array SEQUENCE OF JV }
+
+JI ::= CHOICE { i INTEGER, list SEQUENCE OF item JI }
+
+JS ::= CHOICE { b BOOLEAN, e EN, n NULL, set SET OF JS }
+
+JR ::= CHOICE { i INTEGER, list JRL }
+
+JRL ::= SEQUENCE OF JR
+
+JMC ::= CHOICE { b BOOLEAN, m JM }
+
+JM ::= SEQUENCE { items SEQUENCE OF JMC }
+
+TR ::= SEQUENCE { a INTEGER, kids SEQUENCE OF TR }
 
 END
