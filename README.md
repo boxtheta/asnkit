@@ -150,14 +150,21 @@ tells what each codec reads.
 
 - `EMBEDDED PDV` is not supported yet.
 
-- Encoding instructions (X.680 31.3, 13.5 and 54), as the JER
-  instructions of X.697 and the XER instructions of X.693, are not
-  supported. The compiler recognises them and refuses them with an
-  error that names the encoding reference: an encoding prefix, as
-  `[JER:UNWRAPPED]` before a type, a default encoding reference, as
-  `XER INSTRUCTIONS` in the header of a module, and an encoding control
-  section, as `ENCODING-CONTROL XER` before `END`. A tag written with
-  its encoding reference, as `[TAG: APPLICATION 3]`, is a tag.
+- Encoding instructions (X.680 31.3, 13.5 and 54) are supported for
+  JER only: the six of X.697, `UNWRAPPED`, `OBJECT`, `ARRAY`, `NAME`,
+  `TEXT` and `BASE64`, in prefixes, as `[JER:UNWRAPPED]`, in an
+  `ENCODING-CONTROL JER` section and in a module of `JER INSTRUCTIONS`,
+  which the JER of every runtime applies and the JSON Schema of
+  `asnkitcc schema` describes, as
+  [JER encoding instructions](docs/file_formats.md#jer-encoding-instructions)
+  tells. A new name or text is a string in quotes or a keyword, as
+  `UPPERCAMELCASED`; one given as a value reference is an error. Those
+  of any other encoding reference, as the XER instructions of X.693, are
+  not supported: the compiler refuses them with an error that names the
+  encoding reference, in a prefix, as `[XER:ATTRIBUTE]`, a default, as
+  `XER INSTRUCTIONS`, and an encoding control section, as
+  `ENCODING-CONTROL XER`. A tag written with its encoding reference, as
+  `[TAG: APPLICATION 3]`, is a tag.
 
 - `ANY` and `ANY DEFINED BY` are raw encoded bytes, which BER and DER
   write as they are and PER, UPER and OER as an open type. The bytes are

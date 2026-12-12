@@ -82,6 +82,16 @@ special values, and the DTD no constraint. The default of a member is
 and the runtimes still leave out a member equal to its default. The
 XML Schema has no `default=`.
 
+JER encoding instructions change the JSON Schema with the JSON: an
+`anyOf` of the alternatives of an `UNWRAPPED` `CHOICE`, an object with
+`propertyNames`/`additionalProperties` for `OBJECT`, `prefixItems` for
+`ARRAY`, renamed properties for `NAME`, the texts of `TEXT`, and a base64
+pattern with `contentEncoding` for `BASE64`. The XML Schema and the DTD
+are of XER and do not change. The compiler refuses instructions X.697
+does not allow (as two `UNWRAPPED` alternatives that are both strings,
+or `OBJECT` on a `SEQUENCE OF`), naming the type, instruction and
+clause.
+
 Conversion does not validate constraints; use the runtime API for
 explicit constraint validation. The old `--bound-to`, `--nonce`,
 `--signing-key-*` and `--encryption-key-*` options are no longer

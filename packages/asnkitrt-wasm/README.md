@@ -5,8 +5,9 @@ compiled to WebAssembly, with a small JavaScript API. It loads the
 `.asni` files produced by `asnkitcc` and uses them to encode and decode
 ASN.1, without parsing ASN.1 itself.
 
-The codecs are BER, DER, OER, PER, UPER, JER, XER and GSER. It can also check
-values against their constraints.
+The codecs are BER, DER, OER, PER, UPER, JER, XER and GSER. JER applies the
+JER encoding instructions of the specification (X.697), as the runtime
+for Rust does. It can also check values against their constraints.
 
 ```js
 import { load } from 'asnkitrt';

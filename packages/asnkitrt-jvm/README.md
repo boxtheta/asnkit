@@ -5,8 +5,10 @@ the other languages of the JVM. It loads the `.asni` files produced by
 `asnkitcc` and uses them to encode and decode ASN.1. It contains no
 parser, and needs Java 17 or later.
 
-The codecs are BER, DER, JER and XER. It can also check values against
-their constraints. The other codecs of the runtime for Rust (OER, PER,
+The codecs are BER, DER, JER and XER. JER applies the JER encoding
+instructions of the specification (X.697: `UNWRAPPED`, `OBJECT`,
+`ARRAY`, `NAME`, `TEXT` and `BASE64`), of `.asni` 3.0. It can also
+check values against their constraints. The other codecs of the runtime for Rust (OER, PER,
 UPER and GSER) are not done yet.
 
 ```kotlin
@@ -130,8 +132,8 @@ inner type constraint with one is checked.
 
 The decoders of JER and XER refuse a `data-value-descriptor` of a
 `CHARACTER STRING`. The decoder of JER does not read the `base10Value`
-of a `REAL` that X.697 23.4 allows with an encoding instruction, which
-the runtimes do not have, and reads JSON integers of up to 4300 digits.
+object of a `REAL` (X.697 23.4), which no runtime writes, as it holds a
+`REAL` as a float, and reads JSON integers of up to 4300 digits.
 
 Other known limits, each of which a decoder takes in and none of which
 makes a wrong value of one that is right:

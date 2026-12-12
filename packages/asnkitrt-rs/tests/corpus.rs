@@ -108,8 +108,9 @@ fn bad_files() {
     assert_eq!(read(b"{\"format\": \"asnst\"}"), Error::NotAsni);
 
     // Version 1, which had a nonce, a signature and encryption, and
-    // any other major version, before the CRC-32 is looked at.
-    for major in [1, 3] {
+    // any other major version but 2 and 3, before the CRC-32 is looked
+    // at.
+    for major in [1, 4] {
         let mut data = plain.clone();
         data[4] = major;
         assert_eq!(read(&data), Error::UnsupportedVersion, "{major}");

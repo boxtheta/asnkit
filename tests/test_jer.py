@@ -1211,5 +1211,278 @@ class JerOffsetsTest(unittest.TestCase):
             self.assertEqual(error.offset, text.rindex('"m2"'))
 
 
+def load_jer_instructions(lenient=False):
+    return asnkitrt.runtime.load(
+        read_file("jer_instructions.asni"), "jer", lenient=lenient
+    )
+
+
+class JerInstructionsTest(unittest.TestCase):
+    """What a decoder makes of JSON given as the types of
+    tests/files/jer_instructions.asn, which have the JER encoding
+    instructions of X.697, what it rejects, and what an encoder rejects,
+    as tests/files/jer_instructions.json says, worked out of X.697.
+
+    """
+
+    maxDiff = None
+    CASES = json.loads(read_file("jer_instructions.json"))
+
+    def test_the_file_is_what_the_compiler_makes(self):
+        compiled = asnkitrt.syntax.from_asni(
+            fixtures.compile_files_to_asni("tests/files/jer_instructions.asn")
+        )
+        data = read_file("jer_instructions.asni")
+
+        self.assertEqual(asnkitrt.syntax.from_asni(data).modules, compiled.modules)
+        # Of version 3.0, as it has JER encoding instructions.
+        self.assertEqual(data[4:6], b"\x03\x00")
+
+    def test_decodes(self):
+        specs = {
+            False: load_jer_instructions(),
+            True: load_jer_instructions(lenient=True),
+        }
+
+        for case in self.CASES["decodes"]:
+            with self.subTest(type=case["type"], jer=case["jer"]):
+                spec = specs[case.get("lenient", False)]
+                decoded = spec.decode(case["type"], case["jer"].encode("utf-8"))
+
+                self.assertEqual(to_json(decoded), case["value"])
+                self.assertEqual(from_json(case["value"]), decoded)
+
+                if "reencoded" in case:
+                    self.assertEqual(
+                        spec.encode(case["type"], decoded),
+                        case["reencoded"].encode("utf-8"),
+                    )
+
+    def test_errors(self):
+        """Each error tells where it is, in the value and in the data, and
+        what is wrong.
+
+        """
+
+        specs = {
+            False: load_jer_instructions(),
+            True: load_jer_instructions(lenient=True),
+        }
+
+        for case in self.CASES["errors"]:
+            with self.subTest(type=case["type"], jer=case["jer"]):
+                spec = specs[case.get("lenient", False)]
+
+                with self.assertRaises(asnkitrt.DecodeError) as cm:
+                    spec.decode(case["type"], case["jer"].encode("utf-8"))
+
+                self.assertEqual(cm.exception.location_str, case["location"])
+                self.assertEqual(cm.exception.message, case["message"])
+                self.assertEqual(cm.exception.offset, case["offset"])
+                self.assertEqual(
+                    str(cm.exception), case["location"] + ": " + case["message"]
+                )
+
+    def test_encode_errors(self):
+        """A value JER does not write is an error where it is. The types of
+        the values are not checked first, as the type checker would reject
+        the alternative of a later version before the codec does.
+
+        """
+
+        spec = load_jer_instructions()
+
+        for case in self.CASES["encode_errors"]:
+            with self.subTest(type=case["type"], value=case["value"]):
+                with self.assertRaises(asnkitrt.EncodeError) as cm:
+                    spec.encode(
+                        case["type"], from_json(case["value"]), check_types=False
+                    )
+
+                self.assertEqual(cm.exception.location_str, case["location"])
+                self.assertEqual(cm.exception.message, case["message"])
+
+    def test_lenient(self):
+        """Told to be lenient, the decoder takes an alternative of a CHOICE
+        with UNWRAPPED of which the object has other members too, if it is
+        the only one of which it has all those that must be there, and
+        leaves out what is after the members of an array.
+
+        """
+
+        strict = load_jer_instructions()
+        lenient = load_jer_instructions(lenient=True)
+
+        self.assertEqual(
+            strict.decode("Shape", b'{"radius":1,"width":2}'), (None, None)
+        )
+        self.assertEqual(
+            lenient.decode("Shape", b'{"radius":1,"width":2}'),
+            ("circle", {"radius": 1}),
+        )
+
+        with self.assertRaises(asnkitrt.DecodeError) as cm:
+            strict.decode("Figure", b'{"radius":1,"extra":2}')
+
+        self.assertEqual(
+            str(cm.exception),
+            "Figure: Expected the members of an alternative of the CHOICE.",
+        )
+        self.assertEqual(
+            lenient.decode("Figure", b'{"radius":1,"extra":2}'),
+            ("circle", {"radius": 1}),
+        )
+        self.assertEqual(
+            lenient.decode("Pair", b"[null,true,3]"), {"a": None, "b": True}
+        )
+
+        with self.assertRaises(asnkitrt.DecodeError) as cm:
+            strict.decode("Pair", b"[null,true,3]")
+
+        self.assertEqual(cm.exception.offset, 11)
+
+    def test_json_value(self):
+        """Any JSON value, as a CHOICE with UNWRAPPED of which a SET OF
+        pairs with OBJECT is an object, written as plain JSON, from values
+        given in Python.
+
+        """
+
+        spec = load_jer_instructions()
+
+        def number(value):
+            return ("number", value)
+
+        # A number decoded is a float, as a REAL is, and written with a
+        # fraction then.
+        for value, encoded, reencoded in [
+            (("null", None), b"null", None),
+            (("boolean", False), b"false", None),
+            (number(1.5), b"1.5", None),
+            (number(-2), b"-2", b"-2.0"),
+            (("string", "a\u00e9"), b'"a\\u00e9"', None),
+            (("array", []), b"[]", None),
+            (("object", []), b"{}", None),
+            (
+                ("array", [number(1), ("string", "x"), ("null", None)]),
+                b'[1,"x",null]',
+                b'[1.0,"x",null]',
+            ),
+            (
+                (
+                    "object",
+                    [
+                        {"key": "a", "value": ("boolean", True)},
+                        {
+                            "key": "b",
+                            "value": (
+                                "object",
+                                [{"key": "c", "value": ("array", [number(0.25)])}],
+                            ),
+                        },
+                    ],
+                ),
+                b'{"a":true,"b":{"c":[0.25]}}',
+                None,
+            ),
+        ]:
+            with self.subTest(value=value):
+                self.assertEqual(spec.encode("JsonValue", value), encoded)
+
+                decoded = spec.decode("JsonValue", encoded)
+                self.assertEqual(
+                    spec.encode("JsonValue", decoded), reencoded or encoded
+                )
+
+        self.assertEqual(
+            spec.decode("JsonValue", b'{"k":[true,{"n":null}]}'),
+            (
+                "object",
+                [
+                    {
+                        "key": "k",
+                        "value": (
+                            "array",
+                            [
+                                ("boolean", True),
+                                ("object", [{"key": "n", "value": ("null", None)}]),
+                            ],
+                        ),
+                    }
+                ],
+            ),
+        )
+
+        # Indented too.
+        self.assertEqual(
+            spec.encode(
+                "JsonValue",
+                ("object", [{"key": "a", "value": ("array", [number(1)])}]),
+                indent=2,
+            ),
+            b'{\n  "a": [\n    1\n  ]\n}',
+        )
+
+        # An object has each name once.
+        with self.assertRaises(asnkitrt.EncodeError) as cm:
+            spec.encode(
+                "JsonValue",
+                (
+                    "object",
+                    [
+                        {"key": "a", "value": ("null", None)},
+                        {"key": "a", "value": ("null", None)},
+                    ],
+                ),
+            )
+
+        self.assertEqual(
+            str(cm.exception),
+            "JsonValue.object[1]: The name is given by more than one item of the SET OF.",
+        )
+
+        # Where an error is, in an object in an array.
+        with self.assertRaises(asnkitrt.DecodeError) as cm:
+            spec.decode("JsonValue", b'[1, {"a": NaN}]')
+
+        self.assertEqual(cm.exception.offset, 10)
+
+    def test_a_reference_has_the_instructions_of_its_type(self):
+        """A reference without instructions of its own has those of the
+        type it refers to, and one with them those alone, as NOT UNWRAPPED
+        and NOT TEXT leave none. NAME is that of a member only.
+
+        """
+
+        spec = load_jer_instructions()
+        value = ("circle", {"radius": 2})
+
+        self.assertEqual(spec.encode("Shape", value), b'{"radius":2}')
+        self.assertEqual(spec.encode("Wrapped", value), b'{"circle":{"radius":2}}')
+        self.assertEqual(
+            spec.encode("Holder", {"shape": value}), b'{"shape":{"radius":2}}'
+        )
+        self.assertEqual(spec.encode("Color", "red"), b'"Rouge"')
+        self.assertEqual(spec.encode("Untexted", "red"), b'"red"')
+        self.assertEqual(spec.encode("Data", b"\x00\xff"), b'"AP8="')
+        self.assertEqual(
+            spec.encode("Bytes", {"hex": b"\x0a", "base64": b"\x0a"}),
+            b'{"hex":"0A","base64":"Cg=="}',
+        )
+
+    def test_numeric_enums(self):
+        """TEXT is what an item is written as, given as its number too."""
+
+        spec = asnkitrt.runtime.load(
+            read_file("jer_instructions.asni"), "jer", numeric_enums=True
+        )
+
+        self.assertEqual(spec.encode("Color", 1), b'"LightGreen"')
+        self.assertEqual(spec.decode("Color", b'"DarkBlue"'), 2)
+        self.assertEqual(
+            spec.decode("Keyed", b'{"Rouge":true}'), [{"key": 0, "value": True}]
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

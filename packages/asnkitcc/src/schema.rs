@@ -56,7 +56,7 @@ use asnkitrt::node::Const;
 use asnkitrt::runtime::{Options, Specification};
 use asnkitrt::types::{
     Addition, Codec, Constraints, Kind, MemberInfo, Members, RealEnd, RealValue, RealValues,
-    StrKind, TypeId, Types,
+    StrKind, TypeId, Types, jer_kinds,
 };
 
 /// How deep types are nested in each other, at most, as the codecs have it.
@@ -642,14 +642,57 @@ fn reference_to(key: &str) -> Json {
 
 /// If a member may be given as null for not being there: one that is
 /// OPTIONAL or DEFAULT, of a type no value of which is null, as one of a
-/// NULL and an open type is (X.697 27.3.4), as the decoders read it.
+/// NULL, an open type and a CHOICE with UNWRAPPED that has an alternative
+/// written as null or an extension marker is (X.697 27.3.4), as the
+/// decoders read it.
 fn null_is_absent(types: &Types, member: &MemberInfo) -> bool {
-    !mandatory(member)
-        && !matches!(
-            types.kind(member.ty),
-            Kind::Null | Kind::Any | Kind::AnyDefinedBy { .. } | Kind::OpenType
-        )
+    !mandatory(member) && !types.jer_null_is_value(member.ty)
 }
+
+/// Base64 (RFC 4648 4) with no line breaks, in which the bits past the
+/// bytes are 0, as the decoders read it (X.697 25.2).
+const BASE64: &str =
+    "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$";
+
+/// The bounds of the length of the base64 of an OCTET STRING of the
+/// sizes of `bounds`, and whether they are those of its sizes exactly: 4
+/// characters are written for each 3 bytes or fewer, so that the length
+/// is that of up to 2 sizes more.
+fn base64_bounds(bounds: Bounds) -> (Bounds, bool) {
+    let mut exact = true;
+    let mut length = |bound: Option<String>, lower: bool| {
+        bound.map(|bound| {
+            let bytes: i128 = bound.parse().unwrap_or_default();
+
+            // The least length is of 3 sizes, of which the bound is the
+            // least, and the greatest of 3, of which it is the greatest.
+            exact &= if lower {
+                bytes == 0 || bytes % 3 == 1
+            } else {
+                bytes % 3 == 0
+            };
+
+            (4 * ((bytes + 2) / 3)).to_string()
+        })
+    };
+    let bounds = bounds
+        .into_iter()
+        .map(|(min, max)| (length(min, true), length(max, false)))
+        .collect();
+
+    (bounds, exact)
+}
+
+/// The names of the kinds of JSON values of the bits of
+/// [`asnkitrt::types::Jer::unwrapped`], as in JSON Schema.
+const JSON_KINDS: [(u8, &str); 6] = [
+    (jer_kinds::NULL, "null"),
+    (jer_kinds::BOOLEAN, "boolean"),
+    (jer_kinds::NUMBER, "number"),
+    (jer_kinds::STRING, "string"),
+    (jer_kinds::ARRAY, "array"),
+    (jer_kinds::OBJECT, "object"),
+];
 
 /// The keywords of JSON Schema that tell only of the values of one type,
 /// and that any other value, as null, passes.
@@ -1032,9 +1075,11 @@ impl JsonSchema<'_> {
         }
 
         // A reference with a tag of its own is the type it refers to, in
-        // JER, which has no tags.
+        // JER, which has no tags, if it has the same JER encoding
+        // instructions.
         if let Kind::Ref(target) = &self.types.node(id).kind
             && self.types.constraints(id) == self.types.constraints(*target)
+            && self.types.node(id).jer == self.types.node(*target).jer
         {
             return self.reference(*target, path, depth + 1);
         }
@@ -1045,6 +1090,7 @@ impl JsonSchema<'_> {
     fn body(&mut self, id: TypeId, path: &str, depth: usize) -> Result<Json, String> {
         let types = self.types;
         let constraints = types.constraints(id);
+        let jer = types.node(id).jer.as_deref();
 
         Ok(match types.kind(id) {
             Kind::Ref(_) => return Err(format!("{path}: the type has no contents of its own.")),
@@ -1104,6 +1150,23 @@ impl JsonSchema<'_> {
                     ])
                 }
             },
+            // In base64 with BASE64 (X.697 25.2).
+            Kind::OctetString if jer.is_some_and(|jer| jer.base64) => {
+                let mut schema = string_pattern(BASE64);
+                let (bounds, exact) = base64_bounds(size_bounds(constraints, 1));
+
+                if !exact {
+                    self.warn(format!(
+                        "{path}: the JSON Schema may permit sizes the OCTET STRING does not, as it \
+                         tells them by the length of the base64, which is the same for up to 3 \
+                         sizes."
+                    ));
+                }
+
+                schema.bound(&bounds, "minLength", "maxLength");
+                schema.push("contentEncoding", text("base64"));
+                schema
+            }
             Kind::OctetString => {
                 let mut schema = string_pattern(HEX);
 
@@ -1141,12 +1204,15 @@ impl JsonSchema<'_> {
                 schema
             }
             Kind::Enumerated { root, additions } => {
-                let names = Json::Array(
-                    root.iter()
+                // The names, or the texts TEXT gives them (X.697 22.2).
+                let names = Json::Array(match jer.and_then(|jer| jer.text.as_ref()) {
+                    Some(texts) => texts.iter().map(|t| text(t)).collect(),
+                    None => root
+                        .iter()
                         .chain(additions.iter().flatten())
                         .map(|(name, _)| text(name))
                         .collect(),
-                );
+                });
 
                 // An item of a later version is any other name.
                 if additions.is_some() {
@@ -1161,10 +1227,23 @@ impl JsonSchema<'_> {
                     object([("enum", names)])
                 }
             }
+            Kind::Sequence(members) if jer.is_some_and(|jer| jer.array) => {
+                self.array(members, path, depth)?
+            }
             Kind::Sequence(members)
             | Kind::Set(members)
             | Kind::External(members)
             | Kind::CharacterString(members) => self.members(members, path, depth)?,
+            Kind::SetOf(item) if jer.is_some_and(|jer| jer.object) => {
+                let mut schema = self.object_of(*item, path, depth)?;
+
+                schema.bound(
+                    &size_bounds(constraints, 1),
+                    "minProperties",
+                    "maxProperties",
+                );
+                schema
+            }
             Kind::SequenceOf(item) | Kind::SetOf(item) => {
                 let mut schema = object([
                     ("type", text("array")),
@@ -1177,7 +1256,10 @@ impl JsonSchema<'_> {
                 schema.bound(&size_bounds(constraints, 1), "minItems", "maxItems");
                 schema
             }
-            Kind::Choice(members) => self.choice(members, path, depth)?,
+            Kind::Choice(members) => match jer.and_then(|jer| jer.unwrapped.as_deref()) {
+                Some(kinds) => self.unwrapped(members, kinds, path, depth)?,
+                None => self.choice(members, path, depth)?,
+            },
             Kind::Utc => string_pattern(UTC_TIME),
             Kind::Generalized => string_pattern(GENERALIZED_TIME),
             Kind::Date => string_pattern(DATE),
@@ -1219,10 +1301,10 @@ impl JsonSchema<'_> {
                 self.default_of(member, &mut schema, &inner);
             }
 
-            properties.push((member.name.clone(), schema));
+            properties.push((member.jer_name().to_string(), schema));
 
             if index < members.root.len() && mandatory(member) {
-                required.push(text(&member.name));
+                required.push(text(member.jer_name()));
             }
         }
 
@@ -1237,13 +1319,13 @@ impl JsonSchema<'_> {
             before.extend(
                 unit.iter()
                     .filter(|member| mandatory(member))
-                    .map(|member| member.name.as_str()),
+                    .map(|member| member.jer_name()),
             );
 
             for member in unit {
                 let names: Vec<Json> = before
                     .iter()
-                    .filter(|name| **name != member.name)
+                    .filter(|name| **name != member.jer_name())
                     .map(|name| text(name))
                     .collect();
 
@@ -1253,12 +1335,12 @@ impl JsonSchema<'_> {
 
                 if null_is_absent(self.types, member) {
                     let null = Json::Object(vec![(
-                        member.name.clone(),
+                        member.jer_name().to_string(),
                         object([("type", text("null"))]),
                     )]);
 
                     dependent_schemas.push((
-                        member.name.clone(),
+                        member.jer_name().to_string(),
                         object([(
                             "anyOf",
                             Json::Array(vec![
@@ -1268,7 +1350,7 @@ impl JsonSchema<'_> {
                         )]),
                     ));
                 } else {
-                    dependent.push((member.name.clone(), Json::Array(names)));
+                    dependent.push((member.jer_name().to_string(), Json::Array(names)));
                 }
             }
         }
@@ -1313,10 +1395,10 @@ impl JsonSchema<'_> {
         path: &str,
         depth: usize,
     ) -> Result<Vec<Json>, String> {
-        let key_type = members
+        let (key, key_type) = members
             .all()
             .find(|candidate| candidate.name == key)
-            .map(|candidate| candidate.ty)
+            .map(|candidate| (candidate.jer_name(), candidate.ty))
             .ok_or_else(|| {
                 format!("{path}: no member {key} that the ANY DEFINED BY is defined by.")
             })?;
@@ -1343,7 +1425,7 @@ impl JsonSchema<'_> {
                     "then",
                     object([(
                         "properties",
-                        Json::Object(vec![(member.name.clone(), schema)]),
+                        Json::Object(vec![(member.jer_name().to_string(), schema)]),
                     )]),
                 ),
             ]));
@@ -1352,7 +1434,7 @@ impl JsonSchema<'_> {
         conditions.push(object([
             (
                 "if",
-                object([("required", Json::Array(vec![text(&member.name)]))]),
+                object([("required", Json::Array(vec![text(member.jer_name())]))]),
             ),
             (
                 "then",
@@ -1407,14 +1489,14 @@ impl JsonSchema<'_> {
             let schema =
                 self.reference(member.ty, &format!("{path}.{}", member.name), depth + 1)?;
 
-            names.push(text(&member.name));
+            names.push(text(member.jer_name()));
             alternatives.push(object([
                 ("type", text("object")),
                 (
                     "properties",
-                    Json::Object(vec![(member.name.clone(), schema)]),
+                    Json::Object(vec![(member.jer_name().to_string(), schema)]),
                 ),
-                ("required", Json::Array(vec![text(&member.name)])),
+                ("required", Json::Array(vec![text(member.jer_name())])),
                 ("additionalProperties", Json::Bool(false)),
             ]));
         }
@@ -1432,6 +1514,162 @@ impl JsonSchema<'_> {
         }
 
         Ok(object([("anyOf", Json::Array(alternatives))]))
+    }
+
+    /// A SEQUENCE with ARRAY: an array of its members in order, null for
+    /// one that is not there, which may end before those that are not
+    /// there, and after which an item of a type with an extension marker
+    /// is any value of a later version (X.697 27.2).
+    fn array(&mut self, members: &Members, path: &str, depth: usize) -> Result<Json, String> {
+        let mut items = Vec::new();
+        let mut least = 0;
+
+        for (index, member) in members.all().enumerate() {
+            let inner = format!("{path}.{}", member.name);
+            let mut schema = self.reference(member.ty, &inner, depth + 1)?;
+
+            if null_is_absent(self.types, member) {
+                schema = or_null(schema);
+            }
+
+            if member.has_default() {
+                self.default_of(member, &mut schema, &inner);
+            }
+
+            items.push(schema);
+
+            if index < members.root.len() && mandatory(member) {
+                least = index + 1;
+            }
+        }
+
+        let mut schema = object([("type", text("array")), ("prefixItems", Json::Array(items))]);
+
+        if least > 0 {
+            schema.push("minItems", number(least));
+        }
+
+        if members.additions.is_none() {
+            schema.push("items", Json::Bool(false));
+        }
+
+        Ok(schema)
+    }
+
+    /// A SET OF with OBJECT, of `item`, a SEQUENCE of two members: an
+    /// object of a member for each item, named by the first member and of
+    /// the value of the second (X.697 30.3).
+    fn object_of(&mut self, item: TypeId, path: &str, depth: usize) -> Result<Json, String> {
+        let (Kind::Sequence(members) | Kind::Set(members)) = self.types.kind(item) else {
+            return Err(format!(
+                "{path}: a SET OF with OBJECT of a type that is not a SEQUENCE."
+            ));
+        };
+        let mut pair = members.all();
+        let (Some(key), Some(value)) = (pair.next(), pair.next()) else {
+            return Err(format!(
+                "{path}: a SET OF with OBJECT of a SEQUENCE of no two members."
+            ));
+        };
+        let inner = format!("{path}[]");
+
+        Ok(object([
+            ("type", text("object")),
+            (
+                "propertyNames",
+                self.reference(key.ty, &format!("{inner}.{}", key.name), depth + 2)?,
+            ),
+            (
+                "additionalProperties",
+                self.reference(value.ty, &format!("{inner}.{}", value.name), depth + 2)?,
+            ),
+        ]))
+    }
+
+    /// A CHOICE with UNWRAPPED: the value of one alternative alone, which
+    /// is that of the kind of JSON value it is, of the objects the one
+    /// that has the members it has (X.697 19.2, 31.2). Of a CHOICE with an
+    /// extension marker, a value of a kind none is written as, or an
+    /// object that is of none of the objects, is of an alternative of a
+    /// later version.
+    fn unwrapped(
+        &mut self,
+        members: &Members,
+        kinds: &[u8],
+        path: &str,
+        depth: usize,
+    ) -> Result<Json, String> {
+        let mut alternatives = Vec::new();
+        let mut all = 0;
+        let mut objects = Vec::new();
+
+        for (member, kinds) in members
+            .defined()
+            .zip(kinds.iter().chain(std::iter::repeat(&0)))
+        {
+            alternatives.push(self.reference(
+                member.ty,
+                &format!("{path}.{}", member.name),
+                depth + 1,
+            )?);
+            all |= kinds;
+
+            if kinds & jer_kinds::OBJECT != 0 {
+                objects.push(member);
+            }
+        }
+
+        if members.additions.is_some() {
+            let mut others: Vec<Json> = Vec::new();
+            let unused: Vec<Json> = JSON_KINDS
+                .iter()
+                .filter(|(bit, _)| all & bit == 0)
+                .map(|(_, name)| text(name))
+                .collect();
+
+            if !unused.is_empty() {
+                others.push(object([("type", Json::Array(unused))]));
+            }
+
+            // An object with the members of none of the objects: of each,
+            // without one that must be there or with one it does not have.
+            if objects.len() > 1 {
+                let mut fits = Vec::new();
+
+                for member in objects {
+                    let (Kind::Sequence(inner) | Kind::Set(inner)) = self.types.kind(member.ty)
+                    else {
+                        continue;
+                    };
+                    let required: Vec<Json> = inner
+                        .all()
+                        .filter(|component| mandatory(component))
+                        .map(|component| text(component.jer_name()))
+                        .collect();
+                    let names: Vec<Json> = inner
+                        .all()
+                        .map(|component| text(component.jer_name()))
+                        .collect();
+
+                    fits.push(object([
+                        ("required", Json::Array(required)),
+                        ("propertyNames", object([("enum", Json::Array(names))])),
+                    ]));
+                }
+
+                others.push(object([
+                    ("type", text("object")),
+                    ("not", object([("anyOf", Json::Array(fits))])),
+                ]));
+            }
+
+            alternatives.extend(others);
+        }
+
+        Ok(match <[Json; 1]>::try_from(alternatives) {
+            Ok([one]) => one,
+            Err(alternatives) => object([("anyOf", Json::Array(alternatives))]),
+        })
     }
 }
 

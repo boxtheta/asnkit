@@ -27,7 +27,7 @@ struct Kind {
     fields: Vec<Field>,
 }
 
-const TYPE_FIELDS: [&str; 13] = [
+const TYPE_FIELDS: [&str; 15] = [
     "tag",
     "size",
     "restricted_to",
@@ -41,6 +41,8 @@ const TYPE_FIELDS: [&str; 13] = [
     "constraints",
     "single_values",
     "real_values",
+    "encoding_prefixes",
+    "jer",
 ];
 
 const CONSTRAINT_FIELDS: [&str; 7] = [
@@ -218,6 +220,11 @@ pub(crate) fn compact_node(name: &str, fields: Vec<(&str, Option<Json>)>) -> Jso
         compact.pop();
     }
 
+    // As many as there are, and not as many as the kind has fields, as a
+    // type has, which is most of what a compiled specification holds
+    // while it is written.
+    compact.shrink_to_fit();
+
     Json::Array(compact)
 }
 
@@ -267,6 +274,8 @@ pub fn to_compact(node: &Json) -> Json {
                 while compact.last() == Some(&Json::Null) {
                     compact.pop();
                 }
+
+                compact.shrink_to_fit();
 
                 Json::Array(compact)
             }
@@ -323,13 +332,13 @@ mod tests {
     fn the_table_has_all_kinds() {
         let kinds = kinds();
 
-        assert_eq!(kinds.len(), 67);
+        assert_eq!(kinds.len(), 71);
         assert_eq!(kinds["CompiledSpecification"].number, 1);
         assert_eq!(kinds["Parameter"].number, 52);
         assert_eq!(kinds["UnsupportedConstraint"].number, 67);
-        assert_eq!(kinds["BuiltinType"].fields.len(), 14);
+        assert_eq!(kinds["BuiltinType"].fields.len(), 16);
         assert_eq!(kinds["ComponentConstraint"].fields.len(), 9);
-        assert_eq!(kinds["Module"].fields.len(), 11);
+        assert_eq!(kinds["Module"].fields.len(), 13);
     }
 
     #[test]

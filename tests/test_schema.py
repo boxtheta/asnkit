@@ -760,6 +760,131 @@ class SchemaTest(unittest.TestCase):
                 with self.assertRaises(asnkitrt.DecodeError):
                     python.decode(name, encoded)
 
+    def test_jer_encoding_instructions(self) -> None:
+        """The JSON Schema of types with JER encoding instructions takes
+        what the decoders of the Rust and the Python runtimes take of
+        tests/files/jer_instructions.json, and refuses what they refuse,
+        but for a name given twice in an object, which a JSON Schema does
+        not see, and what a decoder takes only when it is lenient. The XML
+        Schema and the DTD are of XER, which has no JER encoding
+        instructions (X.697 9.1): they do not change."""
+
+        import asnkitrt
+
+        assert BINARY is not None
+
+        files = os.path.join(HERE, "files")
+        source = os.path.join(files, "jer_instructions.asni")
+        output = os.path.join(self.directory.name, "schema.json")
+
+        subprocess.run(
+            [BINARY, "schema", "--quiet", "--format", "json-schema", "-o", output]
+            + [source],
+            check=True,
+            capture_output=True,
+        )
+
+        with open(output) as fin:
+            document = json.load(fin)
+
+        jsonschema.Draft202012Validator.check_schema(document)
+
+        with open(os.path.join(files, "jer_instructions.json")) as fin:
+            cases = json.load(fin)
+
+        def valid(name: str, value: Any) -> bool:
+            schema: dict[str, Any] = dict(document, **{"$ref": f"#/$defs/{name}"})
+
+            return bool(jsonschema.Draft202012Validator(schema).is_valid(value))
+
+        for case in cases["decodes"]:
+            if not case.get("lenient"):
+                self.assertTrue(valid(case["type"], json.loads(case["jer"])), case)
+
+        for case in cases["errors"]:
+            if (
+                not case.get("lenient")
+                and case["message"] != "The name is given more than once in the object."
+            ):
+                self.assertFalse(valid(case["type"], json.loads(case["jer"])), case)
+
+        # Documents of the shape of any JSON value, and others, each taken
+        # or refused by the schema and the decoders alike, and written
+        # again, which a value of an alternative of a later version is not.
+        with open(source, "rb") as fin:
+            python = asnkitrt.load_asni(fin.read(), "jer")
+
+        values: list[tuple[str, Any, bool]] = [
+            ("JsonValue", {"a": [1, "b", None, {"c": False}], "d": {}}, True),
+            ("JsonValue", [[[]], -1.5e300, ""], True),
+            ("Holder", {"maybe": {"x": None}, "shape": "s", "data": "AA=="}, True),
+            ("Holder", {"maybe": None, "color": None}, True),
+            ("Holder", {"data": "AB=="}, False),
+            ("Holder", {"data": "00"}, False),
+            ("Point", [1, 2, None, None, "later"], True),
+            ("Point", ["1", 2], False),
+            ("Pair", [None, None], True),
+            ("Pair", [], False),
+            ("Person", {"givenName": "A", "surname": None}, True),
+            ("Person", {"givenName": "A", "family-name": "B"}, False),
+            ("Keyed", {"Rouge": True, "DarkBlue": False}, True),
+            ("Level", "HIGH", True),
+            ("Level", "high", False),
+            ("Figure", {"circle": {"radius": 1}}, False),
+            ("Shape", {"width": 1, "height": "2"}, False),
+            ("Figure", {"side": 1}, True),
+            ("Figure", [], False),
+            ("UsesImported", {"imported": {"number": 1}}, False),
+            ("Imported", {"number": 1}, True),
+            ("Imported", 1, False),
+        ]
+
+        for name, value, ok in values:
+            encoded = json.dumps(value).encode()
+
+            self.assertEqual(valid(name, value), ok, f"{name} {encoded.decode()}")
+
+            rust = subprocess.run(
+                [BINARY, "convert", "--quiet", "-t", name, "--from", "jer"]
+                + ["--to", "jer", source],
+                input=encoded,
+                capture_output=True,
+            )
+
+            self.assertEqual(rust.returncode == 0, ok, f"{name} {encoded.decode()}")
+
+            if ok:
+                python.decode(name, encoded)
+            else:
+                with self.assertRaises(asnkitrt.DecodeError):
+                    python.decode(name, encoded)
+
+        # The schemas of XER have the identifiers, and no instruction of
+        # JER. A DTD has one declaration of each name, which <value> of
+        # Attributes and of JsonValue are not of the same: it is of some of
+        # the types.
+        some = ["-t", "Person", "-t", "Choice", "-t", "Color"]
+
+        for form, types in [("xsd", []), ("dtd", some)]:
+            output = os.path.join(self.directory.name, f"schema.{form}")
+
+            subprocess.run(
+                [BINARY, "schema", "--quiet", "--format", form, "-o", output]
+                + types
+                + [source],
+                check=True,
+                capture_output=True,
+            )
+
+            with open(output) as fin:
+                text = fin.read()
+
+            for name in ["given-name", "family-name", "first-one", "light-green"]:
+                self.assertIn(name, text, form)
+
+            for name in ["givenName", "surname", "First-one", "LightGreen", "Rouge"]:
+                self.assertNotIn(name, text, form)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -46,6 +46,9 @@ pub struct State {
     /// Whether what is read is read again once all is parsed, where how
     /// deep it is is told.
     read_again: bool,
+    /// The default encoding reference of the module being parsed, if it
+    /// is not TAG (X.680 13.5).
+    encoding_default: Option<String>,
 }
 
 /// How deep types, constraints and values may be in one another. The
@@ -1217,56 +1220,266 @@ fn quietly<T>(i: &mut Input, parser: impl FnOnce(&mut Input) -> R<T>) -> Option<
     }
 }
 
-/// A tag, `[1]`, or the encoding prefix of an encoding instruction,
-/// `[JER:UNWRAPPED]`, which is not supported (X.680 31.3). A tag may be
-/// written with its encoding reference, `[TAG: 1]` (X.680 31.2.2).
-fn tag(i: &mut Input) -> R<Option<Tag>> {
-    let checkpoint = i.checkpoint();
+/// The tag and the JER encoding instructions of the prefixes of a type,
+/// as written before it.
+#[derive(Default)]
+struct Prefixes {
+    tag: Option<Tag>,
+    instructions: Vec<crate::ast::JerInstruction>,
+    /// Where the first instruction is.
+    offset: Option<usize>,
+}
 
-    if lit(i, "[").is_err() {
-        i.reset(&checkpoint);
+impl Prefixes {
+    /// Gives `type_` the tag and the instructions.
+    fn apply(self, type_: &mut Type) {
+        if let Some(tag) = self.tag {
+            type_.common.tag = Some(tag);
+        }
 
-        return Ok(None);
-    }
+        if !self.instructions.is_empty() {
+            let encoding = type_.common.encoding_mut();
+            let mut prefixes = self.instructions;
 
-    if let Some((reference, offset)) = prefix_encoding_reference(i) {
-        if reference != "TAG" {
-            return conversion_error_at(
-                i,
-                format!(
-                    "The encoding prefix '[{reference}: ...]' gives an encoding instruction of \
-                     {reference}, and encoding instructions are not supported (X.680 31.3)"
-                ),
-                offset,
-            );
+            prefixes.append(&mut encoding.prefixes);
+            encoding.prefixes = prefixes;
         }
     }
 
-    let mut class = None;
+    /// An error if there are instructions, where a type may not have them.
+    fn refuse_instructions(&self, i: &mut Input, place: &str) -> R<()> {
+        match self.offset {
+            Some(offset) => conversion_error_at(
+                i,
+                format!("JER encoding instructions in prefixes of {place} are not supported"),
+                offset,
+            ),
+            None => Ok(()),
+        }
+    }
+}
 
-    for name in ["UNIVERSAL", "APPLICATION", "PRIVATE"] {
-        if kw(i, name).is_ok() {
-            class = Some(name.to_string());
+/// The prefixes of a type: a tag, `[1]` or `[TAG: 1]` (X.680 31.2.2), and
+/// encoding prefixes of JER encoding instructions, `[JER: UNWRAPPED]`, or
+/// `[UNWRAPPED]` in a module of which the default encoding reference is
+/// JER (X.680 31.3, X.697 10). An encoding prefix of another encoding
+/// reference, as XER, is not supported.
+fn prefixes(i: &mut Input) -> R<Prefixes> {
+    let mut prefixes = Prefixes::default();
+
+    loop {
+        let checkpoint = i.checkpoint();
+
+        if lit(i, "[").is_err() {
+            i.reset(&checkpoint);
+
+            return Ok(prefixes);
+        }
+
+        let (reference, written) = match prefix_encoding_reference(i) {
+            Some((reference, offset)) => (Some((reference, offset)), true),
+            None => (
+                i.state
+                    .encoding_default
+                    .clone()
+                    .map(|reference| (reference, here(i))),
+                false,
+            ),
+        };
+
+        match reference {
+            Some((reference, _)) if reference == "JER" => {
+                let offset = here(i);
+                let instruction = match jer_instruction(i) {
+                    Ok(instruction) => instruction,
+                    Err(ErrMode::Backtrack(_)) if written => {
+                        return commit(fail(i, offset, "JER encoding instruction"));
+                    }
+                    Err(ErrMode::Backtrack(_)) => {
+                        return conversion_error_at(
+                            i,
+                            "A tag in a module whose default encoding reference is JER is \
+                             written with its encoding reference, as '[TAG: 1]' (X.680 31.2.2)"
+                                .to_string(),
+                            offset,
+                        );
+                    }
+                    Err(error) => return Err(error),
+                };
+
+                commit(lit(i, "]"))?;
+                prefixes.offset.get_or_insert(offset);
+                prefixes.instructions.push(instruction);
+
+                continue;
+            }
+            Some((reference, offset)) if reference != "TAG" => {
+                return conversion_error_at(
+                    i,
+                    format!(
+                        "The encoding prefix '[{reference}: ...]' gives an encoding instruction \
+                         of {reference}, and encoding instructions of {reference} are not \
+                         supported (X.680 31.3)"
+                    ),
+                    offset,
+                );
+            }
+            _ => {}
+        }
+
+        // A type has one tag at most: what follows a second one is not a
+        // type.
+        if prefixes.tag.is_some() {
+            i.reset(&checkpoint);
+
+            return Ok(prefixes);
+        }
+
+        let mut class = None;
+
+        for name in ["UNIVERSAL", "APPLICATION", "PRIVATE"] {
+            if kw(i, name).is_ok() {
+                class = Some(name.to_string());
+                break;
+            }
+        }
+
+        let number = commit(class_number(i))?;
+        commit(lit(i, "]"))?;
+
+        let mode = if kw(i, "IMPLICIT").is_ok() {
+            Some("IMPLICIT".to_string())
+        } else if kw(i, "EXPLICIT").is_ok() {
+            Some("EXPLICIT".to_string())
+        } else {
+            None
+        };
+
+        prefixes.tag = Some(Tag {
+            number,
+            tag_class: class,
+            mode,
+        });
+    }
+}
+
+/// A keyword of the JER encoding instructions (X.697 8), which is not
+/// reserved elsewhere.
+fn jer_keyword(i: &mut Input, keyword: &'static str) -> R<()> {
+    let checkpoint = i.checkpoint();
+    let offset = here(i);
+    let word = take_while_chars(i, |c| c.is_ascii_alphanumeric() || c == '-');
+
+    if word == keyword {
+        return Ok(());
+    }
+
+    i.reset(&checkpoint);
+
+    fail(i, offset, keyword)
+}
+
+/// `NewNameOrKeyword` of NAME and `NewTextOrKeyword` of TEXT: a string,
+/// or a keyword of how the case of the identifier is changed (X.697
+/// 16.1.1, 18.1.1). The string may only be written in quotes.
+fn new_name(i: &mut Input) -> R<crate::ast::NewName> {
+    for keyword in [
+        "CAPITALIZED",
+        "UNCAPITALIZED",
+        "UPPERCAMELCASED",
+        "UPPERCASED",
+        "LOWERCAMELCASED",
+        "LOWERCASED",
+    ] {
+        if jer_keyword(i, keyword).is_ok() {
+            return Ok(crate::ast::NewName::Keyword(keyword.to_string()));
+        }
+    }
+
+    let offset = here(i);
+
+    match quoted_string(i) {
+        Ok(text) => Ok(crate::ast::NewName::Text(text)),
+        Err(ErrMode::Backtrack(_)) if !matches!(peek_char(i), Some(']' | ',') | None) => {
+            conversion_error_at(
+                i,
+                "The new name or text of a JER encoding instruction is supported as a string \
+                 in quotes, as \"name\", only"
+                    .to_string(),
+                offset,
+            )
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// A JER encoding instruction (X.697 9.1).
+fn jer_instruction(i: &mut Input) -> R<crate::ast::JerInstruction> {
+    use crate::ast::{JerCategory, JerInstruction, TextChange};
+
+    let offset = here(i);
+    let negated = jer_keyword(i, "NOT").is_ok();
+    let mut category = None;
+
+    for (keyword, which) in [
+        ("ARRAY", JerCategory::Array),
+        ("BASE64", JerCategory::Base64),
+        ("NAME", JerCategory::Name),
+        ("OBJECT", JerCategory::Object),
+        ("TEXT", JerCategory::Text),
+        ("UNWRAPPED", JerCategory::Unwrapped),
+    ] {
+        if jer_keyword(i, keyword).is_ok() {
+            category = Some(which);
             break;
         }
     }
 
-    let number = commit(class_number(i))?;
-    commit(lit(i, "]"))?;
-
-    let mode = if kw(i, "IMPLICIT").is_ok() {
-        Some("IMPLICIT".to_string())
-    } else if kw(i, "EXPLICIT").is_ok() {
-        Some("EXPLICIT".to_string())
-    } else {
-        None
+    let Some(category) = category else {
+        return match negated {
+            true => commit(fail(i, offset, "JER encoding instruction")),
+            false => fail(i, offset, "JER encoding instruction"),
+        };
+    };
+    let mut instruction = JerInstruction {
+        category,
+        negated,
+        name: None,
+        changes: Vec::new(),
+        location: offset_location(i, offset),
     };
 
-    Ok(Some(Tag {
-        number,
-        tag_class: class,
-        mode,
-    }))
+    // A negating instruction is its keyword only (X.697 13.2 NOTE 2, 16.1.2,
+    // 18.1.2).
+    if negated {
+        return Ok(instruction);
+    }
+
+    match category {
+        JerCategory::Name => {
+            commit(jer_keyword(i, "AS"))?;
+            instruction.name = Some(commit(new_name(i))?);
+        }
+        JerCategory::Text => loop {
+            let identifier = match jer_keyword(i, "ALL") {
+                Ok(()) => None,
+                Err(_) => Some(commit(identifier(i))?.0),
+            };
+
+            commit(jer_keyword(i, "AS"))?;
+            instruction.changes.push(TextChange {
+                identifier,
+                to: commit(new_name(i))?,
+            });
+
+            if lit(i, ",").is_err() {
+                break;
+            }
+        },
+        _ => {}
+    }
+
+    Ok(instruction)
 }
 
 fn class_number(i: &mut Input) -> R<Value> {
@@ -1428,10 +1641,13 @@ fn actual_parameter(i: &mut Input) -> R<Value> {
     // X.680 31.1), as no value starts with a bracket, with one tag, as a
     // type is anywhere.
     if peek_char_ws(i) == Some('[') {
-        let tag = commit(tag(i))?;
+        let prefixes = commit(prefixes(i))?;
+
+        prefixes.refuse_instructions(i, "an actual parameter")?;
+
         let mut type_ = commit(parse_type(i))?;
 
-        type_.common.tag = tag;
+        type_.common.tag = prefixes.tag;
 
         return Ok(Value::Type(Box::new(type_)));
     }
@@ -2131,12 +2347,10 @@ fn extension_alternative(i: &mut Input) -> R<MemberItem> {
 
 fn member(i: &mut Input) -> R<Member> {
     let (name, offset) = identifier(i)?;
-    let tag = commit(tag(i))?;
+    let prefixes = commit(prefixes(i))?;
     let mut type_ = commit(parse_type(i))?;
 
-    if let Some(tag) = tag {
-        type_.common.tag = Some(tag);
-    }
+    prefixes.apply(&mut type_);
 
     let mut optional = false;
     let mut default = None;
@@ -2267,12 +2481,10 @@ fn of_type(i: &mut Input, keyword: &'static str) -> R<OfType> {
             }
         }
     };
-    let tag = commit(tag(i))?;
+    let prefixes = commit(prefixes(i))?;
     let mut element = commit(parse_type(i))?;
 
-    if let Some(tag) = tag {
-        element.common.tag = Some(tag);
-    }
+    prefixes.apply(&mut element);
 
     Ok((constraints, element_name, element))
 }
@@ -3614,12 +3826,13 @@ fn setting_value(tokens: &ValueTokens) -> Value {
 /// module in `module_name`, with a tag before it if it has one, as
 /// `[1] INTEGER`, as anywhere a type is.
 fn type_setting(i: &mut Input) -> R<Type> {
-    let tag = tag(i)?;
+    let prefixes = prefixes(i)?;
+
+    prefixes.refuse_instructions(i, "the type of a field of an object")?;
+
     let mut type_ = untagged_type_setting(i)?;
 
-    if let Some(tag) = tag {
-        type_.common.tag = Some(tag);
-    }
+    prefixes.apply(&mut type_);
 
     Ok(type_)
 }
@@ -4145,13 +4358,10 @@ fn assignment(i: &mut Input, module: &mut Module) -> R<()> {
             return Ok(());
         }
 
-        let tag = commit(tag(i))?;
+        let prefixes = commit(prefixes(i))?;
         let mut type_ = commit(parse_type(i))?;
 
-        if let Some(tag) = tag {
-            type_.common.tag = Some(tag);
-        }
-
+        prefixes.apply(&mut type_);
         type_.common.parameters = parameters;
 
         let assignment = TypeAssignment {
@@ -4498,24 +4708,35 @@ pub fn parse_modules(i: &mut Input) -> R<Vec<Module>> {
         };
 
         // The default encoding reference (X.680 13.5), which is TAG if it
-        // is not given. Any other is of encoding instructions.
+        // is not given, or JER. Any other is of encoding instructions that
+        // are not supported.
+        i.state.encoding_default = None;
+
         if let Some((reference, offset)) = quietly(i, |i| {
             let reference = encoding_reference(i)?;
             kw(i, "INSTRUCTIONS")?;
 
             Ok(reference)
         }) {
-            if reference != "TAG" {
-                return conversion_error_at(
-                    i,
-                    format!(
-                        "Module '{}' has the default encoding reference '{reference} \
-                         INSTRUCTIONS', of encoding instructions of {reference}, and encoding \
-                         instructions are not supported (X.680 13.5)",
-                        module.name
-                    ),
-                    offset,
-                );
+            match reference.as_str() {
+                "TAG" => {}
+                "JER" => {
+                    i.state.encoding_default = Some(reference.clone());
+                    module.encoding_default = Some(reference);
+                }
+                _ => {
+                    return conversion_error_at(
+                        i,
+                        format!(
+                            "Module '{}' has the default encoding reference '{reference} \
+                             INSTRUCTIONS', of encoding instructions of {reference}, and \
+                             encoding instructions of {reference} are not supported (X.680 \
+                             13.5)",
+                            module.name
+                        ),
+                        offset,
+                    );
+                }
             }
         }
 
@@ -4539,7 +4760,10 @@ pub fn parse_modules(i: &mut Input) -> R<Vec<Module>> {
         imports(i, &mut module)?;
 
         loop {
-            encoding_control_section(i)?;
+            // The encoding control sections, which are last (X.680 54.1).
+            if encoding_control_sections(i, &mut module)? {
+                break;
+            }
 
             let checkpoint = i.checkpoint();
 
@@ -4560,34 +4784,142 @@ pub fn parse_modules(i: &mut Input) -> R<Vec<Module>> {
     Ok(modules)
 }
 
-/// An error for an encoding control section, `ENCODING-CONTROL JER ...`
-/// before `END` (X.680 54.1), which assigns encoding instructions, which
-/// are not supported. `ENCODING-CONTROL` is a reserved word (X.680 12.38),
-/// which is followed by an encoding reference.
-fn encoding_control_section(i: &mut Input) -> R<()> {
-    let Some(offset) = quietly(i, |i| {
+/// The encoding control sections, `ENCODING-CONTROL JER ...`, before
+/// `END` (X.680 54.1), if there are any. `ENCODING-CONTROL` is a reserved
+/// word (X.680 12.38), which is followed by an encoding reference, each
+/// one other than TAG and of one section only (X.680 54.3, 54.4). That of
+/// JER has the targeted JER encoding instructions of the module (X.697
+/// 11); those of the others are not supported.
+fn encoding_control_sections(i: &mut Input, module: &mut Module) -> R<bool> {
+    let mut found = false;
+
+    while let Some(offset) = quietly(i, |i| {
         let offset = here(i);
         kw(i, "ENCODING-CONTROL")?;
 
         Ok(offset)
-    }) else {
-        return Ok(());
-    };
+    }) {
+        let (reference, _) = commit(encoding_reference(i))?;
 
-    let (reference, _) = commit(encoding_reference(i))?;
+        match reference.as_str() {
+            "TAG" => {
+                return conversion_error_at(
+                    i,
+                    "The encoding reference of an encoding control section shall not be TAG \
+                     (X.680 54.3)"
+                        .to_string(),
+                    offset,
+                );
+            }
+            "JER" if found_jer(module) => {
+                return conversion_error_at(
+                    i,
+                    "Module has two encoding control sections of JER, and a module has one of \
+                     an encoding reference at most (X.680 54.4)"
+                        .to_string(),
+                    offset,
+                );
+            }
+            "JER" => {
+                let start = here(i);
 
-    let message = if reference == "TAG" {
-        "The encoding reference of an encoding control section shall not be TAG (X.680 54.3)"
-            .to_string()
-    } else {
-        format!(
-            "The encoding control section 'ENCODING-CONTROL {reference}' assigns encoding \
-             instructions of {reference}, and encoding instructions are not supported \
-             (X.680 54)"
-        )
-    };
+                // The section is not empty (X.697 11.1).
+                if peek_char(i) != Some('[') {
+                    return commit(fail(i, start, "["));
+                }
 
-    conversion_error_at(i, message, offset)
+                while peek_char_ws(i) == Some('[') {
+                    module.encoding_control.push(targeted_instruction(i)?);
+                }
+            }
+            _ => {
+                return conversion_error_at(
+                    i,
+                    format!(
+                        "The encoding control section 'ENCODING-CONTROL {reference}' assigns \
+                         encoding instructions of {reference}, and encoding instructions of \
+                         {reference} are not supported (X.680 54)"
+                    ),
+                    offset,
+                );
+            }
+        }
+
+        found = true;
+    }
+
+    Ok(found)
+}
+
+fn found_jer(module: &Module) -> bool {
+    !module.encoding_control.is_empty()
+}
+
+/// A targeted JER encoding instruction, `[instruction] targets` (X.697
+/// 11.1, 12).
+fn targeted_instruction(i: &mut Input) -> R<crate::ast::TargetedInstruction> {
+    use crate::ast::JerTarget;
+
+    commit(lit(i, "["))?;
+
+    let instruction = commit(jer_instruction(i))?;
+
+    commit(lit(i, "]"))?;
+
+    let mut targets = Vec::new();
+
+    loop {
+        let offset = here(i);
+        let target = if kw(i, "ALL").is_ok() {
+            match quietly(i, |i| kw(i, "IMPORTS")) {
+                Some(()) => {
+                    commit(kw(i, "FROM"))?;
+                    JerTarget::ImportsFrom(commit(module_reference_at(i))?.0)
+                }
+                None => JerTarget::All,
+            }
+        } else if kw(i, "CHOICE").is_ok() {
+            JerTarget::Builtin("CHOICE".to_string())
+        } else if kw(i, "ENUMERATED").is_ok() {
+            JerTarget::Builtin("ENUMERATED".to_string())
+        } else if kw(i, "OCTET").is_ok() {
+            commit(kw(i, "STRING"))?;
+            JerTarget::Builtin("OCTET STRING".to_string())
+        } else if quietly(i, |i| {
+            kw(i, "SET")?;
+            kw(i, "OF")
+        })
+        .is_some()
+        {
+            JerTarget::Builtin("SET OF".to_string())
+        } else if kw(i, "SEQUENCE").is_ok() {
+            if quietly(i, |i| kw(i, "OF")).is_some() {
+                return conversion_error_at(
+                    i,
+                    "SEQUENCE OF is not a target of a JER encoding instruction, which is one of \
+                     ALL, CHOICE, ENUMERATED, OCTET STRING, SEQUENCE, SET OF and ALL IMPORTS \
+                     FROM a module (X.697 12)"
+                        .to_string(),
+                    offset,
+                );
+            }
+
+            JerTarget::Builtin("SEQUENCE".to_string())
+        } else {
+            return commit(fail(i, offset, "target of a JER encoding instruction"));
+        };
+
+        targets.push(target);
+
+        if lit(i, ",").is_err() {
+            break;
+        }
+    }
+
+    Ok(crate::ast::TargetedInstruction {
+        instruction,
+        targets,
+    })
 }
 
 fn module_reference_at(i: &mut Input) -> R<(String, usize)> {

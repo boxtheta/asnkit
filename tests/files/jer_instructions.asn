@@ -1,0 +1,120 @@
+-- Types with the JER encoding instructions of X.697: UNWRAPPED, OBJECT,
+-- ARRAY, NAME, TEXT and BASE64, assigned by prefixes, by an encoding
+-- control section, to the types imported from a module, and by default
+-- in a module of JER INSTRUCTIONS, and negated. JsonValue is any JSON
+-- value, written as plain JSON. tests/files/jer_instructions.json has
+-- what a decoder makes of JSON given as these types, what it rejects, and
+-- what an encoder writes of values, worked out of X.697.
+
+JerInstructions DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+
+IMPORTS Imported FROM JerInstructionsImported;
+
+-- Any JSON value. A REAL is a number only, as its JER-visible constraints
+-- leave out minus zero, the infinities and NaN (X.697 7.2, 19.2.2).
+JsonValue ::= [JER:UNWRAPPED] CHOICE {
+    null     NULL,
+    boolean  BOOLEAN,
+    number   REAL (0 | WITH COMPONENTS {..., base (10)}),
+    string   UTF8String,
+    array    SEQUENCE OF JsonValue,
+    object   [JER:OBJECT] SET OF SEQUENCE { key UTF8String, value JsonValue }
+}
+
+-- An object of any names, each with an integer.
+Attributes ::= [JER:OBJECT] SET OF Attribute
+
+Attribute ::= SEQUENCE { name UTF8String, value INTEGER }
+
+-- An object named by the text of an enumeration.
+Keyed ::= [JER:OBJECT] SET OF SEQUENCE { key Color, value BOOLEAN }
+
+-- Objects told apart by the members that must be there.
+Shape ::= [JER:UNWRAPPED] CHOICE {
+    circle     SEQUENCE { radius INTEGER },
+    rectangle  SEQUENCE { width INTEGER, height INTEGER, label UTF8String OPTIONAL },
+    label      UTF8String,
+    ...
+}
+
+-- One with no extension marker, of which an object is one of these.
+Figure ::= [JER:UNWRAPPED] CHOICE {
+    circle  SEQUENCE { radius INTEGER },
+    square  SEQUENCE { side INTEGER }
+}
+
+-- The wrapped CHOICE again.
+Wrapped ::= [JER:NOT UNWRAPPED] Shape
+
+Point ::= [JER:ARRAY] SEQUENCE {
+    x  INTEGER,
+    y  INTEGER,
+    z  INTEGER OPTIONAL,
+    ...,
+    t  INTEGER OPTIONAL
+}
+
+Pair ::= [JER:ARRAY] SEQUENCE { a NULL, b BOOLEAN DEFAULT TRUE }
+
+Person ::= SEQUENCE {
+    given-name   [JER:NAME AS LOWERCAMELCASED] UTF8String,
+    family-name  [JER:NAME AS "surname"] UTF8String OPTIONAL,
+    age          [JER:NAME AS UPPERCASED] INTEGER OPTIONAL
+}
+
+Choice ::= CHOICE {
+    first-one  [JER:NAME AS CAPITALIZED] INTEGER,
+    second     BOOLEAN
+}
+
+Color ::= [JER:TEXT red AS "Rouge", ALL AS UPPERCAMELCASED] ENUMERATED {
+    red, light-green, ..., dark-blue
+}
+
+Level ::= [JER:TEXT ALL AS UPPERCASED] ENUMERATED { low, high }
+
+-- The names of the items again.
+Untexted ::= [JER:NOT TEXT] Color
+
+Data ::= [JER:BASE64] OCTET STRING
+
+-- A member of a CHOICE with UNWRAPPED that has an alternative written as
+-- null, or an extension marker, may not be given as null for not being
+-- there (X.697 27.3.4).
+Holder ::= SEQUENCE {
+    shape  Shape OPTIONAL,
+    maybe  JsonValue OPTIONAL,
+    data   Data OPTIONAL,
+    color  Color OPTIONAL
+}
+
+-- A CHOICE imported, UNWRAPPED here (X.697 12.4).
+UsesImported ::= SEQUENCE { imported Imported }
+
+ENCODING-CONTROL JER
+    [UNWRAPPED] ALL IMPORTS FROM JerInstructionsImported
+
+END
+
+JerInstructionsImported DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+
+Imported ::= CHOICE { number INTEGER, text UTF8String }
+
+END
+
+-- Instructions written with no encoding reference, which is JER, and a
+-- tag, which is written with TAG (X.680 31.2.2, 31.3.4), and those of
+-- the encoding control section of all the CHOICEs and OCTET STRINGs.
+JerInstructionsDefault DEFINITIONS JER INSTRUCTIONS AUTOMATIC TAGS ::= BEGIN
+
+Tagged ::= CHOICE { a [TAG: 1] INTEGER, b [NAME AS "B"] BOOLEAN }
+
+Kept ::= [NOT UNWRAPPED] CHOICE { a INTEGER, b BOOLEAN }
+
+Bytes ::= SEQUENCE { hex [NOT BASE64] OCTET STRING, base64 OCTET STRING }
+
+ENCODING-CONTROL JER
+    [UNWRAPPED] CHOICE
+    [BASE64] OCTET STRING
+
+END

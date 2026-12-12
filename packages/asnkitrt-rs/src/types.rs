@@ -281,6 +281,9 @@ pub enum StrKind {
 pub struct MemberInfo {
     pub name: String,
     pub ty: TypeId,
+    /// The name of the member in JER, if it is not `name`, that the JER
+    /// encoding instruction NAME gives it (X.697 16).
+    pub json_name: Option<String>,
     pub optional: bool,
     /// The value of its default, if it has one the runtime can use. Few
     /// members have one, so it is not kept in the member.
@@ -295,6 +298,11 @@ pub struct MemberInfo {
 }
 
 impl MemberInfo {
+    /// The name of the member in JER (X.697 27.3.2, 31.3.2).
+    pub fn jer_name(&self) -> &str {
+        self.json_name.as_deref().unwrap_or(&self.name)
+    }
+
     /// Whether it is a `DEFAULT` member, of which the value is
     /// [`MemberInfo::default`] if the runtime knows it.
     pub fn has_default(&self) -> bool {
@@ -556,6 +564,37 @@ pub struct TypeNode {
     /// elements, which those of a NULL are called whatever name they are
     /// given (X.680 26.4, Table 5).
     pub item_type_name: Option<String>,
+    /// The final JER encoding instructions of the type, its own or those
+    /// of the type it refers to, but NAME, which is that of a member
+    /// ([`MemberInfo::json_name`]) (X.697 9.9, 13).
+    pub jer: Option<Box<Jer>>,
+}
+
+/// The final JER encoding instructions of a type (X.697 13), but NAME.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Jer {
+    /// UNWRAPPED: the kinds of JSON values each alternative is written
+    /// as, in the order of [`Members::defined`], as bits ([`jer_kinds`]).
+    pub unwrapped: Option<Vec<u8>>,
+    /// OBJECT: a SET OF of pairs written as an object (X.697 17, 30.3).
+    pub object: bool,
+    /// ARRAY: a SEQUENCE written as an array (X.697 14, 27.2).
+    pub array: bool,
+    /// BASE64: an OCTET STRING written in base64 (X.697 15, 25.2).
+    pub base64: bool,
+    /// TEXT: what each item of the enumeration is written as, in the
+    /// order they are defined in (X.697 18, 22.2).
+    pub text: Option<Vec<String>>,
+}
+
+/// The bits of the kinds of JSON values of [`Jer::unwrapped`].
+pub mod jer_kinds {
+    pub const NULL: u8 = 1;
+    pub const BOOLEAN: u8 = 2;
+    pub const NUMBER: u8 = 4;
+    pub const STRING: u8 = 8;
+    pub const ARRAY: u8 = 16;
+    pub const OBJECT: u8 = 32;
 }
 
 /// The IEEE 754 formats a REAL can be restricted to.
@@ -604,6 +643,30 @@ impl Types {
     /// The type with `name` in the module `module`.
     pub fn find(&self, module: &str, name: &str) -> Option<TypeId> {
         self.index.get(module)?.get(name).copied()
+    }
+
+    /// Whether a member of the type `id` that is not there may not be given
+    /// as null in JER (X.697 27.3.4): an open type, a NULL, and a CHOICE
+    /// with UNWRAPPED that is extensible or has an alternative written as
+    /// null.
+    pub fn jer_null_is_value(&self, id: TypeId) -> bool {
+        match self.kind(id) {
+            Kind::Null | Kind::Any | Kind::AnyDefinedBy { .. } | Kind::OpenType => true,
+            Kind::Choice(members) => {
+                match self.nodes[id]
+                    .jer
+                    .as_ref()
+                    .and_then(|jer| jer.unwrapped.as_ref())
+                {
+                    Some(kinds) => {
+                        members.additions.is_some()
+                            || kinds.iter().any(|kinds| kinds & jer_kinds::NULL != 0)
+                    }
+                    None => false,
+                }
+            }
+            _ => false,
+        }
     }
 
     /// The type with `name`, if there is one in all of the modules.
@@ -873,7 +936,8 @@ fn element_name_of(element: &Type, given: Option<&str>) -> String {
 /// If a reference has a tag or constraints of its own, and so is a type
 /// of its own and not the one it refers to.
 fn has_own(ty: &Type) -> bool {
-    ty.tag.is_some()
+    ty.jer.is_some()
+        || ty.tag.is_some()
         || ty.size.is_some()
         || ty.restricted_to.is_some()
         || ty.permitted_alphabet.is_some()
@@ -897,6 +961,7 @@ fn placeholder() -> TypeNode {
         canonical: None,
         element_name: None,
         item_type_name: None,
+        jer: None,
     }
 }
 
@@ -1245,6 +1310,7 @@ impl<'a> Lowering<'a> {
         Ok(MemberInfo {
             name: member.name.clone(),
             ty,
+            json_name: member.ty.jer.as_ref().and_then(|jer| jer.name.clone()),
             optional: member.optional,
             default: None,
             default_const: default.map(Box::new),
@@ -1438,6 +1504,15 @@ impl<'a> Lowering<'a> {
         let mut node = placeholder();
 
         node.tag = ty.tag.clone();
+        node.jer = ty.jer.as_ref().map(|jer| {
+            Box::new(Jer {
+                unwrapped: jer.unwrapped.clone(),
+                object: jer.object,
+                array: jer.array,
+                base64: jer.base64,
+                text: jer.text.clone(),
+            })
+        });
 
         // A root with no value that is not extensible is written as no
         // element at all, which `range_of` would take for no constraint.
@@ -1627,6 +1702,7 @@ impl<'a> Lowering<'a> {
         let member = |name: &str, ty, optional| MemberInfo {
             name: String::from(name),
             ty,
+            json_name: None,
             optional,
             default: None,
             default_const: None,
@@ -1682,6 +1758,7 @@ impl<'a> Lowering<'a> {
         let member = |name: &str, ty| MemberInfo {
             name: String::from(name),
             ty,
+            json_name: None,
             optional: false,
             default: None,
             default_const: None,
@@ -2428,6 +2505,15 @@ fn settle(types: &mut Types, id: TypeId, sorted: &mut Vec<u32>) -> Result<()> {
 
         intern(&mut types.constraints, sorted, merged)?
     };
+    // A reference with no JER encoding instructions of its own has those
+    // of the type it refers to (X.697 9.9).
+    if types.nodes[id].jer.is_none()
+        && let Kind::Ref(target) = types.nodes[id].kind
+        && types.nodes[target].jer.is_some()
+    {
+        types.nodes[id].jer = types.nodes[target].jer.clone();
+    }
+
     let node = &mut types.nodes[id];
 
     node.concrete = concrete;
