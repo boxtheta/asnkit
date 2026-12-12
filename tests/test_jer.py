@@ -1419,10 +1419,10 @@ class JerInstructionsTest(unittest.TestCase):
         self.assertEqual(
             spec.encode(
                 "JsonValue",
-                ("object", [{"key": "a", "value": ("array", [number(1)])}]),
+                ("object", [{"key": "a", "value": ("array", [number(1.0)])}]),
                 indent=2,
             ),
-            b'{\n  "a": [\n    1\n  ]\n}',
+            b'{\n  "a": [\n    1.0\n  ]\n}',
         )
 
         # An object has each name once.
