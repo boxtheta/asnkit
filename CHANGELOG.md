@@ -10,6 +10,13 @@ security fixes.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-12
+
+The stable release of 2.0. It is 2.0.0-rc91 but for its version: the
+sections of the release candidates below, from 2.0.0-rc1 to
+2.0.0-rc91, tell what changed since 1.2.0. 1.2.0 cannot read the
+version 2 `.asni` files that the 2.0 compiler writes.
+
 ## [2.0.0-rc91] - 2026-12-10
 
 ### Added
@@ -2328,6 +2335,7 @@ WebAssembly runtime on npm.
   `application/vnd.asnkit.asnst+cbor`, guidelines for third-party
   runtimes, a corpus of `.asni` files and more than 5,300 test vectors.
 
+[2.0.0]: https://github.com/boxtheta/asnkit/releases/tag/v2.0.0
 [2.0.0-rc91]: https://github.com/boxtheta/asnkit/releases/tag/v2.0.0-rc91
 [2.0.0-rc9]: https://github.com/boxtheta/asnkit/releases/tag/v2.0.0-rc9
 [2.0.0-rc8]: https://github.com/boxtheta/asnkit/releases/tag/v2.0.0-rc8
