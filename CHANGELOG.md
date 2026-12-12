@@ -117,7 +117,17 @@ scripts that worked with 1.2.0 is marked **Breaking:**.
   with no encoding reference in a module of `JER INSTRUCTIONS`; works
   out the final instructions of each type (X.697 13); and refuses those
   that X.697 does not allow, as two alternatives of a `CHOICE` that is
-  `UNWRAPPED` that are both written as a string. The JER of the
+  `UNWRAPPED` that are both written as a string. A `REAL` is written as
+  a string for minus zero, the infinities and NaN, and so is a number
+  only if its JER-visible constraints leave them out (X.697 7.2): single
+  values of zero and a `WITH COMPONENTS` of its base, of single values
+  or value ranges, as `REAL (0 | WITH COMPONENTS {..., base (10)})`. A
+  value range of a `REAL`, as `REAL (0<..<PLUS-INFINITY)`, is not
+  JER-visible, and the error tells so. A JER encoder refuses a value of
+  an alternative of a `CHOICE` that is `UNWRAPPED` that it would write
+  as a kind of JSON value the alternative is not written as, as minus
+  zero, an infinity or NaN of such a `REAL`, which a decoder would take
+  as another alternative. The JER of the
   runtimes for Rust, Python and the JVM, and so of WebAssembly, C and
   `asnkitcc convert`, encodes and decodes with them, and the JSON
   Schema of `asnkitcc schema` describes the JSON they make; the XML
@@ -356,7 +366,11 @@ What is encoded and decoded changes as follows:
   runtimes, where it was the first in alphabetical order. The runtime
   for Rust refuses a comment with `--`, `]]>` in text, a processing
   instruction named `xml`, `&#X` and attributes that are not well
-  formed, as the others did.
+  formed, as the others did. `asnkitcc convert` decodes JER, XER and
+  GSER data as it is given, with the white-space it ends in, where it
+  left that out first, so that an error of data that ends too soon is
+  at the end of the data, as in every runtime, and white-space in a
+  string or a comment the data ends in is not lost.
 - A `REAL` given as an integer of 2^127 or more is the nearest float in
   the runtime for Rust, where it was another.
 - The runtime for Python: a `SEQUENCE OF` in DER with an element of

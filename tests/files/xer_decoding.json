@@ -302,6 +302,13 @@
   },
   {
    "type": "S",
+   "xer": "<S><a>1</a></S>\r\n\n",
+   "value": {"a": 1},
+   "reencoded": "<S><a>1</a></S>",
+   "why": "White-space after the document element, as a file of text ends in a new line (XML 1.0 2.1, 2.8)."
+  },
+  {
+   "type": "S",
    "xer": "<?xml version='1.0'?><S><a>1</a></S>",
    "lenient": true,
    "value": {"a": 1},
@@ -993,6 +1000,54 @@
    "message": "The XML ends before the document element is closed.",
    "offset": 10,
    "why": "XML that is not XML is an error at the first thing XML does not allow, the same whatever reads it: here the end of the data, which it ends too soon at."
+  },
+  {
+   "type": "S",
+   "xer": "<S><a>1</a\n",
+   "location": "S",
+   "message": "The XML ends before the document element is closed.",
+   "offset": 11,
+   "why": "White-space is XML, so data that ends too soon after some is at its end, the end of the data, and not after the last byte that is not white-space, as a file of text ends in a new line."
+  },
+  {
+   "type": "S",
+   "xer": "<S><a>1</a>  ",
+   "location": "S",
+   "message": "The XML ends before the document element is closed.",
+   "offset": 13,
+   "why": "The same after a tag."
+  },
+  {
+   "type": "S",
+   "xer": "<S><a>1\n\n",
+   "location": "S",
+   "message": "The XML ends before the document element is closed.",
+   "offset": 9,
+   "why": "The same in the text of an element."
+  },
+  {
+   "type": "S",
+   "xer": "<S \t\r\n ",
+   "location": "S",
+   "message": "The XML ends before the document element is closed.",
+   "offset": 7,
+   "why": "The same in a start tag."
+  },
+  {
+   "type": "S",
+   "xer": "<S><a>1</a></S\r\n",
+   "location": "S",
+   "message": "The XML ends before the document element is closed.",
+   "offset": 16,
+   "why": "The same in the end tag of the document element."
+  },
+  {
+   "type": "S",
+   "xer": "<S><a>&amp ",
+   "location": "S",
+   "message": "The XML has a reference that is not to a character.",
+   "offset": 6,
+   "why": "A reference that a space ends is not well formed, before the data ends: the error is at its &."
   },
   {
    "type": "S",

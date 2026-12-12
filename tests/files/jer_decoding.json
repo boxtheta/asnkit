@@ -44,6 +44,13 @@
   },
   {
    "type": "S",
+   "jer": " {\"a\":1}\n \r\n\t",
+   "value": {"a": 1},
+   "reencoded": "{\"a\":1}",
+   "why": "JSON is one value, with white-space around it (ECMA-404 2), as a file of text ends in a new line."
+  },
+  {
+   "type": "S",
    "jer": "{\"a\":1,\"zzz\":2}",
    "lenient": true,
    "value": {"a": 1},
@@ -612,6 +619,78 @@
    "message": "A JSON string is not ended.",
    "offset": 8,
    "why": "A string that the data ends in is at the end of the data."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":1, ",
+   "location": "S",
+   "message": "Expected a name in a JSON object.",
+   "offset": 8,
+   "why": "White-space is JSON (ECMA-404 2), so data that ends too soon after some is at its end, the end of the data, and not after the last byte that is not white-space."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":1,\n\n",
+   "location": "S",
+   "message": "Expected a name in a JSON object.",
+   "offset": 9,
+   "why": "The same of new lines, as a file of text ends in."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":1 \t\r\n ",
+   "location": "S",
+   "message": "Expected , or } in a JSON object.",
+   "offset": 11,
+   "why": "The same of each white-space of JSON, after a value."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":\n",
+   "location": "S",
+   "message": "Expected a JSON value.",
+   "offset": 6,
+   "why": "The same after a colon."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\"  ",
+   "location": "S",
+   "message": "Expected : in a JSON object.",
+   "offset": 6,
+   "why": "The same after a name."
+  },
+  {
+   "type": "S",
+   "jer": "{\r\n",
+   "location": "S",
+   "message": "Expected a name in a JSON object.",
+   "offset": 3,
+   "why": "The same after the start of an object."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":\"x ",
+   "location": "S",
+   "message": "A JSON string is not ended.",
+   "offset": 8,
+   "why": "A space in a string is of the string, which the data ends in."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":\"x\n",
+   "location": "S",
+   "message": "A control character in a JSON string.",
+   "offset": 7,
+   "why": "A new line in a string is a control character, which a string may not have (ECMA-404 9): the error is there, before the data ends."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":\"x\\ ",
+   "location": "S",
+   "message": "Bad escape in a JSON string.",
+   "offset": 8,
+   "why": "A space after a backslash is no escape."
   },
   {
    "type": "S",
