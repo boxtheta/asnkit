@@ -245,6 +245,15 @@ npm install asnkitrt                 # Encode and decode in browsers and Node.js
 npm install asnkit-compiler          # Compile ASN.1 in browsers and Node.js.
 ```
 
+The compiler and the plugins for Rust are also built for Linux (x86-64
+and ARM64, linked statically), macOS (Apple silicon and Intel) and
+Windows (x86-64), and can be downloaded without an account from
+[BoxTheta Warehouse](https://warehouse.boxtheta.com/products/asnkit).
+The archive of each platform holds `asnkitcc`, `asnkit-gen-rust` and
+`asnkit-gen-rust-codec`: put them in a folder of the `PATH`, where
+`asnkitcc` looks for its plugins. `SHA256SUMS` lists the checksum of
+each archive.
+
 ## Example
 
 This ASN.1 specification defines the messages of a fictitious Foo

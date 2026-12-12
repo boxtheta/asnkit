@@ -4,15 +4,18 @@ All packages are released together, with one version, by pushing a tag
 `v1.2.3`. `.github/workflows/release.yml` then tests everything,
 publishes the Python packages to PyPI, the crates to crates.io, the
 WebAssembly runtime and compiler to npm and the runtime for the JVM to
-GitHub Packages, and makes a release on GitHub with the
-notes of `CHANGELOG.md`. Nothing is published unless all of it builds
-and passes its tests.
+GitHub Packages, builds the compiler and the plugins for Rust for each
+platform and publishes them to BoxTheta Warehouse, and makes a release
+on GitHub with the notes of `CHANGELOG.md`. Nothing is published unless
+all of it builds and passes its tests.
 
 Release candidates use tags such as `v2.0.0-rc1`. Cargo and npm use
 `2.0.0-rc1`; Python package metadata and `__version__` use the equivalent
 PEP 440 spelling `2.0.0rc1`. The version tests compare these spellings.
 The workflow publishes prereleases to npm's `next` tag and marks the
 GitHub release as a prerelease. Stable releases use npm's `latest` tag.
+Warehouse has prereleases too, but never takes one for the latest
+release of the product.
 
 `asnkit-gen-rust-codec` is published on crates.io and released by this
 workflow after `asnkit-gen-rust`. Its initial publication and trusted
@@ -35,6 +38,21 @@ published.
 - **npm:** publish `asnkitrt` and `asnkit-compiler` once by hand, then
   add a trusted publisher to each: GitHub Actions, owner `boxtheta`, repository `asnkit`, workflow
   `release.yml`, environment `npm`. No token is needed.
+- **Warehouse:** an admin of Warehouse makes the product `asnkit`, of
+  kind `tool`, public and downloadable without an account, and a
+  publish token for it, which goes into the secret
+  `WAREHOUSE_PUBLISH_TOKEN` of the repository. The token is printed
+  once, and lives a year at most: make a new one before it expires.
+
+  ```text
+  wh-admin admin product set asnkit --kind tool --name asnkit --visibility public --anonymous=true
+  wh-admin admin token create asnkit --name "boxtheta/asnkit release.yml" --expires 8760h \
+    | gh secret set WAREHOUSE_PUBLISH_TOKEN --repo boxtheta/asnkit
+  ```
+
+  The workflow fetches `wh`, the client of Warehouse, from Warehouse
+  itself, of the version and with the SHA-256 written in the job
+  `warehouse`.
 - **GitHub Packages:** nothing. The workflow publishes
   `org.boxtheta:asnkitrt` with its own token, and the package is of the
   repository, public as it is.
