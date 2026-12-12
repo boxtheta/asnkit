@@ -502,7 +502,10 @@ class SchemaTest(unittest.TestCase):
         that is UNWRAPPED (X.697 7.2, 19.2.2): the JSON Schema has it as a
         number only, and the decoders of the Rust and the Python runtimes
         give those strings to the string, the number -0 being plus zero
-        (X.697 23.3)."""
+        (X.697 23.3). A constraint with an extension marker applied to
+        those is not JER-visible, and leaves them so (X.697 7.2.2 g): the
+        values of the REAL are of the root of the type it is applied to
+        (X.680 50.11, I.4.2.3), in a CHOICE or not."""
 
         import asnkitrt
 
@@ -520,18 +523,28 @@ class SchemaTest(unittest.TestCase):
             "(WITH COMPONENTS {..., base (10)} ^ (0..1))",
             "(INCLUDES Number)",
             "Number",
+            "(0 | WITH COMPONENTS {..., base (10)}) (0, ...)",
+            "(0 | WITH COMPONENTS {..., base (10)}) "
+            "(MINUS-INFINITY<..<PLUS-INFINITY, ...)",
+            "(WITH COMPONENTS {..., base (2)}) (0..1, ..., 2)",
+            "Extensible",
+            "Number (1, ...)",
         ]:
             with self.subTest(constraint=constraint):
-                type_ = constraint if constraint == "Number" else f"REAL {constraint}"
+                type_ = constraint if constraint[0].isupper() else f"REAL {constraint}"
                 text = (
                     "E DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
                     "ten INTEGER ::= 10\n"
                     "Number ::= REAL (0 | WITH COMPONENTS {..., base (10)})\n"
+                    "Extensible ::= Number (0, ...)\n"
                     f"T ::= [JER:UNWRAPPED] CHOICE {{ number {type_}, text UTF8String }}\n"
+                    f"A ::= {type_}\n"
                     "END\n"
                 )
 
-                with open(self.compiled_schema(text, "json-schema", "-t", "T")) as fin:
+                with open(
+                    self.compiled_schema(text, "json-schema", "-t", "T", "-t", "A")
+                ) as fin:
                     document = json.load(fin)
 
                 jsonschema.Draft202012Validator.check_schema(document)
@@ -539,12 +552,16 @@ class SchemaTest(unittest.TestCase):
                 number, string = document["$defs"]["T"]["anyOf"]
                 # With the definitions, of which it may be a reference.
                 number = dict(document, **number)
+                alone = dict(document, **document["$defs"]["A"])
 
                 self.assertEqual(string, {"type": "string"})
 
                 for value in specials:
                     self.assertFalse(
                         jsonschema.Draft202012Validator(number).is_valid(value), value
+                    )
+                    self.assertFalse(
+                        jsonschema.Draft202012Validator(alone).is_valid(value), value
                     )
 
                 self.assertTrue(

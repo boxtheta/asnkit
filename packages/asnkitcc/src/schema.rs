@@ -55,8 +55,8 @@ use asnkitrt::container::{self, Checks};
 use asnkitrt::node::Const;
 use asnkitrt::runtime::{Options, Specification};
 use asnkitrt::types::{
-    Addition, Codec, Constraints, Kind, MemberInfo, Members, RealEnd, RealValue, RealValues,
-    StrKind, TypeId, Types, jer_kinds,
+    Addition, Codec, Constraints, Kind, MemberInfo, Members, RealEnd, RealValue, StrKind, TypeId,
+    Types, jer_kinds,
 };
 
 /// How deep types are nested in each other, at most, as the codecs have it.
@@ -429,13 +429,22 @@ fn range_bounds(constraints: &Constraints) -> Bounds {
     }
 }
 
-/// The values a REAL may have, as the compiler has worked them out, if
-/// they are not extensible, as any value is otherwise in them.
-fn real_values(constraints: &Constraints) -> Option<&RealValues> {
-    constraints
-        .real_values
-        .as_ref()
-        .filter(|values| !values.extensible)
+/// The values a REAL may have, as the compiler has worked them out, and
+/// whether they are exactly those, if they are known: those of its root,
+/// or of one that is extensible those of the root of the type its
+/// constraint is applied to, of which any may be in a later version
+/// (X.680 50.11, I.4.2.3).
+fn real_values(constraints: &Constraints) -> Option<RealSpans<'_>> {
+    let (spans, exact) = constraints.real_values.as_ref()?.permitted()?;
+
+    Some(RealSpans { spans, exact })
+}
+
+/// The values a REAL may have, of `real_values()`.
+#[derive(Clone, Copy)]
+struct RealSpans<'a> {
+    spans: &'a [(RealEnd, RealEnd)],
+    exact: bool,
 }
 
 /// Why the values of a REAL are not told, if it has a constraint of them
@@ -1031,7 +1040,7 @@ impl JsonSchema<'_> {
             real_values(types.constraints(member.ty)),
         ) {
             (asnkitrt::value::Value::Real(number), Some(values)) => !values
-                .root
+                .spans
                 .iter()
                 .any(|(lower, upper)| real_span_has(lower, upper, RealValue::of(*number))),
             _ => false,
@@ -1112,7 +1121,7 @@ impl JsonSchema<'_> {
                     self.warn(real_inexact(path));
                 }
 
-                match real_values(constraints).map(|values| values.root.as_slice()) {
+                match real_values(constraints).map(|values| values.spans) {
                     None => object([(
                         "anyOf",
                         Json::Array(vec![
@@ -2574,7 +2583,7 @@ impl XmlSchema<'_> {
                 let values = real_values(constraints);
                 let names: Vec<&str> = match values {
                     None => vec!["PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER"],
-                    Some(values) => real_specials(&values.root)
+                    Some(values) => real_specials(values.spans)
                         .into_iter()
                         .filter_map(|(_, xer)| xer)
                         .collect(),
@@ -2588,8 +2597,8 @@ impl XmlSchema<'_> {
                 // values it may have may be more than it has.
                 if let Some(values) = values
                     && (!values.exact
-                        || !real_has_all_numbers(&values.root)
-                        || real_specials(&values.root).first() != Some(&("-0", None)))
+                        || !real_has_all_numbers(values.spans)
+                        || real_specials(values.spans).first() != Some(&("-0", None)))
                 {
                     let more = match values.exact || names.is_empty() {
                         true => "",

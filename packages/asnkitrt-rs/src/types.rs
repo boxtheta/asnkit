@@ -149,7 +149,8 @@ pub struct RealEnd {
 /// root, as spans in ascending order that neither overlap nor touch, of
 /// which a single value has two ends of it that are not open, whether
 /// they are exactly its values, as JER tells them, or may be more, and if
-/// it is extensible. A file of an earlier version has none.
+/// it is extensible, with the values it may have then. A file of an
+/// earlier version has none.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RealValues {
     pub root: Vec<(RealEnd, RealEnd)>,
@@ -158,6 +159,27 @@ pub struct RealValues {
     pub exact: bool,
     /// There is an extension marker.
     pub extensible: bool,
+    /// Of one that is extensible, the values it may have at all, as
+    /// `root`: those of the root of the type its constraint is applied to
+    /// (X.680 50.11), as `REAL (0 | WITH COMPONENTS {..., base (10)}) (0,
+    /// ...)` is a number; `None` if it may have any value.
+    pub limit: Option<Vec<(RealEnd, RealEnd)>>,
+    /// They are exactly the values of `limit`, as `exact` tells of those
+    /// of the root.
+    pub limit_exact: bool,
+}
+
+impl RealValues {
+    /// The values it may have, if they are known, and whether they are
+    /// exactly those: those of its root, or of its `limit` if it is
+    /// extensible.
+    pub fn permitted(&self) -> Option<(&[(RealEnd, RealEnd)], bool)> {
+        match (self.extensible, &self.limit) {
+            (false, _) => Some((&self.root, self.exact)),
+            (true, Some(limit)) => Some((limit, self.limit_exact)),
+            (true, None) => None,
+        }
+    }
 }
 
 /// The single values a restricted character string type is constrained
@@ -1163,23 +1185,40 @@ fn real_values_of(elements: &[Element]) -> Option<RealValues> {
         root: Vec::new(),
         exact: true,
         extensible: false,
+        limit: None,
+        limit_exact: true,
     };
+    // Those of the root, then, after the extension marker, those it may
+    // have at all.
+    let mut spans = Vec::new();
+    let mut exact = true;
 
     for element in elements {
         match element {
-            Element::ExtensionMarker => values.extensible = true,
-            Element::Value(Const::Unsupported) => values.exact = false,
-            Element::Range(lower, upper) => values.root.push((end_of(lower)?, end_of(upper)?)),
+            Element::ExtensionMarker if !values.extensible => {
+                values.extensible = true;
+                values.root = core::mem::take(&mut spans);
+                values.exact = core::mem::replace(&mut exact, true);
+            }
+            Element::ExtensionMarker => return None,
+            Element::Value(Const::Unsupported) => exact = false,
+            Element::Range(lower, upper) => spans.push((end_of(lower)?, end_of(upper)?)),
             Element::Value(value) => {
                 let end = RealEnd {
                     value: value_of(value)?,
                     open: false,
                 };
 
-                values.root.push((end, end));
+                spans.push((end, end));
             }
             Element::Type(_) => return None,
         }
+    }
+
+    match values.extensible {
+        false => (values.root, values.exact) = (spans, exact),
+        true if spans.is_empty() => {}
+        true => (values.limit, values.limit_exact) = (Some(spans), exact),
     }
 
     Some(values)

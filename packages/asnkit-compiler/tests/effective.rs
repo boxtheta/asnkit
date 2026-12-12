@@ -695,6 +695,12 @@ fn the_values_of_a_real() {
                 U ::= REAL (CONSTRAINED BY {})\n\
                 V ::= REAL (0..10 EXCEPT (5 ^ INCLUDES U))\n\
                 W ::= REAL (0..10) (CONSTRAINED BY {})\n\
+                X ::= REAL (0 | WITH COMPONENTS { ..., base (10) }) (0, ...)\n\
+                Y ::= A (5, ...)\n\
+                Z ::= REAL (MIN..MAX) (0, ...)\n\
+                XA ::= X\n\
+                XB ::= X (0..1, ...)\n\
+                XC ::= REAL (0..10, ...) (5, ...)\n\
                 v REAL ::= { mantissa 3, base 2, exponent -1 }\n\
                 w REAL ::= 2.5";
     let excluded = |value: Value| json!([32, value]);
@@ -768,6 +774,36 @@ fn the_values_of_a_real() {
     assert_eq!(
         real_values_of(spec, "W"),
         json!([0, [6, 0, 10], unsupported])
+    );
+
+    // Of one that is extensible, the values it may have at all follow
+    // the extension marker: those of the root of the type its last
+    // constraint is applied to (X.680 50.11), if they are not all values.
+    assert_eq!(
+        real_values_of(spec, "X"),
+        json!([
+            0,
+            0,
+            unsupported,
+            MARKER,
+            [6, excluded(json!([27])), excluded(json!(-0.0))],
+            [6, 0, excluded(json!([26]))],
+            unsupported
+        ])
+    );
+    assert_eq!(real_values_of(spec, "Y"), json!([0, 5, MARKER, [6, 0, 10]]));
+    assert_eq!(real_values_of(spec, "Z"), json!([0, 0, MARKER]));
+    assert_eq!(real_values_of(spec, "XA"), Value::Null);
+    // Those of the root of the type it is applied to, of which the
+    // extension marker and the additions are left out (X.680 50.11,
+    // I.4.2.3).
+    assert_eq!(
+        real_values_of(spec, "XB"),
+        json!([0, 0, unsupported, MARKER, 0, unsupported])
+    );
+    assert_eq!(
+        real_values_of(spec, "XC"),
+        json!([0, 5, MARKER, [6, 0, 10]])
     );
 
     // The restricted_to of a REAL is as it is written, as before 2.2.
