@@ -12,10 +12,327 @@ security fixes.
 
 ## [2.0.0] - 2026-12-12
 
-The stable release of 2.0. It is 2.0.0-rc91 but for its version: the
-sections of the release candidates below, from 2.0.0-rc1 to
-2.0.0-rc91, tell what changed since 1.2.0. 1.2.0 cannot read the
-version 2 `.asni` files that the 2.0 compiler writes.
+The stable release of 2.0, which is 2.0.0-rc91 but for its version.
+This section tells what changed since 1.2.0, as it is in 2.0.0: what a
+release candidate added and a later one changed or removed is told as
+it ended. The sections of the release candidates, from 2.0.0-rc1 to
+2.0.0-rc91, in
+[CHANGELOG.md](https://github.com/boxtheta/asnkit/blob/v2.0.0/CHANGELOG.md),
+tell each change in full, with the values it affects.
+
+To upgrade from 1.2.0, compile every specification again, as 2.0.0
+does not read the version 1 `.asni` files of 1.2.0, nor 1.2.0 the
+version 2 files of 2.0.0; leave out the signing, the encryption, the
+nonces and the binding of `.asni` files, which are removed; load a
+specification in Python with `asnkitrt.load()`, as the dictionaries of
+specifications, deprecated in 1.2.0, are removed; and expect the
+compiler to refuse specifications it compiled in silence, and some
+values to be encoded and decoded otherwise. What breaks code, files or
+scripts that worked with 1.2.0 is marked **Breaking:**.
+
+### Added
+
+- `org.boxtheta:asnkitrt`, a runtime for the JVM, in Kotlin, for Java
+  17 or later, in `packages/asnkitrt-jvm`: it loads `.asni` files,
+  encodes and decodes with BER, DER, JER and XER, and checks
+  constraints. It is published to GitHub Packages, at
+  `https://maven.pkg.github.com/boxtheta/asnkit`, which needs a token of
+  GitHub that can `read:packages`, and is not on Maven Central yet.
+- `asnkitrt-c`: `include/asnkitrt.hpp`, the runtime for C++17 and
+  later, a header only over `asnkitrt.h`; `asnkit_last_error_status()`;
+  and `ASNKIT_OBJECT_IDENTIFIER`, with
+  `asnkit_value_new_object_identifier()`,
+  `asnkit_value_object_identifier()` and
+  `asnkit_value_object_identifier_bytes()`.
+- `asnkit-gen-rust-codec`, a plugin that makes Rust code that encodes
+  and decodes the types of a specification with BER, DER or UPER
+  (`--plugin-opt codec=ber|der|uper`) without loading it, for embedded
+  targets: it encodes into a buffer that is given, and a decoded value
+  borrows the data. It does not support `REAL`, `EXTERNAL`, `CHARACTER
+  STRING`, `DATE`, `TIME-OF-DAY`, `DATE-TIME`, `DURATION` and the table
+  of an `ANY DEFINED BY` yet. It is built on `asnkitrt::wire`, new in
+  the runtime for Rust, of which the readers and writers do not
+  allocate.
+- GSER in the runtime for Rust, written as the runtime for Python
+  writes it, and read too, with the feature `gser`, on by default, and
+  so in the runtimes for WebAssembly and C and in `asnkitcc convert`.
+- `asnkitcc schema`, which writes a JSON Schema (draft 2020-12) of the
+  JER of the types of a specification, or an XML Schema (XSD 1.0) or a
+  DTD of their BASIC-XER (`--format json-schema`, `xsd` or `dtd`), of
+  all of them or of those given with `-t`. What a schema can not tell,
+  as an `ANY`, is an error, or left out with `--skip-unsupported`. The
+  schemas have the sizes, alphabets and single values of strings, the
+  values of a `REAL` and the defaults of members, and never refuse a
+  value of the type. `asnkit-compiler` on npm has `schema()`, and the
+  playground makes them.
+- Warnings of the compiler: `RecursiveType`; `UnknownObjectClass`,
+  `ObjectNotOfSyntax`, `UnknownType`, `SettingOfWrongKind`,
+  `MissingSetting` and `UnknownObject`, of information objects that are
+  wrong; `NotRead`, of what it does not read or check, as a constraint
+  no runtime checks; and `LimitReached`, of what meets a limit of the
+  compiler. `asnkitcc compile`, `generate`, `schema` and `convert` print
+  them on standard error, and `--quiet` leaves out `NotRead`.
+  `compile_to_asni_with_warnings()` of `asnkit-compiler` gives them, as
+  does `compileWithSummary()` of the compiler on npm.
+- `asnkitcc --any-defined-by FILE`, of `compile`, `generate` and
+  `schema`: the types of an `ANY DEFINED BY`, in TOML, which the `.asni`
+  file carries to the runtimes. `CompileOptions` and
+  `compile_to_asni_with_options()` of `asnkit-compiler` take them.
+- `asnkitcc -h`, `--help` and `help`, which write the usage to standard
+  output, and `-V`, `--version` and `version`, which tell the versions
+  of `asnkitcc` and of the plugins it finds.
+- Pragmas: comments `--@ key = value` before a module, an assignment, a
+  member or a field of a class, to tell plugins what ASN.1 has no way
+  to, as `pragmas` in the syntax tree and in `asnkitrt.syntax`.
+- Information objects: the compiler reads the object fields and
+  object-set fields of classes, `OPTIONAL`, `UNIQUE` and `DEFAULT` of
+  every field, and `EXCEPT`, `ALL EXCEPT`, `^` and `INTERSECTION` in
+  object sets. `information_objects()` of `asnkit-compiler` gives the
+  classes, objects and object sets resolved; it is not yet stable, and
+  may change in a minor release.
+- `CHARACTER STRING` (X.680 44), which the runtimes did not support:
+  the compiler checks its values as those of its associated type, and
+  every runtime encodes and decodes it so with each of its codecs. Its
+  `SIZE` is not checked, and is told as a `LimitReached`.
+  `asnkit-gen-rust` makes a struct of it, and `asnkit-gen-python` a data
+  class.
+- The runtime for Rust: `asnkitrt::value::ObjectIdentifier`,
+  `Specification::decode_owned()`, `Value::into_owned()`,
+  `Value::reborrow()` and `Error::BufferTooSmall`.
+- `asnkit-gen-rust`: the named numbers of an `INTEGER` are constants,
+  as `OneAsymmetricKey::VERSION_V1`.
+- `.asni` 2.1 and 2.2, which a reader of 2.0 reads: a value of an open
+  type in a default, and the single values of a string and the values
+  of a `REAL`, for the schemas. A file is written with the lowest minor
+  version that has all it holds.
+- Builds of `asnkitcc`, `asnkit-gen-rust` and `asnkit-gen-rust-codec`
+  for Linux (x86-64 and ARM64, linked statically), macOS (Apple silicon
+  and Intel) and Windows (x86-64), on
+  [BoxTheta Warehouse](https://warehouse.boxtheta.com/products/asnkit),
+  to download without an account.
+
+### Changed
+
+- **Breaking:** `.asni` files are of version 2, with a header of 10
+  bytes that has the CRC-32 of the rest of the file at offset 6, which
+  every runtime checks before it reads any CBOR. It detects corruption,
+  not tampering. A version 1 file is rejected: compile it again.
+- `.asnst` files are of version 1.2, of which a reader of 1.0 ignores
+  what it does not know: the pragmas, the fields of classes and the
+  parameters of classes, objects and object sets. A value setting of an
+  object and the `DEFAULT` of a field of a class are values of the type
+  of the field, where they were text: `TRUE` is `true`.
+- **Breaking:** the runtime for Rust: `Value` is `Value<'a>`, and a
+  decoded value borrows from the specification and the data where it
+  can: the names, `Value::Text`, `Value::Bytes` and `Value::Bits` are
+  `Cow`s. Build a value with `("id".into(), …)` and
+  `Value::Text("…".into())`.
+- **Breaking:** the runtime for Rust: an `OBJECT IDENTIFIER` is a
+  `Value::ObjectIdentifier`, no longer a `Value::Text`, and an arc of
+  2^127 or more is an error. The runtimes for Python and WebAssembly
+  still have it as a string.
+- **Breaking:** the runtime for Rust: an error with a value tells where
+  in it it is, as `Certificate.tbsCertificate.extensions[1].critical:
+  Expected data of type bool.` `Error::Encode`, `Error::Decode`,
+  `Error::Constraints` and `Error::Unsupported` have a `Location`, and
+  `Error` is no longer `Copy`. The messages of the C API and of
+  `asnkitcc convert` start with it, and an error of the runtime for
+  WebAssembly has it as `path`.
+- **Breaking:** the runtime for Rust: the effective constraints of a
+  type are `Types::constraints(id)`, in place of the `effective_*`
+  fields of its `TypeNode`, and the fields of the constraints of the
+  type itself are no more. `TypeNode::inner`, the `Members` of a kind
+  and `MemberInfo::default` are boxed, `Kind` has `CharacterString`,
+  and `node::Type` and `node::Constraint` have fields more. `Checks`
+  holds only `max_depth`, and a corrupt file is `Error::BadChecksum`.
+- The runtime for Rust, and so the runtimes for WebAssembly and C and
+  `asnkitcc`, encode and decode several times as fast, with the same
+  bytes, and a loaded specification keeps about a fifth of the memory.
+- **Breaking:** `asnkit-compiler`: `compile_to_asni()` and
+  `compile_to_asni_with_summary()` take only the `Input`. `Input`,
+  `ast::Value` and `ast::Type` are `#[non_exhaustive]`, a `Type` is made
+  with `Type::new()`, and nodes of `ast` have fields more.
+- **Breaking:** `asnkitrt` (Python): `load()`, `load_asni()` and
+  `load_asni_file()` no longer take the options of nonces, binding,
+  signatures and decryption, and take `lenient` by keyword only.
+  `syntax.from_asni()` and `syntax.from_asni_file()` take only the file,
+  as does `use_asni()` of a module that `asnkit-gen-python` makes with
+  `embed=false`.
+- `asnkitrt` (Python): `decode()` raises a `DecodeError` for any data
+  that is not what the codec writes, and `load()` a `CompileError` for a
+  file that is not a compiled specification, where some were a
+  `ValueError`, a `KeyError` or another exception that is not an
+  `asnkitrt.Error`. The messages of JER and XER are those of the other
+  runtimes.
+- **Breaking:** `asnkit-gen-rust`: a `BIT STRING` with named bits is a
+  newtype of `BitString`, with a constant, a getter and a setter for
+  each bit: code that used the `BitString` uses `.0`. An `OBJECT
+  IDENTIFIER` is an `asnkitrt::value::ObjectIdentifier<'static>`, and an
+  `ANY` an `asnkitrt::value::Value<'static>`.
+- **Breaking:** the compiler refuses what it compiled in silence, into
+  a file that the runtimes refused or that did not mean what was
+  written, with an error that tells what is wrong and where:
+  - A value that is not of its type, wherever it is written, as
+    `INTEGER DEFAULT 1.5`, `BOOLEAN DEFAULT 1`, `INTEGER (0..7) DEFAULT
+    9`, `REAL (0..10) DEFAULT -0`, an `OBJECT IDENTIFIER` with a name
+    that names nothing or an arc that is not valid, as `{ 1 40 }`, and
+    a value defined by itself.
+  - A constraint of a form its type can not have (X.680 51.1), as
+    `IA5String (5)` or `BOOLEAN (SIZE (1))`, which was dropped, and one
+    that permits no value, as `INTEGER (5..1)`, `REAL (5..1)` or
+    `UTF8String ("abc") (SIZE (1))`, which the runtimes took for no
+    constraint. A root that is extensible, as `(5..1, ...)`, is taken.
+  - A type defined by itself alone, as `A ::= B` and `B ::= [0] A`, and
+    one of which every value holds another, as `Never ::= SEQUENCE {
+    next Never }`.
+  - Two members, alternatives, named numbers, named bits or items of an
+    `ENUMERATED` of one name, or of one number, and two objects of a set
+    with the same value of a `UNIQUE` field.
+  - A number with a zero before its other digits, as `[00]`, `-0` as a
+    named number, a real number beyond a double, as `1e309`, a tag
+    number beyond 2^64 - 1, and what is nested more than 64 levels
+    deep, some of which panicked or aborted.
+- The compiler tells that an encoding instruction, as `[JER:UNWRAPPED]`
+  or `XER INSTRUCTIONS`, is not supported, where it was an `Invalid
+  ASN.1 syntax`. It holds a real number as the double nearest it, and
+  has limits, which the README of `asnkit-compiler` tells.
+
+What is encoded and decoded changes as follows:
+
+- Defaults are compiled to the values they are, which the runtimes for
+  Rust, Python and the JVM use alike, where some were left as written
+  and taken for no default, or for another value: a default by
+  reference or with names in it, a `REAL` in braces or of a special
+  value, `REAL DEFAULT -0`, which is minus zero, `DEFAULT {}`, a time
+  type, `NULL DEFAULT NULL`, an `OBJECT IDENTIFIER` in braces, a bstring
+  or an hstring of a `BIT STRING`, as `'1100'B`, which was `0011`, and a
+  dummy value of a parameterized type. A value is compared with a
+  default as the same abstract value, with the defaults of its members
+  filled in. A member equal to its default is so left out in DER, PER,
+  UPER and OER, and one left out is decoded as its default.
+- A default the runtimes can not know, as one imported from a module
+  that is not given, makes a member with a presence bit in PER, UPER and
+  OER that may be left out, where it was mandatory. A default with a
+  value of an open type, as `hashAlgorithm DEFAULT sha1` of RFC 4055, is
+  its encoding in BER, DER, PER, UPER and OER, so that DER `3000` of
+  `RSASSA-PSS-params`, which was refused, decodes to its four defaults.
+- A `SEQUENCE` with two extension markers: automatic tagging numbers the
+  root members after the second marker before the additions (X.680
+  25.10), and BER, DER, JER and XER write the members in the order they
+  are defined in (X.690 8.9.2, X.680 25.20): of `SEQUENCE { a INTEGER,
+  ..., b BOOLEAN, ..., c NULL }`, `c` is `[1]` and after `b`.
+- `EXTENSIBILITY IMPLIED` also makes extensible an `ENUMERATED`, the
+  element of a `SEQUENCE OF` or a `SET OF` and a type written in place
+  as an actual parameter, whatever the order of the files (X.680 13.4).
+  A type written in place as an actual parameter is tagged as its module
+  has it, and `COMPONENTS OF` takes in members with the tags of the type
+  they are written in.
+- The items of an `ENUMERATED` without a number are numbered as X.680
+  20.3 and 20.6 say, with the numbers given by reference counted: `d` of
+  `ENUMERATED { a, b(2), ..., c, d }` is 3, where it was refused.
+- BER and DER, in every runtime: data after the members of a `SEQUENCE`
+  or a `SET` other than additions, a value that ends after the contents
+  it is in, and a tag number not in as few bytes as possible (X.690
+  8.1.2) are a `DecodeError`. `lenient`, which the BER codec now looks
+  at too, leaves out what follows the members.
+- OER, PER and UPER: a tag number of OER not in as few bytes as
+  possible, an `INTEGER` or a length of no bytes, a `BIT STRING` with
+  more than 7 unused bits, and the index of an addition in a length of
+  no bytes, which was read as 0, are a `DecodeError`, and the runtime
+  for Rust rejects a `DATE`, a `TIME-OF-DAY` or a `DATE-TIME` that is
+  not one.
+- An `OBJECT IDENTIFIER` given as text with a first arc above 2, or a
+  second arc above 39 under 0 and 1, is an error, where `3.7` was
+  encoded as `2.47`.
+- JER: the decoder rejects what X.697 does not write of the type: an
+  object of a `CHOICE` with more than one member, a member that a type
+  without an extension marker does not have, which `lenient` leaves
+  out, a name given twice, a number for an extensible `ENUMERATED`,
+  `NaN` and `Infinity` outside a string, and, in the runtime for Python,
+  a value not of the kind of JSON of its type and a missing mandatory
+  member. A number is the value it denotes: `-0.0` is 0, and `1e400` is
+  an error. An `OPTIONAL` or `DEFAULT` member that is not there may be
+  given as `null` (X.697 27.3.4), and an extension addition group is
+  there or not as a whole (X.680 25.13).
+- XER: the decoder rejects what BASIC-XER (X.693 8) does not have: more
+  than one alternative of a `CHOICE`, a member given twice, out of
+  order or that the type does not have, an element of another name,
+  attributes, namespaces, comments, processing instructions, CDATA, a
+  declaration other than `<?xml version="1.0" encoding="UTF-8"?>`, an
+  `INTEGER` as `+1` or `01`, and a `REAL` that is not a `realnumber`.
+  `lenient` leaves out or reads some of them, as `0.0E0`, which earlier
+  versions wrote. The encoders write 0 as `0` and minus zero as `-0`,
+  where they wrote `0.0E0` and `-0.0E0`, and an item of a `SEQUENCE OF`
+  that is a `NULL` as `<NULL />`, whatever name the items are given
+  (X.680 26.4). An addition group is there or not as a whole, as in
+  JER.
+
+### Removed
+
+- **Breaking:** the signing, the encryption, the nonces and the binding
+  of `.asni` files, which belong in the system that distributes them,
+  as a firmware update system: the options `--nonce`, `--bound-to`,
+  `--signing-key-file`, `--signing-key-id`, `--encryption-key-file` and
+  `--encryption-key-id` of `asnkitcc`, and those of the compiler and the
+  runtime for WebAssembly, which fail if given; the setters of them and
+  `ASNKIT_KEY_*` of the C API; the features `signing` and `encryption`,
+  `Protection`, `derive_key_id`, `container::Binding` and
+  `Metadata::bound_to` in Rust; and the extras `signing` and
+  `encryption` and `Metadata.bound_to` in Python.
+- **Breaking:** the dictionaries of specifications in the runtime for
+  Python, deprecated in 1.2.0: `asnkitrt.runtime.load_dict()` and
+  `asnkitrt.syntax.from_dict()`, `to_dict()`, `compiled_from_dict()`
+  and `compiled_to_dict()`. Load an `.asni` file or a compiled
+  specification with `asnkitrt.load()`, and read the nodes of a syntax
+  tree or a compiled specification instead.
+
+### Fixed
+
+- `GeneralizedTime`, in every runtime: a time read from DER, CER, PER or
+  UPER is in UTC, where it was read as a local time.
+- Aligned PER: an index of 64 or more of an addition of a `CHOICE` or an
+  `ENUMERATED`, and the number of 65 to 127 additions of a `SEQUENCE`
+  or a `SET`, are written with the padding before their length (X.691
+  11.6.2): `x64` of a `CHOICE` was `C0 50 00 01 80` and is `C0 01 40 01
+  80`. What earlier versions wrote of such a value is no longer read as
+  that value.
+- PER and UPER: a value of an extensible constraint whose root has no
+  value, as `INTEGER (5..1, ...)`, has the extension bit 1 (X.691 13.1),
+  and the index of an addition of 2^64 or more is one of a later
+  version, where it was taken modulo that number.
+- BER: a `SEQUENCE` or a `SET` of indefinite length with additions not
+  known was not decoded.
+- XER: an item of a `SEQUENCE OF` of `EXTERNAL` is `<SEQUENCE>` (X.680
+  Table 4), where it was `<EXTERNAL>`. The runtime for Python wrote a
+  tab, a line feed or a carriage return that was the whole text of a
+  string, or alone between control characters, as `<ctl-- />`, which no
+  decoder read.
+- A `REAL` given as an integer of 2^127 or more is the nearest float in
+  the runtime for Rust, where it was another.
+- The runtime for Python: a `SEQUENCE OF` in DER with an element of
+  another tag was decoded without end, one in OER or PER of `NULL` as
+  long as its length said, and OER took time with the square of the
+  size of the data; an `OBJECT IDENTIFIER` of a first subidentifier of
+  120 or more was decoded as other arcs; and more than 127 additions in
+  PER were a `NotImplementedError`.
+- A specification of classes whose fields hold each other aborted the
+  runtimes as it was loaded.
+- The compiler looks up a name where it is written, in a type given
+  actual parameters and in a member that `COMPONENTS OF` takes in from
+  another module, where it took one of another module in silence.
+  `COMPONENTS OF` is taken in at any depth, of a type by reference and
+  of a dummy parameter, where it took in nothing or was left in the
+  file, and a dummy value in a `DEFAULT` is given its actual value.
+- The compiler reads what it refused: a tag as `[TAG: APPLICATION 3]`,
+  `TAG INSTRUCTIONS`, two quotes in a string as one, a string over
+  lines, `1e5`, a value of a `CHOICE` and an item of an `ENUMERATED` as
+  single values of a constraint, a tagged type as an actual parameter,
+  a reference as `SEQUENCE-Foo`, and a number or a tag by reference
+  through a value that names another.
+- The compiler no longer aborts on a module that imports a name from
+  itself, nor takes time that grows exponentially with the depth of
+  types in constraints, or with the square of the assignments of a
+  module.
 
 ## [2.0.0-rc91] - 2026-12-10
 
