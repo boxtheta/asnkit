@@ -158,7 +158,12 @@ tells what each codec reads.
   `asnkitcc schema` describes, as
   [JER encoding instructions](docs/file_formats.md#jer-encoding-instructions)
   tells. A new name or text is a string in quotes or a keyword, as
-  `UPPERCAMELCASED`; one given as a value reference is an error. Those
+  `UPPERCAMELCASED`; one given as a value reference is an error. A
+  `REAL` is written as a string for minus zero, the infinities and NaN,
+  so it may be an alternative of an `UNWRAPPED` `CHOICE` with one
+  written as a string only if its JER-visible constraints leave them
+  out, as those of `REAL (0 | WITH COMPONENTS {..., base (10)})` do; a
+  value range of a `REAL` is not JER-visible (X.697 7.2). Those
   of any other encoding reference, as the XER instructions of X.693, are
   not supported: the compiler refuses them with an error that names the
   encoding reference, in a prefix, as `[XER:ATTRIBUTE]`, a default, as

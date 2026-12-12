@@ -522,6 +522,13 @@ impl<'a> Finishing<'a> {
         kinds
     }
 
+    /// Whether a type is a REAL, past references.
+    fn is_real(&self, at: usize) -> bool {
+        self.underlying(at).is_some_and(
+            |at| matches!(&self.node(at).type_.body, Body::Builtin(name) if name == "REAL"),
+        )
+    }
+
     /// Works out the kinds of the alternatives of the CHOICEs that are
     /// UNWRAPPED, which may be such CHOICEs themselves: the least that
     /// they come to, from none.
@@ -907,12 +914,29 @@ impl<'a> Finishing<'a> {
                 .collect();
 
             if let [first, second, ..] = of.as_slice() {
+                // A REAL that is a string for its special values may be
+                // made a number only.
+                let real = [*first, *second]
+                    .into_iter()
+                    .find(|child| kind == STRING && self.is_real(*child));
+                let hint = match real {
+                    Some(child) => format!(
+                        "; '{}' is a REAL, which is written as a string for minus zero, the \
+                         infinities and NaN unless its JER-visible constraints leave them out, \
+                         as those of REAL (0 | WITH COMPONENTS {{..., base (10)}}) do; a value \
+                         range of a REAL, what follows EXCEPT and a constraint with an extension \
+                         marker are not JER-visible (X.697 7.2, 23.2)",
+                        name(child)
+                    ),
+                    None => String::new(),
+                };
+
                 return Err(self.error(
                     at,
                     unwrapped,
                     &format!(
                         "and its alternatives '{}' and '{}' may both be written as {what}, \
-                         which only one may be (X.697 19.2.2)",
+                         which only one may be (X.697 19.2.2){hint}",
                         name(*first),
                         name(*second)
                     ),
@@ -1277,7 +1301,7 @@ impl Compiler {
                         extensible: false,
                         ..
                     } = constraint
-                        && let Some(found) = base_values(root)
+                        && let Some(found) = self.base_values(root, module)
                     {
                         bases = Some(bases.map_or(found, |bases: u8| bases & found));
                     }
@@ -1285,6 +1309,63 @@ impl Compiler {
 
                 bases
             }
+            _ => None,
+        }
+    }
+
+    /// The bases a constraint on the base of a REAL permits, of 2 and 10,
+    /// which are all it may be (X.680 21.5 NOTE 2), if it is JER-visible:
+    /// single values and value ranges, and their unions and intersections
+    /// (X.697 7.2.1 c, d), with what follows EXCEPT ignored (7.2.6).
+    fn base_values(&self, set: &ElementSet, module: usize) -> Option<u8> {
+        let bases = |permits: &dyn Fn(i64) -> bool| {
+            (if permits(2) { BASE_2 } else { 0 }) | (if permits(10) { BASE_10 } else { 0 })
+        };
+
+        match set {
+            ElementSet::Union(parts) => parts.iter().try_fold(0, |bases, part| {
+                Some(bases | self.base_values(part, module)?)
+            }),
+            ElementSet::Intersection(parts) => parts
+                .iter()
+                .filter_map(|part| self.base_values(part, module))
+                .reduce(|a, b| a & b),
+            ElementSet::Except(set, _) => self.base_values(set, module),
+            ElementSet::Element(Element::Value(Value::Range(lower, upper))) => {
+                let lower = self.base_end(lower, module)?;
+                let upper = self.base_end(upper, module)?;
+
+                Some(bases(&|base| {
+                    lower.is_none_or(|(end, open)| base > end || (!open && base == end))
+                        && upper.is_none_or(|(end, open)| base < end || (!open && base == end))
+                }))
+            }
+            ElementSet::Element(Element::Value(value)) => {
+                let (number, open) = self.base_end(value, module)??;
+
+                (!open).then(|| bases(&|base| base == number))
+            }
+            _ => None,
+        }
+    }
+
+    /// An end of a range of the base of a REAL, or a single value of it:
+    /// the integer, and whether it is left out with `<`, or `None` for
+    /// MIN and MAX; `None` if it is not an integer.
+    fn base_end(&self, value: &Value, module: usize) -> Option<Option<(i64, bool)>> {
+        match value {
+            Value::Min | Value::Max => Some(None),
+            Value::Excluded(inner) => match self.base_end(inner, module)? {
+                Some((number, _)) => Some(Some((number, true))),
+                None => Some(None),
+            },
+            Value::Number(number) => number.as_i64().map(|number| Some((number, false))),
+            Value::Identifier(name) => match self.lookup_value(name, module) {
+                Ok((value, m)) if !matches!(value, Value::Identifier(_)) => {
+                    self.base_end(&value, m)
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -1320,25 +1401,6 @@ fn context(compiler: &Compiler, type_: &Type, module: usize) -> usize {
         .as_deref()
         .and_then(|name| compiler.module_index(name))
         .unwrap_or(module)
-}
-
-/// The bases a constraint on the base of a REAL permits, of 2 and 10, if
-/// it permits no other (X.680 21.5 NOTE 2).
-fn base_values(set: &ElementSet) -> Option<u8> {
-    match set {
-        ElementSet::Union(parts) => parts
-            .iter()
-            .try_fold(0, |bases, part| Some(bases | base_values(part)?)),
-        ElementSet::Intersection(parts) => {
-            parts.iter().filter_map(base_values).reduce(|a, b| a & b)
-        }
-        ElementSet::Element(Element::Value(Value::Number(number))) => match number.as_i64() {
-            Some(2) => Some(BASE_2),
-            Some(10) => Some(BASE_10),
-            _ => None,
-        },
-        _ => None,
-    }
 }
 
 fn has_assigned(type_: &Type) -> bool {
