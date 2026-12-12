@@ -11,6 +11,7 @@ from typing import Any
 
 from . import EncodeError, ErrorWithLocation
 from . import compiler
+from . import depth
 from . import format_or
 
 STRING_TYPES = [
@@ -261,6 +262,29 @@ class CompiledType(compiler.CompiledType):
             # Add member location
             e.add_location(self._type)
             raise e
+        except depth.TooDeep:
+            return depth.again(self).encode(data)
+
+
+class DepthPolicy(depth.Policy):
+    """The levels of a value, of which one too deep is not checked, as the
+    codec refuses it.
+
+    """
+
+    def children(self, node):
+        if isinstance(node, List):
+            return [node.element_type]
+        elif isinstance(node, (Dict, Choice)):
+            return node.members
+        elif isinstance(node, Recursive):
+            return [node.inner]
+
+        return []
+
+    def install(self, node, extra):
+        if extra:
+            node.encode = depth.skip(node.encode)
 
 
 class Compiler(compiler.Compiler):
@@ -268,6 +292,9 @@ class Compiler(compiler.Compiler):
         compiled_type = self.compile_type(type_name, type_descriptor, module_name)
 
         return CompiledType(compiled_type)
+
+    def depth_policy(self):
+        return DepthPolicy()
 
     def compile_type(self, name, type_descriptor, module_name):
         module_name = type_descriptor.get("module-name", module_name)

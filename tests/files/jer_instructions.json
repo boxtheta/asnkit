@@ -683,6 +683,13 @@
    },
    "reencoded": "true",
    "why": "A boolean is the BOOLEAN alternative."
+  },
+  {
+   "type": "JsonValue",
+   "jer": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+   "value": {"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", []]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]},
+   "reencoded": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+   "why": "An UNWRAPPED CHOICE is a level of the value that is none of JSON: the 64th SEQUENCE OF is 127 levels below the type, and is not too deep."
   }
  ],
  "errors": [
@@ -854,6 +861,14 @@
    "message": "Expected a JSON number or INF, -INF, NaN or -0.",
    "offset": 0,
    "why": "A string is the REAL of special values, of which it is none (X.697 23.2)."
+  },
+  {
+   "type": "JsonValue",
+   "jer": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+   "location": "JsonValue.array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].number",
+   "message": "The data is nested too deeply.",
+   "offset": 64,
+   "why": "An item of the 64th SEQUENCE OF is a CHOICE 128 levels below the type, and its alternative is 129 below it: the value is nested more than 128 deep, though the JSON is 64 deep only, and is refused at the value too deep."
   }
  ],
  "encode_errors": [
@@ -1028,6 +1043,13 @@
    "location": "Measure.special",
    "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
    "why": "A REAL that its JER-visible constraints make a string only, of its special values, is not written as a number (X.697 7.2.1 b), which a decoder takes as the other REAL."
+  },
+  {
+   "type": "JsonValue",
+   "value": {"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["number", 1.0]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]},
+   "location": "JsonValue.array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].number",
+   "message": "The value is nested too deeply.",
+   "why": "A value nested more than 128 deep is not written, as it is not read."
   }
  ]
 }

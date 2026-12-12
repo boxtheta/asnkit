@@ -875,8 +875,9 @@ class SchemaTest(unittest.TestCase):
         """The JSON Schema of types with JER encoding instructions takes
         what the decoders of the Rust and the Python runtimes take of
         tests/files/jer_instructions.json, and refuses what they refuse,
-        but for a name given twice in an object, which a JSON Schema does
-        not see, and what a decoder takes only when it is lenient. The XML
+        but for a name given twice in an object and a value nested too
+        deep, which a JSON Schema does not see, and what a decoder takes
+        only when it is lenient. The XML
         Schema and the DTD are of XER, which has no JER encoding
         instructions (X.697 9.1): they do not change."""
 
@@ -912,11 +913,13 @@ class SchemaTest(unittest.TestCase):
             if not case.get("lenient"):
                 self.assertTrue(valid(case["type"], json.loads(case["jer"])), case)
 
+        unseen = [
+            "The name is given more than once in the object.",
+            "The data is nested too deeply.",
+        ]
+
         for case in cases["errors"]:
-            if (
-                not case.get("lenient")
-                and case["message"] != "The name is given more than once in the object."
-            ):
+            if not case.get("lenient") and case["message"] not in unseen:
                 self.assertFalse(valid(case["type"], json.loads(case["jer"])), case)
 
         # Documents of the shape of any JSON value, and others, each taken

@@ -19,7 +19,7 @@ use asnkitrt::Error;
 use asnkitrt::container::Checks;
 use asnkitrt::runtime::{Options, Specification};
 use asnkitrt::types::Codec;
-use common::{same, value_of};
+use common::{json_of, same, value_of};
 use serde_json::Value as Json;
 
 fn files() -> PathBuf {
@@ -27,7 +27,7 @@ fn files() -> PathBuf {
 }
 
 fn cases() -> Json {
-    serde_json::from_slice(&fs::read(files().join("jer_instructions.json")).unwrap()).unwrap()
+    json_of(&fs::read(files().join("jer_instructions.json")).unwrap())
 }
 
 fn spec(lenient: bool) -> Specification {

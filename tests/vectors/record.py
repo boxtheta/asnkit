@@ -31,7 +31,11 @@ Only the codecs a runtime in another language has are kept: ``ber``,
 ``der``, ``oer``, ``per``, ``uper``, ``jer``, ``xer`` and ``gser``,
 which is encoded only. The encoded bytes of ``jer``, ``xer`` and
 ``gser`` are UTF-8 text. ``values.py`` tells how a
-value is written.
+value is written. A vector nested deeper than ``MAX_NESTING`` as JSON,
+with what is given or what the runtime for Rust gives, is not written,
+as some readers of the vectors, as serde_json, read no deeper: values
+as deep as asnkit encodes are tried in the files of cases that every
+runtime reads, as ``tests/files/jer_decoding.json``.
 
 """
 
@@ -73,6 +77,7 @@ TEST_MODULES = [
     "tests.test_type_checker",
     "tests.test_constraints_checker",
     "tests.test_robust",
+    "tests.test_depth",
     "tests.test_character_string",
     "tests.test_per_extensions",
     "tests.test_defaults",
@@ -81,6 +86,28 @@ TEST_MODULES = [
 CODECS = ("ber", "der", "oer", "per", "uper", "jer", "xer", "gser")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+# serde_json reads JSON nested 128 deep at most, by default.
+MAX_NESTING = 127
+
+
+def nesting(value):
+    """How deep `value` is nested as JSON."""
+
+    deepest = 0
+    pending = [(value, 0)]
+
+    while pending:
+        item, level = pending.pop()
+
+        if isinstance(item, dict):
+            item = list(item.values())
+
+        if isinstance(item, list):
+            deepest = max(deepest, level + 1)
+            pending.extend((each, level + 1) for each in item)
+
+    return deepest
 
 
 class Recorder:
@@ -134,6 +161,10 @@ class Recorder:
                 "options": options,
             }
         except Skip:
+            self.skipped += 1
+            return
+
+        if nesting(vector) > MAX_NESTING:
             self.skipped += 1
             return
 
@@ -233,6 +264,10 @@ def main():
     cases = list(RECORDER.vectors.values())
     done = run_rust(cases)
     unsupported = done.count(None)
+    # What is decoded of data may be nested deeper than the data.
+    deep = [vector for vector in done if vector and nesting(vector) > MAX_NESTING]
+    done = [vector for vector in done if vector not in deep]
+    RECORDER.skipped += len(deep)
 
     # The same inputs always make the same file.
     vectors = sorted(

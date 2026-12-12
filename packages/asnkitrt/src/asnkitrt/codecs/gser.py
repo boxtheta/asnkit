@@ -19,6 +19,7 @@ from . import (
     DecodeError,
     EncodeError,
     ErrorWithLocation,
+    Item,
     compiler,
     format_bytes,
     format_or,
@@ -26,6 +27,7 @@ from . import (
     utc_time_from_datetime,
     object_identifier_arcs,
 )
+from . import depth
 from .compiler import enum_values_as_dict
 
 
@@ -89,8 +91,15 @@ class ArrayType(Type):
         encoded_elements = []
         element_separator = separator + " " * indent
 
-        for entry in data:
-            encoded_element = self.element_type.encode(entry, element_separator, indent)
+        for index, entry in enumerate(data):
+            try:
+                encoded_element = self.element_type.encode(
+                    entry, element_separator, indent
+                )
+            except ErrorWithLocation as e:
+                e.add_location(Item(index))
+                raise e
+
             encoded_element = "{}{}".format(element_separator, encoded_element)
             encoded_elements.append(encoded_element)
 
@@ -428,6 +437,8 @@ class CompiledType(compiler.CompiledType):
             # Add member location
             e.add_location(self._type)
             raise e
+        except depth.TooDeep:
+            return depth.again(self).encode(data, indent)
 
         encoded = "{} {} ::= {}".format(
             self._value_name, self._value_type, encoded.lstrip(" ")
@@ -439,11 +450,34 @@ class CompiledType(compiler.CompiledType):
         raise NotImplementedError("GSER decoding is not implemented.")
 
 
+def value_too_deep(*_args):
+    return EncodeError(depth.VALUE_TOO_DEEP)
+
+
+class DepthPolicy(depth.Policy):
+    def children(self, node):
+        if isinstance(node, ArrayType):
+            return [node.element_type]
+        elif isinstance(node, (MembersType, Choice)):
+            return node.members
+        elif isinstance(node, Recursive):
+            return [node.inner]
+
+        return []
+
+    def install(self, node, extra):
+        if extra:
+            node.encode = depth.level(node.encode, value_too_deep)
+
+
 class Compiler(compiler.Compiler):
     def process_type(self, type_name, type_descriptor, module_name):
         compiled_type = self.compile_type(type_name, type_descriptor, module_name)
 
         return CompiledType(type_name, compiled_type)
+
+    def depth_policy(self):
+        return DepthPolicy()
 
     def compile_type(self, name, type_descriptor, module_name):
         module_name = self.get_module_name(type_descriptor, module_name)

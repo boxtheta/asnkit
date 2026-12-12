@@ -41,6 +41,7 @@ from . import (
     missing_members,
     read_or,
 )
+from . import depth
 from .compiler import clean_bit_string_value, enum_values_as_dict
 
 
@@ -1754,6 +1755,8 @@ class CompiledType(compiler.CompiledType):
             # Add member location
             e.add_location(self._type)
             raise e
+        except depth.TooDeep:
+            return depth.again(self).encode(data, indent)
 
         if indent is None:
             string = json.dumps(dictionary, separators=(",", ":"))
@@ -1800,10 +1803,56 @@ class CompiledType(compiler.CompiledType):
             raise e
 
 
+def data_too_deep(*_args):
+    return DecodeError(depth.DATA_TOO_DEEP)
+
+
+def value_too_deep(*_args):
+    return EncodeError(depth.VALUE_TOO_DEEP)
+
+
+class DepthPolicy(depth.Policy):
+    """The levels of JER, as the runtime for Rust has them: an ANY DEFINED
+    BY is the type of its choice, and the name and the value of an item
+    of a SET OF with OBJECT are two levels below the SET OF.
+
+    """
+
+    def children(self, node):
+        if isinstance(node, ObjectSetOf):
+            element = unwrap(node.element_type)
+
+            return element.members if isinstance(element, Sequence) else []
+        elif isinstance(node, (SequenceOf, SetOf)):
+            return [node.element_type]
+        elif isinstance(node, (MembersType, Choice)):
+            return node.members
+        elif isinstance(node, AnyDefinedBy):
+            return list(node.choices.values()) if node.choices else []
+        elif isinstance(node, Recursive):
+            return [node._inner]
+
+        return []
+
+    def extra(self, node):
+        if isinstance(node, (Recursive, AnyDefinedBy)):
+            return 0
+
+        return 2 if isinstance(node, ObjectSetOf) else 1
+
+    def install(self, node, extra):
+        if extra:
+            node.encode = depth.level(node.encode, value_too_deep, extra)
+            node.decode = depth.level(node.decode, data_too_deep, extra)
+
+
 class Compiler(compiler.Compiler):
     def __init__(self, specification, numeric_enums=False, lenient=False):
         super().__init__(specification, numeric_enums)
         self._lenient = lenient
+
+    def depth_policy(self):
+        return DepthPolicy()
 
     def process_type(self, type_name, type_descriptor, module_name):
         compiled_type = self.compile_type(type_name, type_descriptor, module_name)

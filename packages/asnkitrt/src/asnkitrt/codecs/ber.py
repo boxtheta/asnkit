@@ -26,6 +26,7 @@ from . import (
     DecodeError,
     EncodeError,
     ErrorWithLocation,
+    Item,
     compiler,
     format_bytes,
     format_or,
@@ -36,6 +37,7 @@ from . import (
     reports_decode_errors,
     object_identifier_arcs,
 )
+from . import depth
 from .compiler import (
     enum_values_as_dict,
     same_bits,
@@ -408,13 +410,16 @@ def skip_tag_length_contents(data, offset):
     return sum(decode_length(data, offset))
 
 
-def skip_element(data, offset, end_offset, der=False):
+def skip_element(data, offset, end_offset, der=False, owner=None, below=0):
     """The offset after the TLV at given offset, whatever its tag, which
     is not after given end offset. With `der`, its length is as DER has
-    it.
+    it. It is `below` levels below `owner`, the SEQUENCE or the SET it is
+    in, if given, below which one of an indefinite length may be no
+    deeper than a value.
 
     """
 
+    start = offset
     constructed = data[offset] & Encoding.CONSTRUCTED
     after_tag = skip_tag(data, offset)
     length, offset = decode_length(
@@ -425,6 +430,8 @@ def skip_element(data, offset, end_offset, der=False):
         offset += length
     elif not constructed:
         raise DecodeError("Expected definite length.", offset=after_tag)
+    elif owner is not None and depth.beyond(owner, below + 1):
+        raise DecodeError(depth.DATA_TOO_DEEP, offset=start)
     else:
         while True:
             if offset + 2 > end_offset:
@@ -437,7 +444,9 @@ def skip_element(data, offset, end_offset, der=False):
             if detect_end_of_contents_tag(data, offset):
                 break
 
-            offset = skip_element(data, offset, end_offset)
+            offset = skip_element(
+                data, offset, end_offset, owner=owner, below=below + 1
+            )
 
         offset += 2
 
@@ -911,6 +920,15 @@ class PrimitiveOrConstructedType(Type):
         Return decoded value and new offset
         """
 
+        return self.decode_parts(data, start_offset, self)
+
+    def decode_parts(self, data, start_offset, owner, below=0):
+        """`decode()` of the string `owner`, or of a part of it `below`
+        levels below it, as it is in parts, each a level below what it
+        is in.
+
+        """
+
         offset = start_offset + self.tag_len
         tag = data[start_offset:offset]
 
@@ -934,9 +952,13 @@ class PrimitiveOrConstructedType(Type):
             end_offset = offset + length
             return self.decode_primitive_contents(data, offset, length), end_offset
         else:
-            return self.decode_constructed_contents(data, offset, length)
+            return self.decode_constructed_contents(data, offset, length, owner, below)
 
-    def decode_constructed_contents(self, data, offset, length):
+    def decode_constructed_contents(self, data, offset, length, owner, below):
+        # The string itself is never too deep here, as it is decoded.
+        if below and depth.beyond(owner, below):
+            raise DecodeError(depth.DATA_TOO_DEEP, offset=offset)
+
         segments = []
 
         end_offset = None if length is None else offset + length
@@ -946,7 +968,7 @@ class PrimitiveOrConstructedType(Type):
             if end_of_data:
                 break
 
-            decoded, offset = self.segment.decode(data, offset)
+            decoded, offset = self.segment.decode_parts(data, offset, owner, below + 1)
             check_decode_error(self.segment, decoded, data, offset)
             segments.append(decoded)
 
@@ -1111,7 +1133,11 @@ class MembersType(StandardEncodeMixin, StandardDecodeMixin, Type):
                     break
 
                 offset = skip_element(
-                    data, offset, end_offset or len(data), self.rest_is_der
+                    data,
+                    offset,
+                    end_offset or len(data),
+                    self.rest_is_der,
+                    self,
                 )
                 out_of_data, offset = is_end_of_data(data, offset, end_offset)
 
@@ -1169,7 +1195,7 @@ class MembersType(StandardEncodeMixin, StandardDecodeMixin, Type):
                 )
 
             while not detect_end_of_contents_tag(data, offset):
-                offset = skip_element(data, offset, len(data))
+                offset = skip_element(data, offset, len(data), owner=self)
 
             return offset + 2
 
@@ -1183,7 +1209,7 @@ class MembersType(StandardEncodeMixin, StandardDecodeMixin, Type):
             )
 
         while offset < end_offset:
-            offset = skip_element(data, offset, end_offset, self.rest_is_der)
+            offset = skip_element(data, offset, end_offset, self.rest_is_der, self)
 
         return end_offset
 
@@ -1327,13 +1353,17 @@ class ArrayType(StandardEncodeMixin, StandardDecodeMixin, Type):
     def encode_content(self, data, values=None):
         encoded_elements = bytearray()
 
-        for entry in data:
-            self.element_type.encode(entry, encoded_elements)
+        for index, entry in enumerate(data):
+            try:
+                self.element_type.encode(entry, encoded_elements)
+            except ErrorWithLocation as e:
+                e.add_location(Item(index))
+                raise e
 
         return encoded_elements
 
     def decode_content(self, data, offset, length):
-        decoded = []
+        decoded: list[typing.Any] = []
         start_offset = offset
         # Loop through data until length exceeded or end-of-contents tag reached.
         while True:
@@ -1345,7 +1375,12 @@ class ArrayType(StandardEncodeMixin, StandardDecodeMixin, Type):
             elif (offset - start_offset) >= length:
                 # End of definite length sequence.
                 break
-            decoded_element, offset = self.element_type.decode(data, offset)
+            try:
+                decoded_element, offset = self.element_type.decode(data, offset)
+            except ErrorWithLocation as e:
+                e.add_location(Item(len(decoded)))
+                raise e
+
             # Invalid Tag
             check_decode_error(self.element_type, decoded_element, data, offset)
             decoded.append(decoded_element)
@@ -2067,6 +2102,8 @@ class CompiledType(compiler.CompiledType):
             # Add member location
             e.add_location(self._type)
             raise e
+        except depth.TooDeep:
+            return depth.again(self).encode(data)
 
         return encoded
 
@@ -2101,11 +2138,61 @@ class CompiledType(compiler.CompiledType):
         return decoded, offset
 
 
+def data_too_deep(_data, offset, *_args):
+    return DecodeError(depth.DATA_TOO_DEEP, offset=offset)
+
+
+def value_too_deep(*_args):
+    return EncodeError(depth.VALUE_TOO_DEEP)
+
+
+class DepthPolicy(depth.Policy):
+    """The levels of BER and DER, as the runtime for Rust has them: an
+    explicit tag is of the level of what it is around, and an ANY DEFINED
+    BY is a level above the type of its choice. A string may be in parts,
+    and an addition of a later version that is skipped in itself.
+
+    """
+
+    def children(self, node):
+        if isinstance(node, MembersType):
+            return list(node.root_members) + flatten(node.additions or [])
+        elif isinstance(node, Choice):
+            return node.members
+        elif isinstance(node, AnyDefinedBy):
+            return list(node.choices.values()) if node.choices else []
+        elif isinstance(node, (ExplicitTag, Recursive)):
+            return [node.inner]
+
+        element = getattr(node, "element_type", None)
+
+        return [] if element is None else [element]
+
+    def extra(self, node):
+        return 0 if isinstance(node, (ExplicitTag, Recursive)) else 1
+
+    def sensitive(self, node):
+        return isinstance(node, PrimitiveOrConstructedType) or (
+            isinstance(node, MembersType) and node.additions is not None
+        )
+
+    def install(self, node, extra):
+        if extra:
+            node.encode = depth.level(node.encode, value_too_deep)
+            node.decode = depth.level(node.decode, data_too_deep)
+        elif isinstance(node, ExplicitTag):
+            # The tag is where the value is.
+            node.decode = depth.check(node.decode, data_too_deep)  # type: ignore[method-assign]
+
+
 class Compiler(compiler.Compiler):
     ENCODES_OPEN_TYPES = True
 
     # What is wrapped around a type with an explicit tag.
     explicit_tag_class = ExplicitTag
+
+    def depth_policy(self):
+        return DepthPolicy()
 
     def __init__(self, specification, numeric_enums=False, lenient=False):
         super().__init__(specification, numeric_enums)

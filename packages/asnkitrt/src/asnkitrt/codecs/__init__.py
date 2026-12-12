@@ -13,6 +13,7 @@ from ..errors import ConstraintsError as _ConstraintsError
 from ..errors import DecodeError as _DecodeError
 from ..errors import EncodeError as _EncodeError
 from ..errors import Error
+from . import depth
 
 
 class BaseType(object):
@@ -88,6 +89,10 @@ class ErrorWithLocation(Exception):
         """
         self.message = message
         self.location: List[BaseType] = [location] if location else []
+        # The location the error was made with, which what raised it may
+        # add again. The same type added again after is a level of a
+        # value of a type in itself.
+        self._made_at = location
 
     def add_location(self, element: BaseType) -> None:
         """
@@ -95,10 +100,11 @@ class ErrorWithLocation(Exception):
         :param BaseType element:
         :return:
         """
+        made_at = self._made_at
+        self._made_at = None
+
         # Don't add name if it is blank (for SEQUENCE OF, SET OF etc)
-        if not getattr(element, "no_error_location", False) and (
-            not self.location or element != self.location[-1]
-        ):
+        if not getattr(element, "no_error_location", False) and element is not made_at:
             self.location.append(element)
 
     @property
@@ -337,6 +343,8 @@ def reports_decode_errors(decode: Any) -> Any:
     def wrapper(self: Any, data: Any) -> Any:
         try:
             return decode(self, data)
+        except depth.TooDeep:
+            return getattr(depth.again(self), decode.__name__)(data)
         except (Error, NotImplementedError):
             raise
         except RecursionError:

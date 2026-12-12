@@ -208,6 +208,22 @@ scripts that worked with 1.2.0 is marked **Breaking:**.
   `ValueError`, a `KeyError` or another exception that is not an
   `asnkitrt.Error`. The messages of JER and XER are those of the other
   runtimes.
+- **Breaking:** `asnkitrt` (Python): a value nested more than 128 levels
+  below the type encoded or decoded is refused, as the runtimes for Rust
+  and the JVM refuse it, with every codec and the checker of
+  constraints, where 1.2.0 went as deep as the recursion limit of Python
+  let it and raised a `RecursionError` deeper. The levels are counted
+  as the other runtimes count them, and the error is theirs, at the
+  same location and offset: a `DecodeError`, `The data is nested too
+  deeply.`, and an `EncodeError` or a `ConstraintsError`, `The value is
+  nested too deeply.`, and never a `RecursionError`. Loading a
+  specification with a type that refers to itself raises the recursion
+  limit of Python to 3080, if it is lower. An error in an item of a
+  `SEQUENCE OF` or a `SET OF` tells its index with BER, DER, OER, PER,
+  UPER and GSER and of the checker of constraints too, as
+  `A[1]: Expected an integer between 3 and 5, but got 6.`, and one in a
+  type in itself each level of it, as `T.a.a.a`, where they were left
+  out.
 - **Breaking:** `asnkit-gen-rust`: a `BIT STRING` with named bits is a
   newtype of `BitString`, with a constant, a getter and a setter for
   each bit: code that used the `BitString` uses `.0`. An `OBJECT
@@ -375,17 +391,18 @@ What is encoded and decoded changes as follows:
   runtime, in place of `Bad XML.`: an end of the data before the
   document element is closed, an end tag that does not match, a tag,
   reference, character or markup that is not well formed, or what is
-  outside the document element. XML nested more than 128 deep is
-  refused in Python too. The name given twice in a JSON object that an
+  outside the document element. XML nested more than 128 deep is refused
+  in Python too, and a tag too deep that is not well formed is told as
+  such, in every runtime. The name given twice in a JSON object that an
   error tells is the first in the object, in Rust as in the other
   runtimes, where it was the first in alphabetical order. The runtime
   for Rust refuses a comment with `--`, `]]>` in text, a processing
   instruction named `xml`, `&#X` and attributes that are not well
   formed, as the others did. `asnkitcc convert` decodes JER, XER and
   GSER data as it is given, with the white-space it ends in, where it
-  left that out first, so that an error of data that ends too soon is
-  at the end of the data, as in every runtime, and white-space in a
-  string or a comment the data ends in is not lost.
+  left that out first, so that an error of data that ends too soon is at
+  the end of the data, as in every runtime, and white-space in a string
+  or a comment the data ends in is not lost.
 - A `REAL` given as an integer of 2^127 or more is the nearest float in
   the runtime for Rust, where it was another.
 - The runtime for Python: a `SEQUENCE OF` in DER with an element of

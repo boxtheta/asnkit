@@ -24,6 +24,7 @@ from . import (
     DecodeError,
     EncodeError,
     ErrorWithLocation,
+    Item,
     OutOfDataError,
     compiler,
     format_bytes,
@@ -42,6 +43,7 @@ from .ber import (
     encode_object_identifier,
     encode_real,
 )
+from . import depth
 from .compiler import (
     constraint_parts,
     enum_values_as_dict,
@@ -688,17 +690,25 @@ class ArrayType(Type):
     def encode(self, data, encoder):
         encoder.append_unsigned_integer(len(data))
 
-        for entry in data:
-            self.element_type.encode(entry, encoder)
+        for index, entry in enumerate(data):
+            try:
+                self.element_type.encode(entry, encoder)
+            except ErrorWithLocation as e:
+                e.add_location(Item(index))
+                raise e
 
     def decode(self, decoder):
         length = decoder.read_unsigned_integer()
         decoded = []
         decoder.spend(length)
+        decode = self.element_type.decode
 
-        for _ in range(length):
-            decoded_element = self.element_type.decode(decoder)
-            decoded.append(decoded_element)
+        for index in range(length):
+            try:
+                decoded.append(decode(decoder))
+            except ErrorWithLocation as e:
+                e.add_location(Item(index))
+                raise e
 
         return decoded
 
@@ -1669,6 +1679,8 @@ class CompiledType(compiler.CompiledType):
             # Add member location
             e.add_location(self._type)
             raise e
+        except depth.TooDeep:
+            return depth.again(self).encode(data)
 
         return encoder.as_bytearray()
 
@@ -1683,8 +1695,51 @@ class CompiledType(compiler.CompiledType):
             raise e
 
 
+def data_too_deep(decoder, *_args):
+    return DecodeError(depth.DATA_TOO_DEEP, offset=decoder.number_of_read_bits())
+
+
+def value_too_deep(*_args):
+    return EncodeError(depth.VALUE_TOO_DEEP)
+
+
+class DepthPolicy(depth.Policy):
+    """The levels of OER, as the runtime for Rust has them: what is in an
+    open type is a level below what the open type is of, and an ANY
+    DEFINED BY the type of its choice.
+
+    """
+
+    def children(self, node):
+        if isinstance(node, MembersType):
+            return list(node.root_members) + list(node.additions or [])
+        elif isinstance(node, ArrayType):
+            return [node.element_type]
+        elif isinstance(node, Choice):
+            return node.members
+        elif isinstance(node, CharacterString):
+            return list(node.general.root_members) + list(node.general.additions or [])
+        elif isinstance(node, AnyDefinedBy):
+            return list(node.choices.values()) if node.choices else []
+        elif isinstance(node, Recursive):
+            return [node.inner]
+
+        return []
+
+    def extra(self, node):
+        return 0 if isinstance(node, (Recursive, AnyDefinedBy)) else 1
+
+    def install(self, node, extra):
+        if extra:
+            node.encode = depth.level(node.encode, value_too_deep)
+            node.decode = depth.level(node.decode, data_too_deep)
+
+
 class Compiler(compiler.Compiler):
     ENCODES_OPEN_TYPES = True
+
+    def depth_policy(self):
+        return DepthPolicy()
 
     def process_type(self, type_name, type_descriptor, module_name):
         compiled_type = self.compile_type(type_name, type_descriptor, module_name)

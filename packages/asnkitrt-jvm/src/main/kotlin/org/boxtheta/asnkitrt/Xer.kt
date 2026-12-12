@@ -322,12 +322,13 @@ internal object XmlText {
                 XMLStreamConstants.START_ELEMENT -> {
                     if (root != null) malformed(data, at())
 
-                    if (stack.size >= MAX_DEPTH) decodeError("The XML is nested too deeply.", at())
-
-                    // The attributes have to be of characters of XML, even to be left out.
+                    // The attributes have to be of characters of XML, even to be left out,
+                    // which a tag too deep is not before, as the runtime for Python reads it.
                     for (index in 0 until reader.attributeCount) {
                         if (!reader.getAttributeValue(index).codePoints().allMatch(::isXmlChar)) malformed(data, at())
                     }
+
+                    if (stack.size >= MAX_DEPTH) decodeError("The XML is nested too deeply.", at())
 
                     // A namespace is declared with an attribute.
                     if (!lenient && reader.attributeCount > 0) decodeError("XER has no attributes.", at())

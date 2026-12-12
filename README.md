@@ -489,8 +489,8 @@ trouble, and still writes the file:
 
 - `RecursiveType`: types that refer to themselves, as
   `List ::= SEQUENCE { tail List OPTIONAL }`, which is valid ASN.1.
-  Their values nest as deep as the data has them; the decoders stop at
-  128 levels, and other tools may not support them.
+  Their values nest as deep as the data has them; the encoders and
+  decoders stop at 128 levels, and other tools may not support them.
 
 And of information objects that are wrong, which no type uses as the
 runtimes do not check table constraints:

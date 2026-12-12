@@ -16,6 +16,7 @@ from typing import Any
 
 
 from ..errors import CompileError, Error
+from . import depth
 from . import generalized_time_to_datetime, utc_time_to_datetime
 from ..constants import EXTENSION_MARKER, CString, TypedValue, ValueRange
 
@@ -375,6 +376,9 @@ def clean_bit_string_value(value, has_named_bits):
 
 
 class CompiledType(object):
+    # The types compiled again for each to count its level, see `depth`.
+    depth_again: Any = None
+
     def __init__(self, type_):
         self.constraints_checker: Any = None
         self.type_checker: Any = None
@@ -493,6 +497,17 @@ class Compiler(object):
     # of a value not known.
     ENCODES_OPEN_TYPES = False
 
+    # Whether each type counts its level, see `depth`.
+    _counting_each_level = False
+    _arguments: tuple[tuple, dict]
+
+    def __new__(cls, *args, **kwargs):
+        compiler = super().__new__(cls)
+        # What the compiler is made of, to compile the types again.
+        compiler._arguments = (args, kwargs)
+
+        return compiler
+
     def __init__(self, specification, numeric_enums=False):
         self._specification = specification
         self._numeric_enums = numeric_enums
@@ -559,7 +574,37 @@ class Compiler(object):
                 inner_type = compiled_module[recursive_type.type_name].type
                 recursive_type.set_inner_type(inner_type)
 
+        policy = self.depth_policy()
+
+        if policy is None:
+            pass
+        elif self._counting_each_level:
+            depth.count_each(compiled, policy)
+        else:
+            depth.limit(compiled, policy, self.counting_each_level)
+
         return compiled
+
+    def counting_each_level(self):
+        """The types compiled again, for each to count its level, as
+        `depth.again()` has them.
+
+        """
+
+        args, kwargs = self._arguments
+        again = type(self)(*args, **kwargs)
+        again._counting_each_level = True
+
+        return again.process()
+
+    def depth_policy(self):
+        """What `depth.limit()` is to know of the types of the codec, for
+        them to be nested no deeper than the other runtimes take, or
+        `None` if they are not limited.
+
+        """
+
+        return None
 
     def complete_encoding(self, encoded):
         """The complete encoding of a value in an open type."""

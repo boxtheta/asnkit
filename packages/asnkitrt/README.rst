@@ -60,8 +60,9 @@ Known limits:
 - An arc of an ``OBJECT IDENTIFIER`` written with a leading zero in JER
   and XER, as ``1.2.03``, is taken, and kept as it is written, where the
   runtime for Rust takes it as ``1.2.3``.
-- A value is decoded as deep as the recursion limit of Python lets it;
-  the runtimes for Rust and the JVM decode 128 levels at most.
+- A value is encoded and decoded 128 levels deep at most, as in the
+  runtimes for Rust and the JVM; one nested deeper is an error, and
+  never a ``RecursionError``.
 
 The runtime reads version 2 ``.asni`` files. Recompile version 1 files
 from their ASN.1 sources. A file whose CRC-32 does not match is

@@ -12,6 +12,7 @@ from asnkitrt.codecs.codec import Codec
 from . import (
     DecodeError,
     ErrorWithLocation,
+    depth,
     per,
     restricted_generalized_time_from_datetime,
     restricted_generalized_time_to_datetime,
@@ -227,6 +228,8 @@ class CompiledType(per.CompiledType):
             # Add member location
             e.add_location(self._type)
             raise e
+        except depth.TooDeep:
+            return depth.again(self).encode(data)
 
         return encoder.as_bytearray()
 

@@ -966,7 +966,7 @@ bytes (X.691 11.6.2).
 ### Limits of a decoder
 
 A decoder reads values nested 128 deep and rejects one nested deeper,
-with every codec.
+with every codec, and an encoder does not write one.
 
 An element of no bits, as a `NULL`, and a character of an alphabet of
 one character, take none of the data, so a length of a few bytes can

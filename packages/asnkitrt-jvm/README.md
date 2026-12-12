@@ -141,8 +141,8 @@ makes a wrong value of one that is right:
 - BER takes a subidentifier of an `OBJECT IDENTIFIER` that starts with
   the octet `80` and an `INTEGER` not in the fewest octets, which X.690
   8.19.2 and 8.3.2 do not allow; DER refuses them.
-- A value is decoded 128 levels deep at most, as in the runtime for Rust;
-  the runtime for Python goes as deep as its recursion limit.
+- A value is encoded and decoded 128 levels deep at most, as in the
+  runtimes for Rust and Python.
 
 Not supported: `ANY` and open types in JER and XER, which need their type, and
 the type `EMBEDDED PDV`. These return an error; none produces a wrong value.

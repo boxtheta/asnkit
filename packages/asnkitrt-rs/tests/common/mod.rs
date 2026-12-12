@@ -22,6 +22,21 @@ pub fn folder() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/vectors")
 }
 
+/// The JSON of `data`, as deep as it is nested: the values of cases as
+/// deep as a value may be are deeper than serde_json reads by default.
+pub fn json_of(data: &[u8]) -> Json {
+    use serde::Deserialize;
+
+    let mut deserializer = serde_json::Deserializer::from_slice(data);
+
+    deserializer.disable_recursion_limit();
+
+    let json = Json::deserialize(&mut deserializer).unwrap();
+
+    deserializer.end().unwrap();
+    json
+}
+
 pub fn hex(text: &str) -> Vec<u8> {
     (0..text.len())
         .step_by(2)
