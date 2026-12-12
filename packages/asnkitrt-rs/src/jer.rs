@@ -25,6 +25,26 @@ const MAX_DEPTH: usize = 128;
 
 const TOO_LARGE_FOR_REAL: &str = "The number is too large for a REAL, a float of 64 bits here.";
 
+/// The error of a value of an alternative of a CHOICE with UNWRAPPED that
+/// is written as a kind of JSON value the alternative is not, as a REAL
+/// that is a number only is of minus zero, an infinity or NaN.
+const NOT_OF_ALTERNATIVE: &str = "The value is written as a kind of JSON value its alternative of \
+                                  the UNWRAPPED CHOICE is not, as the constraints of the \
+                                  alternative leave it out (X.697 19.2.2).";
+
+/// The bit of the kind of JSON value of which `first` is the first byte,
+/// of compact JSON.
+fn json_kind(first: Option<&u8>) -> u8 {
+    match first {
+        Some(b'n') => jer_kinds::NULL,
+        Some(b't' | b'f') => jer_kinds::BOOLEAN,
+        Some(b'"') => jer_kinds::STRING,
+        Some(b'[') => jer_kinds::ARRAY,
+        Some(b'{') => jer_kinds::OBJECT,
+        _ => jer_kinds::NUMBER,
+    }
+}
+
 fn encode_error<T>(what: &'static str) -> Result<T> {
     Err(Error::encode(what))
 }
@@ -348,10 +368,27 @@ impl<'a> Coder<'a> {
                     return encode_error("Expected a name of an alternative of the CHOICE.");
                 };
 
-                // The alternative alone, with UNWRAPPED (X.697 31.2).
-                if jer.is_some_and(|jer| jer.unwrapped.is_some()) {
+                // The alternative alone, with UNWRAPPED (X.697 31.2), as a
+                // kind of JSON value it is written as, which a decoder
+                // takes as it.
+                if let Some(kinds) = jer.and_then(|jer| jer.unwrapped.as_deref()) {
+                    let start = out.len();
+
                     return self
                         .encode(member.ty, inner, out, depth + 1)
+                        .and_then(|()| {
+                            let index = members
+                                .defined()
+                                .position(|defined| core::ptr::eq(defined, member));
+                            let kind = json_kind(out.as_bytes().get(start));
+
+                            match index.and_then(|index| kinds.get(index)) {
+                                Some(kinds) if kinds & kind == 0 => {
+                                    encode_error(NOT_OF_ALTERNATIVE)
+                                }
+                                _ => Ok(()),
+                            }
+                        })
                         .map_err(|error| error.in_member(name));
                 }
 

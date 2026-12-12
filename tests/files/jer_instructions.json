@@ -631,6 +631,58 @@
    },
    "reencoded": "{\"hex\":\"0AFF\",\"base64\":\"Cv8=\"}",
    "why": "BASE64 is assigned to every OCTET STRING of the module, but where NOT BASE64 takes it away."
+  },
+  {
+   "type": "Measure",
+   "jer": "\"-0\"",
+   "value": {
+    "$choice": [
+     "special",
+     {
+      "$float": "-0.0"
+     }
+    ]
+   },
+   "reencoded": "\"-0\"",
+   "why": "Minus zero is the string \"-0\" (X.697 23.2), which is the alternative written as a string, the REAL of special values (19.2.2, 31.2), and not the REAL that is a number only."
+  },
+  {
+   "type": "Measure",
+   "jer": "\"-INF\"",
+   "value": {
+    "$choice": [
+     "special",
+     {
+      "$float": "-inf"
+     }
+    ]
+   },
+   "reencoded": "\"-INF\"",
+   "why": "The same of MINUS-INFINITY."
+  },
+  {
+   "type": "Measure",
+   "jer": "-0",
+   "value": {
+    "$choice": [
+     "number",
+     0.0
+    ]
+   },
+   "reencoded": "0.0",
+   "why": "A number is the REAL that is a number only, through the reference to its type, and the number -0 is plus zero (X.697 23.1.1, 23.3)."
+  },
+  {
+   "type": "Measure",
+   "jer": "true",
+   "value": {
+    "$choice": [
+     "flag",
+     true
+    ]
+   },
+   "reencoded": "true",
+   "why": "A boolean is the BOOLEAN alternative."
   }
  ],
  "errors": [
@@ -794,6 +846,14 @@
    "message": "Expected a JSON object.",
    "offset": 0,
    "why": "A CHOICE without UNWRAPPED is an object (X.697 31.3)."
+  },
+  {
+   "type": "Measure",
+   "jer": "\"x\"",
+   "location": "Measure.special",
+   "message": "Expected a JSON number or INF, -INF, NaN or -0.",
+   "offset": 0,
+   "why": "A string is the REAL of special values, of which it is none (X.697 23.2)."
   }
  ],
  "encode_errors": [
@@ -833,6 +893,141 @@
    "location": "Point",
    "message": "A member is not found in the SEQUENCE or SET.",
    "why": "A member that must be there is in the value."
+  },
+  {
+   "type": "JsonValue",
+   "value": {
+    "$choice": [
+     "number",
+     {
+      "$float": "-0.0"
+     }
+    ]
+   },
+   "location": "JsonValue.number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "Minus zero is written as the string \"-0\" (X.697 23.2), which a decoder takes as the alternative written as a string: the JER-visible constraints of the REAL leave it out (7.2, 19.2.2)."
+  },
+  {
+   "type": "JsonValue",
+   "value": {
+    "$choice": [
+     "number",
+     {
+      "$float": "inf"
+     }
+    ]
+   },
+   "location": "JsonValue.number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "The same of PLUS-INFINITY, written as \"INF\"."
+  },
+  {
+   "type": "JsonValue",
+   "value": {
+    "$choice": [
+     "number",
+     {
+      "$float": "-inf"
+     }
+    ]
+   },
+   "location": "JsonValue.number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "The same of MINUS-INFINITY, written as \"-INF\"."
+  },
+  {
+   "type": "JsonValue",
+   "value": {
+    "$choice": [
+     "number",
+     {
+      "$float": "nan"
+     }
+    ]
+   },
+   "location": "JsonValue.number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "The same of NOT-A-NUMBER, written as \"NaN\"."
+  },
+  {
+   "type": "JsonValue",
+   "value": {
+    "$choice": [
+     "array",
+     [
+      {
+       "$choice": [
+        "number",
+        1.5
+       ]
+      },
+      {
+       "$choice": [
+        "number",
+        {
+         "$float": "-0.0"
+        }
+       ]
+      }
+     ]
+    ]
+   },
+   "location": "JsonValue.array[1].number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "The same in an item of the SEQUENCE OF alternative, a JsonValue of its own."
+  },
+  {
+   "type": "Holder",
+   "value": {
+    "maybe": {
+     "$choice": [
+      "object",
+      [
+       {
+        "key": "k",
+        "value": {
+         "$choice": [
+          "number",
+          {
+           "$float": "nan"
+          }
+         ]
+        }
+       }
+      ]
+     ]
+    }
+   },
+   "location": "Holder.maybe.object[0].value.number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "The same in a member of the object alternative."
+  },
+  {
+   "type": "Measure",
+   "value": {
+    "$choice": [
+     "number",
+     {
+      "$float": "-0.0"
+     }
+    ]
+   },
+   "location": "Measure.number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "The same of a REAL that is a number only through a reference to its type, of which a decoder would take the string as the REAL of special values."
+  },
+  {
+   "type": "Measure",
+   "value": {
+    "$choice": [
+     "special",
+     1.5
+    ]
+   },
+   "location": "Measure.special",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "A REAL that its JER-visible constraints make a string only, of its special values, is not written as a number (X.697 7.2.1 b), which a decoder takes as the other REAL."
   }
  ]
 }

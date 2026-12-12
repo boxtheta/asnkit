@@ -1624,10 +1624,18 @@ a reference with no `jer` has those of the type it refers to, and
   an array and 32 for an object. At most one alternative has each but
   32, and those of 32 are all a `SEQUENCE` or a `SET` with no extension
   marker, told apart by their members that must be there (X.697 19.2).
-  A `REAL` is 4, and 8 too unless its constraints leave out minus zero,
-  the infinities and NaN, as a runtime never writes the `base10Value`
-  object of X.697 23.4. A `BIT STRING` is 8 if its size has one value,
-  and else 32.
+  A `REAL` is 4, as a runtime never writes the `base10Value` object of
+  X.697 23.4, and 8 too unless its JER-visible constraints leave out
+  minus zero, the infinities and NaN (X.697 7.2, 23.2): single values of
+  plus zero, a `WITH COMPONENTS` with single values or value ranges of
+  its base, which leaves out the zeros and the special values (X.680
+  21.5 NOTE 2), and their unions and intersections, as `REAL (0 | WITH
+  COMPONENTS {..., base (10)})`. A value range of a `REAL` is not
+  JER-visible (X.697 7.2.2 m), as `REAL (0<..<PLUS-INFINITY)`, nor what
+  follows `EXCEPT` (7.2.6) nor a constraint with an extension marker
+  (7.2.2 g), and `REAL (MINUS-INFINITY<..<PLUS-INFINITY)` has minus zero
+  anyway, which is greater than every negative number (X.680 51.4.2
+  NOTE). A `BIT STRING` is 8 if its size has one value, and else 32.
 - `object`, of a `SET OF` of a `SEQUENCE` of two members (X.697 17.2).
 - `array`, of a `SEQUENCE` (X.697 14.2).
 - `base64`, of an `OCTET STRING` (X.697 15.2).
@@ -1649,9 +1657,14 @@ JER writes and reads them so, in every runtime alike:
   must be there. A value that is of no alternative is one of a later
   version of a `CHOICE` with an extension marker, which decodes to
   nothing, as a `CHOICE` written with its name does, and an error of
-  one with none. An `OPTIONAL` member of such a `CHOICE`, if it has an
-  extension marker or an alternative written as null, may not be given
-  as null for not being there (X.697 27.3.4).
+  one with none. An encoder refuses a value of an alternative that it
+  would write as a kind of JSON value that is not of those `unwrapped`
+  has of the alternative, which a decoder would take as another or as
+  none: minus zero, an infinity or NaN of a `REAL` that is a number
+  only, and a number of one that is a string only. An `OPTIONAL` member
+  of such a `CHOICE`, if it has an extension marker or an alternative
+  written as null, may not be given as null for not being there (X.697
+  27.3.4).
 - A `SET OF` with `object` is an object of a member for each item, named
   by the JER of its first member, a string, and of the JER of its second
   (X.697 30.3). An item of a name given by another before it is an error
