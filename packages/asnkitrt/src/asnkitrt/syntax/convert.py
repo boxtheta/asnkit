@@ -36,6 +36,7 @@ from .nodes import (
     Identifier,
     Import,
     IntegerType,
+    JerInstructions,
     Max,
     Member,
     MemberListItem,
@@ -122,7 +123,14 @@ COMMON_TYPE_KEYS = {
     "parameter-governors": "parameters",
     "actual-parameters": "actual_parameters",
     "module-name": "module_name",
+    "jer": "jer",
 }
+
+# The fields of JerInstructions, which are the keys of the dictionary of
+# the JER encoding instructions of a type, "jer", with those that are
+# lists, which are tuples in the node.
+JER_KEYS = ("unwrapped", "object", "array", "base64", "name", "text")
+JER_LIST_KEYS = ("unwrapped", "text")
 
 MEMBER_KEYS = ["name", "optional", "default"]
 
@@ -840,6 +848,9 @@ def _type_from_dict(type_: Dict[str, Any], ignored_keys: Any = ()) -> Type:
     if "module-name" in type_:
         common["module_name"] = type_["module-name"]
 
+    if "jer" in type_:
+        common["jer"] = _jer_from_dict(type_["jer"])
+
     if "parameters" in type_:
         names = type_["parameters"]
         governors = type_.get("parameter-governors", [None] * len(names))
@@ -928,6 +939,34 @@ def _type_from_dict(type_: Dict[str, Any], ignored_keys: Any = ()) -> Type:
                 ", ".join(repr(key) for key in sorted(keys)), name
             )
         )
+
+    return converted
+
+
+def _jer_from_dict(jer: Dict[str, Any]) -> JerInstructions:
+    fields: Dict[str, Any] = {
+        key: tuple(value) if key in JER_LIST_KEYS else value
+        for key, value in jer.items()
+    }
+
+    return JerInstructions(**fields)
+
+
+def _jer_to_dict(jer: JerInstructions) -> Dict[str, Any]:
+    """The JER encoding instructions of a type as a dictionary of the
+    fields that are not what they are by default.
+
+    """
+
+    converted: Dict[str, Any] = {}
+
+    for key in JER_KEYS:
+        value = getattr(jer, key)
+
+        if value is None or value is False:
+            continue
+
+        converted[key] = list(value) if key in JER_LIST_KEYS else value
 
     return converted
 
@@ -1029,6 +1068,9 @@ def _type_to_dict(type_: Type) -> Dict[str, Any]:
             _actual_parameter_to_dict(parameter)
             for parameter in type_.actual_parameters
         ]
+
+    if type_.jer is not None:
+        converted["jer"] = _jer_to_dict(type_.jer)
 
     return converted
 

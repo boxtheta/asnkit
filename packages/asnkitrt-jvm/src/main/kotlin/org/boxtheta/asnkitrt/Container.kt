@@ -48,8 +48,11 @@ public object Asni {
     /** The magic, the version and the CRC-32 of the rest of the file. */
     public const val HEADER_SIZE: Int = 10
 
-    /** The major version of the files this runtime reads. */
-    public const val MAJOR_VERSION: Int = 2
+    /**
+     * The major versions of the files this runtime reads: 2, and 3, which is 2.2 with the JER
+     * encoding instructions of the types, which a reader of version 2 would not see.
+     */
+    public val MAJOR_VERSIONS: List<Int> = listOf(2, 3)
 
     private val MAGIC = "ASNI".toByteArray(Charsets.US_ASCII)
 
@@ -66,7 +69,7 @@ public object Asni {
             throw AsniException(AsniException.Reason.NOT_ASNI)
         }
 
-        if (data[4].toInt() != MAJOR_VERSION) throw AsniException(AsniException.Reason.UNSUPPORTED_VERSION)
+        if (data[4].toInt() !in MAJOR_VERSIONS) throw AsniException(AsniException.Reason.UNSUPPORTED_VERSION)
 
         val expected = (6 until 10).fold(0L) { value, index -> (value shl 8) or (data[index].toLong() and 0xff) }
 

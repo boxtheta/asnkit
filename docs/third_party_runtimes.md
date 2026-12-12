@@ -7,7 +7,7 @@ first-party runtimes are `asnkitrt` for Python, `asnkitrt` for Rust,
 `asnkitrt-c`, the one for Rust as a C library with a header for C++
 too, and `org.boxtheta:asnkitrt` for the JVM.
 
-> **Note:** This builds on the [file formats](file_formats.md), `.asni` 2.0 and `.asnst` 1.2. What they do not specify yet is listed under [Not yet specified](file_formats.md#not-yet-specified).
+> **Note:** This builds on the [file formats](file_formats.md), `.asni` 2.2 and 3.0 and `.asnst` 1.3. What they do not specify yet is listed under [Not yet specified](file_formats.md#not-yet-specified).
 
 ## What a runtime is
 
@@ -39,6 +39,12 @@ The parts of a runtime, in the order they are best made:
    on what it decodes, but must then say so.
 
 A runtime reads version 2 `.asni` files and rejects version 1 files.
+A file with JER encoding instructions is of version 3.0, which differs
+from version 2 only by the field `jer` of the types, and kind 68. A
+runtime that has JER reads version 3 and applies them, as [JER
+encoding instructions](file_formats.md#jer-encoding-instructions)
+tells. One that has no JER may read version 3 and ignore `jer`, as no
+other codec looks at it, and must then say so.
 It rejects a file whose CRC-32 does not match before it reads any of
 its CBOR. Signing, encryption, nonces and binding are outside the
 format.
@@ -99,7 +105,10 @@ reference, encodes and decodes for BER, DER, OER, PER, UPER, JER and
 XER, and encodes for GSER, with the compiled
 specifications it used (see its `README.rst`). Encode and decode the same
 and the bytes and values must be the same. The types and values in
-`tests/files` are more to try. Compare with an
+`tests/files` are more to try: `jer_decoding.json` and
+`jer_instructions.json` have what JER decodes and rejects, with the
+offsets and the places of the errors, and the second the JER encoding
+instructions. Compare with an
 independent implementation too where there is one, as the tests of
 the DER codec do with OpenSSL and X.509.
 

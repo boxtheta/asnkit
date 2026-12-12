@@ -58,7 +58,9 @@ of a `SEQUENCE` in their order, and the bounds of sizes and ranges that
 are not extensible and permitted alphabets, except in a DTD. The JSON
 Schema lets a type with an extension marker have what a later version
 adds; the XML Schema and the DTD have what the specification has
-only.
+only. The JSON Schema describes the JSON that the JER encoding
+instructions of the types make, as `UNWRAPPED` and `ARRAY`; the XML
+Schema and the DTD are of XER, which they do not change.
 
 ```text
 $ asnkitcc schema --format json-schema -t Question foo.asn > question.schema.json

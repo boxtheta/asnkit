@@ -76,13 +76,25 @@ Do not treat proposal documents as implemented APIs.
   BER-compatible input is an intentional requirement.
 - BER and DER reject data after the known members of a `SEQUENCE`/`SET`
   unless it is additions after an extension marker; lenient mode skips it.
-- `.asni` is version 2.0: a 10-byte header (`ASNI`, major/minor version,
+- JER encoding instructions (X.697) are supported: `UNWRAPPED`, `OBJECT`,
+  `ARRAY`, `NAME AS "x"`/keyword, `TEXT` and `BASE64`, in `[JER:...]`
+  prefixes, `ENCODING-CONTROL JER` and `JER INSTRUCTIONS` modules. Every
+  runtime's JER applies them and the JSON Schema follows them; XSD/DTD
+  and the other codecs ignore them. Instructions of any other encoding
+  reference (XER, ...) are refused. Any JSON value is
+  `[JER:UNWRAPPED] CHOICE { null NULL, boolean BOOLEAN, number REAL
+  (0 | WITH COMPONENTS {..., base (10)}), string UTF8String, array
+  SEQUENCE OF JsonValue, object [JER:OBJECT] SET OF SEQUENCE { key
+  UTF8String, value JsonValue } }`.
+- `.asni` is version 2.x, or 3.0 when a type has JER encoding
+  instructions; this release reads both. It has a 10-byte header (`ASNI`, major/minor version,
   then the big-endian CRC-32 of the rest of the file, as `zlib.crc32`),
   followed by metadata and nodes. Every runtime rejects a file whose
   CRC-32 does not match before parsing it. Version 1 files, and those
   written by 2.0.0-rc4 (which had two bytes of flags there), must be
   recompiled from source; release candidates of a major make no
-  compatibility promise to each other. `.asnst` is version 1.2, which 1.0 and 1.1 readers still read.
+  compatibility promise to each other. `.asnst` is version 1.2, or 1.3
+  with encoding instructions, which 1.0 to 1.2 readers still read.
 - Signing, encryption, nonces and binding are removed, with their
   options (`--bound-to`, `bound_to`, `boundTo`, `accept_any_binding`, the
   C binding setters). The CRC-32 detects corruption, not tampering:

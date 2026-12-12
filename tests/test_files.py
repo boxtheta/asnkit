@@ -499,12 +499,12 @@ class FilesTest(unittest.TestCase):
             (
                 syntax.from_asni,
                 asni[:4] + b"\x01" + asni[5:],
-                "Unsupported version 1.0, expected 2.x.",
+                "Unsupported version 1.0, expected 2.x or 3.x.",
             ),
             (
                 syntax.from_asni,
-                asni[:4] + b"\x03" + asni[5:],
-                "Unsupported version 3.0, expected 2.x.",
+                asni[:4] + b"\x04" + asni[5:],
+                "Unsupported version 4.0, expected 2.x or 3.x.",
             ),
             # Anything changed after the header, or cut short, or added
             # to, and the CRC-32 itself changed, before any CBOR is read.
@@ -627,6 +627,94 @@ class FilesTest(unittest.TestCase):
                 syntax.to_asni(dataclasses.replace(compiled, modules=(module,))), "jer"
             )
 
+    def test_jer_instructions(self):
+        """A compiled specification with JER encoding instructions is of
+        version 3.0, which is read, and written again with that version,
+        and a syntax tree with them of version 1.3.
+
+        """
+
+        asni = fixtures.compile_files_to_asni("tests/files/jer_instructions.asn")
+
+        self.assertEqual(asni[4:6], b"\x03\x00")
+        self.assertEqual(syntax.read_header(asni).version, (3, 0))
+
+        compiled = syntax.from_asni(asni)
+        types = {
+            assignment.name: assignment.type for assignment in compiled.modules[0].types
+        }
+
+        self.assertEqual(
+            types["JsonValue"].jer,
+            syntax.JerInstructions(unwrapped=(1, 2, 4, 8, 16, 32)),
+        )
+        self.assertEqual(types["Wrapped"].jer, syntax.JerInstructions())
+        self.assertEqual(
+            types["Person"].members[1].type.jer, syntax.JerInstructions(name="surname")
+        )
+        self.assertEqual(
+            types["Color"].jer,
+            syntax.JerInstructions(text=("Rouge", "LightGreen", "DarkBlue")),
+        )
+        self.assertEqual(
+            syntax.to_asni(compiled, syntax.read_header(asni).metadata), asni
+        )
+        self.assertEqual(syntax.from_asni(asni[:5] + b"\x07" + asni[6:]), compiled)
+
+        # One without is of version 2 still.
+        without = dataclasses.replace(
+            compiled,
+            modules=tuple(
+                dataclasses.replace(
+                    module,
+                    types=tuple(
+                        dataclasses.replace(
+                            assignment,
+                            type=dataclasses.replace(assignment.type, jer=None),
+                        )
+                        for assignment in module.types
+                        if assignment.name in ("Attribute", "Imported")
+                    ),
+                )
+                for module in compiled.modules
+            ),
+        )
+        self.assertEqual(syntax.read_header(syntax.to_asni(without)).version, (2, 0))
+
+        asnst = fixtures.parse_files_to_asnst("tests/files/jer_instructions.asn")
+        tree = syntax.from_asnst(asnst)
+
+        self.assertEqual(syntax.read_header(asnst).version, (1, 3))
+        self.assertEqual(syntax.from_asnst(syntax.to_asnst(tree)), tree)
+        self.assertEqual(syntax.read_header(syntax.to_asnst(tree)).version, (1, 3))
+
+        module = tree.modules[0]
+        control = module.encoding_control[0]
+
+        self.assertEqual(control.instruction.instruction, "UNWRAPPED")
+        self.assertEqual(control.imports_from, ("JerInstructionsImported",))
+        self.assertEqual(tree.modules[2].encoding_default, "JER")
+
+        types = {assignment.name: assignment.type for assignment in module.types}
+        prefix = types["Color"].encoding_prefixes[0]
+
+        self.assertEqual(prefix.instruction, "TEXT")
+        self.assertEqual(
+            prefix.changes,
+            (
+                syntax.JerTextChange(identifier="red", text="Rouge"),
+                syntax.JerTextChange(keyword="UPPERCAMELCASED"),
+            ),
+        )
+        self.assertEqual(types["Wrapped"].encoding_prefixes[0].negated, True)
+
+        # One without them is of version 1.2.
+        foo = fixtures.parse_files_to_asnst("examples/compiled/foo.asn")
+        self.assertEqual(syntax.read_header(foo).version, (1, 2))
+        self.assertEqual(
+            syntax.read_header(syntax.to_asnst(syntax.from_asnst(foo))).version, (1, 2)
+        )
+
     def test_documented_kinds(self):
         """The kinds of nodes and their fields in the specification of
         the files are those of the nodes.
@@ -647,6 +735,8 @@ class FilesTest(unittest.TestCase):
             "constraints",
             "single_values",
             "real_values",
+            "encoding_prefixes",
+            "jer",
         ]
         constraint_fields = [
             "size",

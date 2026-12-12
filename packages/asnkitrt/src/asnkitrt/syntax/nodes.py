@@ -23,7 +23,12 @@ from typing import Any, Tuple, Union
 # as a new kind of node. Either way, increment that of an .asni file
 # too, unless an .asni file never has the field, as ``location``,
 # ``pragmas`` and those of an ObjectClassField after them.
-SCHEMA_VERSION = (1, 2)
+#
+# A file is written with the lowest version that has all its nodes
+# hold: 1.3 if a type has encoding_prefixes or a module encoding_default
+# or encoding_control, the JER encoding instructions as written, which
+# only a reader of 1.3 tells, and 1.2 otherwise.
+SCHEMA_VERSION = (1, 3)
 
 # Where something is found in the ASN.1 files a syntax tree was made
 # from: the index of the file among the files parsed, and the line
@@ -323,6 +328,80 @@ ConstraintElement = Union[Range, ExtensionMarker, "Type", Value]
 
 
 @dataclass(frozen=True, kw_only=True)
+class JerTextChange(Node):
+    """An item of the list of a ``TEXT`` instruction (X.697 18.1.1): the
+    identifier of an item of the enumeration, or None for ``ALL``, and
+    what it is written as: a string as `text`, or a keyword telling how
+    the case of the identifier is changed, as ``'UPPERCASED'``, as
+    `keyword`.
+
+    """
+
+    identifier: str | None = None
+    text: str | None = None
+    keyword: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class JerInstruction(Node):
+    """A JER encoding instruction as written (X.697 9.1), in a syntax tree
+    only: `instruction` is its keyword, as ``'UNWRAPPED'``, ``'OBJECT'``,
+    ``'ARRAY'``, ``'NAME'``, ``'TEXT'`` or ``'BASE64'``, and `negated`
+    tells ``NOT``. The new name of ``NAME AS`` is a string as `name`, or
+    a keyword as `keyword`, as ``'UPPERCASED'``, and `changes` is the list
+    of ``TEXT``.
+
+    """
+
+    instruction: str
+    negated: bool = False
+    name: str | None = None
+    keyword: str | None = None
+    changes: Tuple[JerTextChange, ...] | None = None
+    location: Location | None = field(default=None, compare=False)
+
+
+@dataclass(frozen=True, kw_only=True)
+class JerTargetedInstruction(Node):
+    """An instruction of a JER encoding control section and its targets
+    (X.697 11, 12), in a syntax tree only: ``'ALL'`` and names of built-in
+    types, as ``'SET OF'``, as `targets`, and the modules of ``ALL
+    IMPORTS FROM`` as `imports_from`.
+
+    """
+
+    instruction: JerInstruction
+    targets: Tuple[str, ...] = ()
+    imports_from: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class JerInstructions(Node):
+    """The final JER encoding instructions of a type (X.697 13), as the
+    compiler works them out, in a compiled specification of version 3.0.
+
+    `unwrapped` is that of ``UNWRAPPED``: the kinds of JSON values each
+    alternative of the CHOICE is written as, in the order they are
+    defined in, as bits: 1 null, 2 a boolean, 4 a number, 8 a string, 16
+    an array and 32 an object. `name` is the name ``NAME`` gives the
+    member of which this is the type, and `text` what ``TEXT`` makes each
+    item of the enumeration, in the order they are defined in.
+
+    A type with them has those alone, none if it is an empty node. A
+    reference without them has those of the type it refers to, but
+    `name`, which is never taken from it.
+
+    """
+
+    unwrapped: Tuple[int, ...] | None = None
+    object: bool = False
+    array: bool = False
+    base64: bool = False
+    name: str | None = None
+    text: Tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
 class TableConstraint(Node):
     """``({ObjectSet})`` or ``({ObjectSet}{@component})`` on a field of
     an object class: the objects it is restricted to, and the
@@ -507,6 +586,13 @@ class Type(Node):
     # no runtime checks them, and the schemas of asnkitcc schema tell
     # them. restricted_to keeps the constraint as it is written.
     real_values: Tuple[ConstraintElement, ...] | None = None
+    # The JER encoding instructions of the encoding prefixes of the type,
+    # as written, the outermost first. Only in a syntax tree, of version
+    # 1.3.
+    encoding_prefixes: Tuple[JerInstruction, ...] | None = None
+    # The final JER encoding instructions of the type. Only in a compiled
+    # specification, of version 3.0.
+    jer: JerInstructions | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -770,6 +856,12 @@ class Module(Node):
     object_sets: Tuple[ObjectSetAssignment, ...] = ()
     location: Location | None = field(default=None, compare=False)
     pragmas: Pragmas | None = None
+    # The default encoding reference, as ``'JER'`` of ``JER
+    # INSTRUCTIONS``, if it is not TAG (X.680 13.5), and the instructions
+    # of the JER encoding control section, in their order (X.697 11). Of
+    # version 1.3.
+    encoding_default: str | None = None
+    encoding_control: Tuple[JerTargetedInstruction, ...] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

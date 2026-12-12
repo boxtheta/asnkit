@@ -9,7 +9,7 @@
 /// The number, the name and the fields of a kind. The fields are as the
 /// specification writes them, with `*type fields*` and `*constraint fields*`
 /// standing for the fields all types and all constraints have.
-pub const KINDS: [(u8, &str, &str); 67] = [
+pub const KINDS: [(u8, &str, &str); 71] = [
     (1, "CompiledSpecification", "modules"),
     (2, "CompiledModule", "name, types = [], object_classes = []"),
     (
@@ -82,7 +82,7 @@ pub const KINDS: [(u8, &str, &str); 67] = [
     (
         42,
         "Module",
-        "name, tags = null, extensibility_implied = false, imports = [], types = [], values = [], objects = [], object_classes = [], object_sets = [], location = null, pragmas = null",
+        "name, tags = null, extensibility_implied = false, imports = [], types = [], values = [], objects = [], object_classes = [], object_sets = [], location = null, pragmas = null, encoding_default = null, encoding_control = null",
     ),
     (43, "Import", "module, symbols"),
     (
@@ -129,6 +129,26 @@ pub const KINDS: [(u8, &str, &str); 67] = [
     (65, "ContentsConstraint", "type = null, encoded_by = null"),
     (66, "UserDefinedConstraint", ""),
     (67, "UnsupportedConstraint", ""),
+    (
+        68,
+        "JerInstructions",
+        "unwrapped = null, object = false, array = false, base64 = false, name = null, text = null",
+    ),
+    (
+        69,
+        "JerInstruction",
+        "instruction, negated = false, name = null, keyword = null, changes = null, location = null",
+    ),
+    (
+        70,
+        "JerTextChange",
+        "identifier = null, text = null, keyword = null",
+    ),
+    (
+        71,
+        "JerTargetedInstruction",
+        "instruction, targets = [], imports_from = []",
+    ),
 ];
 
 /// The number of the kind with this name.

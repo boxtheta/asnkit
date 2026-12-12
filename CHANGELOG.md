@@ -13,7 +13,8 @@ security fixes.
 ## [2.0.0] - 2026-12-12
 
 The stable release of 2.0. It is 2.0.0-rc91 with the null of the JSON
-Schema and the offsets of the errors of JER and XER, told below.
+Schema, the offsets of the errors of JER and XER, and the JER encoding
+instructions of X.697, told below.
 This section tells what changed since 1.2.0, as it is in 2.0.0: what a
 release candidate added and a later one changed or removed is told as
 it ended. The sections of the release candidates, from 2.0.0-rc1 to
@@ -104,10 +105,34 @@ scripts that worked with 1.2.0 is marked **Breaking:**.
   `Value::reborrow()` and `Error::BufferTooSmall`.
 - `asnkit-gen-rust`: the named numbers of an `INTEGER` are constants,
   as `OneAsymmetricKey::VERSION_V1`.
-- `.asni` 2.1 and 2.2, which a reader of 2.0 reads: a value of an open
-  type in a default, and the single values of a string and the values
-  of a `REAL`, for the schemas. A file is written with the lowest minor
-  version that has all it holds.
+- The JER encoding instructions of X.697: `UNWRAPPED`, which writes a
+  `CHOICE` as the value of its alternative alone, `OBJECT`, which
+  writes a `SET OF` of pairs as an object, `ARRAY`, which writes a
+  `SEQUENCE` as an array, `NAME`, which renames a member, `TEXT`, which
+  gives the items of an `ENUMERATED` other texts, and `BASE64`, which
+  writes an `OCTET STRING` in base64. The compiler reads them in
+  prefixes, as `[JER:UNWRAPPED]`, in an `ENCODING-CONTROL JER` section,
+  of which the targets are `ALL`, `CHOICE`, `ENUMERATED`, `OCTET
+  STRING`, `SEQUENCE`, `SET OF` and `ALL IMPORTS FROM` a module, and
+  with no encoding reference in a module of `JER INSTRUCTIONS`; works
+  out the final instructions of each type (X.697 13); and refuses those
+  that X.697 does not allow, as two alternatives of a `CHOICE` that is
+  `UNWRAPPED` that are both written as a string. The JER of the
+  runtimes for Rust, Python and the JVM, and so of WebAssembly, C and
+  `asnkitcc convert`, encodes and decodes with them, and the JSON
+  Schema of `asnkitcc schema` describes the JSON they make; the XML
+  Schema and the DTD, of XER, do not change. A value of any JSON is
+  `[JER:UNWRAPPED] CHOICE { ..., object [JER:OBJECT] SET OF SEQUENCE {
+  key UTF8String, value JsonValue } }`, as `docs/file_formats.md`
+  tells. A new name or text is a string in quotes or a keyword, as
+  `LOWERCAMELCASED`.
+- `.asni` 2.1, 2.2 and 3.0, and `.asnst` 1.3: a value of an open type
+  in a default, and the single values of a string and the values of a
+  `REAL`, for the schemas, which a reader of 2.0 reads, and the JER
+  encoding instructions of the types, which only a reader of 2.0.0
+  reads, as a file that has them is of version 3.0, and so the syntax
+  tree. A file is written with the lowest version that has all it
+  holds: one with no JER encoding instruction is as it was.
 - Builds of `asnkitcc`, `asnkit-gen-rust` and `asnkit-gen-rust-codec`
   for Linux (x86-64 and ARM64, linked statically), macOS (Apple silicon
   and Intel) and Windows (x86-64), on
@@ -195,10 +220,11 @@ scripts that worked with 1.2.0 is marked **Breaking:**.
     named number, a real number beyond a double, as `1e309`, a tag
     number beyond 2^64 - 1, and what is nested more than 64 levels
     deep, some of which panicked or aborted.
-- The compiler tells that an encoding instruction, as `[JER:UNWRAPPED]`
-  or `XER INSTRUCTIONS`, is not supported, where it was an `Invalid
-  ASN.1 syntax`. It holds a real number as the double nearest it, and
-  has limits, which the README of `asnkit-compiler` tells.
+- The compiler tells that an encoding instruction of an encoding
+  reference but JER, as `[XER:UNTAGGED]` or `XER INSTRUCTIONS`, is not
+  supported, where it was an `Invalid ASN.1 syntax`; those of JER are
+  compiled, as told above. It holds a real number as the double nearest
+  it, and has limits, which the README of `asnkit-compiler` tells.
 
 What is encoded and decoded changes as follows:
 

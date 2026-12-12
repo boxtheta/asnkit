@@ -649,6 +649,8 @@ internal class Jer(
     ) {
         if (depth > MAX_DEPTH) encodeError("The value is nested too deeply.")
 
+        val jer = types.node(id).jer
+
         when (val kind = types.kind(id)) {
             is Kind.Boolean -> out.append((value as? Value.Boolean ?: encodeError("Expected data of type bool.")).value)
             is Kind.Integer ->
@@ -709,20 +711,29 @@ internal class Jer(
                     out.append(",\"length\":").append(bits).append('}')
                 }
             }
-            is Kind.OctetString -> JsonText.writeString(out, hexUpper((value as? Value.Bytes ?: encodeError("Expected data of type bytes or bytearray.")).value))
+            is Kind.OctetString -> {
+                val bytes = (value as? Value.Bytes ?: encodeError("Expected data of type bytes or bytearray.")).value
+
+                // In base64, with BASE64 (X.697 25.2).
+                JsonText.writeString(out, if (jer != null && jer.base64) base64Encode(bytes) else hexUpper(bytes))
+            }
             is Kind.ObjectIdentifier -> JsonText.writeString(out, (value as? Value.ObjectIdentifier ?: encodeError("Expected an OBJECT IDENTIFIER.")).toString())
             is Kind.Str -> JsonText.writeString(out, (value as? Value.Text ?: encodeError("Expected data of type str.")).value)
             is Kind.Enumerated -> {
-                // The name, also of a value given as its number (X.697 22).
-                val name =
+                // The name, also of a value given as its number, or the text TEXT gives it (X.697 22).
+                val index =
                     when {
-                        value is Value.Text && !types.numericEnums -> kind.items.firstOrNull { it.first == value.value }?.first
-                        value is Value.Integer && types.numericEnums -> kind.items.firstOrNull { BigInteger.valueOf(it.second) == value.value }?.first
-                        else -> null
-                    } ?: encodeError("Expected an enumeration value.")
+                        value is Value.Text && !types.numericEnums -> kind.items.indexOfFirst { it.first == value.value }
+                        value is Value.Integer && types.numericEnums -> kind.items.indexOfFirst { BigInteger.valueOf(it.second) == value.value }
+                        else -> -1
+                    }
 
-                JsonText.writeString(out, name)
+                if (index < 0) encodeError("Expected an enumeration value.")
+
+                JsonText.writeString(out, itemText(kind, jer, index))
             }
+            // An object, with OBJECT (X.697 30.3).
+            is Kind.SetOf if jer != null && jer.obj -> encodeObject(kind.element, value, out, depth)
             is Kind.SequenceOf, is Kind.SetOf -> {
                 if (value !is Value.List) encodeError("Expected data of type list.")
 
@@ -759,8 +770,15 @@ internal class Jer(
 
                 val member = kind.members.named(value.name) ?: encodeError("Expected a name of an alternative of the CHOICE.")
 
+                // The alternative alone, with UNWRAPPED (X.697 31.2).
+                if (jer?.unwrapped != null) {
+                    inMember(value.name) { encode(member.type, value.value, out, depth + 1) }
+
+                    return
+                }
+
                 out.append('{')
-                JsonText.writeString(out, value.name)
+                JsonText.writeString(out, member.jerName)
                 out.append(':')
                 inMember(value.name) { encode(member.type, value.value, out, depth + 1) }
                 out.append('}')
@@ -769,6 +787,8 @@ internal class Jer(
             // DEFINED BY with choices tells, as a member.
             is Kind.Any, is Kind.AnyDefinedBy, is Kind.OpenType -> unsupported("JER needs the type of the value of an ANY or an open type.")
             is Kind.Ref -> encodeError("The type has no contents of its own.")
+            // An array, with ARRAY (X.697 27.2).
+            is Kind.Sequence if jer != null && jer.array -> encodeArray(kind.members, value, out, depth)
             is Kind.Sequence, is Kind.Set, is Kind.External, is Kind.CharacterString -> encodeMembers(kind.mapMembers!!, value, out, depth)
         }
     }
@@ -811,7 +831,7 @@ internal class Jer(
             if (!first) out.append(',')
 
             first = false
-            JsonText.writeString(out, member.name)
+            JsonText.writeString(out, member.jerName)
             out.append(':')
 
             val type = memberType(member, value.members) ?: encodeError("Bad AnyDefinedBy choice.")
@@ -820,6 +840,107 @@ internal class Jer(
         }
 
         out.append('}')
+    }
+
+    /**
+     * A SEQUENCE with ARRAY: an array of the root members in the order they are defined in, and then of the
+     * additions, of which one that is not there is null, but those after the last one that is (X.697 27.2).
+     */
+    private fun encodeArray(
+        members: Members,
+        value: Value,
+        out: StringBuilder,
+        depth: Int,
+    ) {
+        if (value !is Value.Map) encodeError("Expected data of type dict.")
+
+        val missing = members.missing { value.members.containsKey(it.name) }
+        var nulls = 0
+        var first = true
+
+        out.append('[')
+
+        for ((index, member) in members.all.withIndex()) {
+            val found = value.members[member.name]
+
+            if (found == null) {
+                if (missing[index] == Missing.ERROR) encodeError("A member is not found in the SEQUENCE or SET.")
+
+                nulls += 1
+                continue
+            }
+
+            repeat(nulls) {
+                if (!first) out.append(',')
+
+                first = false
+                out.append("null")
+            }
+
+            nulls = 0
+
+            if (!first) out.append(',')
+
+            first = false
+            inMember(member.name) { encode(member.type, found, out, depth + 1) }
+        }
+
+        out.append(']')
+    }
+
+    /**
+     * A SET OF with OBJECT: an object with a member for each item, named by the first member of the item, of which
+     * the value is the second (X.697 30.3). Two items of the same name are an error, as the decoder rejects such an
+     * object.
+     */
+    private fun encodeObject(
+        element: Int,
+        value: Value,
+        out: StringBuilder,
+        depth: Int,
+    ) {
+        if (value !is Value.List) encodeError("Expected data of type list.")
+
+        val (key, member) = pair(element)
+        val names = HashSet<String>()
+
+        out.append('{')
+
+        value.items.forEachIndexed { index, item ->
+            inElement(index) {
+                if (item !is Value.Map) encodeError("Expected data of type dict.")
+
+                fun find(info: MemberInfo): Value = item.members[info.name] ?: encodeError("A member is not found in the SEQUENCE or SET.")
+
+                val name = StringBuilder()
+                val keyValue = find(key)
+
+                inMember(key.name) { encode(key.type, keyValue, name, depth + 2) }
+
+                val text = name.toString()
+
+                if (!names.add(text)) encodeError("The name is given by more than one item of the SET OF.")
+
+                if (index > 0) out.append(',')
+
+                out.append(text).append(':')
+
+                val memberValue = find(member)
+
+                inMember(member.name) { encode(member.type, memberValue, out, depth + 2) }
+            }
+        }
+
+        out.append('}')
+    }
+
+    /** The members of the items of a SET OF with OBJECT, the name and the value, which the compiler checks it has (X.697 17.2). */
+    private fun pair(element: Int): Pair<MemberInfo, MemberInfo> {
+        val root = (types.kind(element) as? Kind.Sequence)?.members?.root
+
+        if (root == null || root.size != 2) badNodes("The items of an OBJECT are not pairs.")
+
+        return root[0] to root[1]
     }
 
     /**
@@ -874,6 +995,8 @@ internal class Jer(
         fun error(what: String): Nothing = decodeError(what, json.at)
 
         if (depth > MAX_DEPTH) error("The data is nested too deeply.")
+
+        val jer = types.node(id).jer
 
         return when (val kind = types.kind(id)) {
             is Kind.Boolean -> Value.Boolean((json as? Json.Bool ?: error("Expected a JSON boolean.")).value)
@@ -941,7 +1064,12 @@ internal class Jer(
 
                 Value.Bits(bytes, bits)
             }
-            is Kind.OctetString -> Value.Bytes(hexDecode(string(json)) ?: error("Expected hex."))
+            is Kind.OctetString ->
+                if (jer != null && jer.base64) {
+                    Value.Bytes(base64Decode(string(json)) ?: error("Expected base64."))
+                } else {
+                    Value.Bytes(hexDecode(string(json)) ?: error("Expected hex."))
+                }
             is Kind.ObjectIdentifier ->
                 try {
                     Value.ObjectIdentifier.parse(string(json))
@@ -952,7 +1080,12 @@ internal class Jer(
             is Kind.Enumerated -> {
                 // A string, also of an item of a later version (X.697 22).
                 val name = string(json)
-                val found = kind.items.firstOrNull { it.first == name }
+                val found =
+                    if (jer?.text == null) {
+                        kind.items.firstOrNull { it.first == name }
+                    } else {
+                        kind.items.indices.firstOrNull { itemText(kind, jer, it) == name }?.let { kind.items[it] }
+                    }
 
                 when {
                     found != null && types.numericEnums -> Value.Integer(found.second)
@@ -961,6 +1094,7 @@ internal class Jer(
                     else -> error("Expected an enumeration value.")
                 }
             }
+            is Kind.SetOf if jer != null && jer.obj -> decodeObject(kind.element, json, depth)
             is Kind.SequenceOf, is Kind.SetOf -> {
                 val element = (kind as? Kind.SequenceOf)?.element ?: (kind as Kind.SetOf).element
                 val items = (json as? Json.Array ?: error("Expected a JSON array.")).items
@@ -983,6 +1117,7 @@ internal class Jer(
 
                 Value.Text(text)
             }
+            is Kind.Choice if jer?.unwrapped != null -> decodeUnwrapped(kind.members, jer.unwrapped, json, depth)
             is Kind.Choice -> {
                 // An object of exactly one member (X.697 31.3.1).
                 val members = members(json).members
@@ -990,7 +1125,7 @@ internal class Jer(
                 if (members.size > 1) error("Expected one alternative of the CHOICE, not more.")
 
                 val given = members.firstOrNull() ?: error("Expected an alternative of the CHOICE.")
-                val member = kind.members.named(given.name)
+                val member = kind.members.jerNamed(given.name)
 
                 when {
                     member != null -> Value.Choice(member.name, inMember(given.name) { decode(member.type, given.value, depth + 1) })
@@ -1007,7 +1142,11 @@ internal class Jer(
                     error("A CHARACTER STRING has no data-value-descriptor.")
                 }
 
-                decodeMembers(kind.mapMembers!!, json, depth)
+                if (kind is Kind.Sequence && jer != null && jer.array) {
+                    decodeArray(kind.members, json, depth)
+                } else {
+                    decodeMembers(kind.mapMembers!!, json, depth)
+                }
             }
         }
     }
@@ -1024,7 +1163,7 @@ internal class Jer(
         val given = members(json)
 
         if (members.additions == null && !types.lenient) {
-            given.members.firstOrNull { members.named(it.name) == null }?.let {
+            given.members.firstOrNull { members.jerNamed(it.name) == null }?.let {
                 inMember(it.name) { decodeError("The type has no member of this name.", it.nameAt) }
             }
         }
@@ -1032,12 +1171,12 @@ internal class Jer(
         val map = LinkedHashMap<String, Value>()
         // An OPTIONAL or DEFAULT member that is not there may be given as null, if its type has no
         // value that is null (X.697 27.3.4).
-        val present = { member: MemberInfo -> given.member(member.name).let { it != null && !nullIsAbsent(member, it.value) } }
+        val present = { member: MemberInfo -> given.member(member.jerName).let { it != null && !nullIsAbsent(member, it.value) } }
         val missing = members.missing(present)
 
         for ((index, member) in members.all.withIndex()) {
             if (present(member)) {
-                val inner = given.member(member.name)!!.value
+                val inner = given.member(member.jerName)!!.value
                 val type = memberType(member, map) ?: error("Bad AnyDefinedBy choice.", inner)
 
                 map[member.name] = inMember(member.name) { decode(type, inner, depth + 1) }
@@ -1061,5 +1200,204 @@ internal class Jer(
     ): Boolean =
         json is Json.Null &&
             (member.optional || member.hasDefault) &&
-            types.kind(member.type).let { it !is Kind.Null && it !is Kind.Any && it !is Kind.AnyDefinedBy && it !is Kind.OpenType }
+            !types.jerNullIsValue(member.type)
+
+    /**
+     * A SEQUENCE with ARRAY, from an array of the root members and then of the additions (X.697 27.2). A member that
+     * may be absent is so if it is null, as its type has no value that is (14.2), or if the array ends before it.
+     * One that is not there in a type with an extension marker is of a later version, and left out (X.680 6, 7.1), as
+     * it is if the decoder is told to be lenient.
+     */
+    private fun decodeArray(
+        members: Members,
+        json: Json,
+        depth: Int,
+    ): Value {
+        val items = (json as? Json.Array ?: error("Expected a JSON array.", json)).items
+        val all = members.all
+        val count = all.size
+
+        if (count < items.size && members.additions == null && !types.lenient) {
+            error("The type has no member at this place in the array.", items[count])
+        }
+
+        // A root member that must be there is its value, also null.
+        val present =
+            arrayOfNulls<Json>(count).also { present ->
+                for ((index, member) in all.withIndex()) {
+                    val item = items.getOrNull(index)
+                    val mandatory = index < members.root.size && !member.optional && !member.hasDefault
+
+                    present[index] = if (item is Json.Null && !mandatory && !types.jerNullIsValue(member.type)) null else item
+                }
+            }
+        val missing = members.missing { member -> present[all.indexOfFirst { it === member }] != null }
+        val map = LinkedHashMap<String, Value>()
+
+        for ((index, member) in all.withIndex()) {
+            val item = present[index]
+
+            if (item != null) {
+                map[member.name] = inMember(member.name) { decode(member.type, item, depth + 1) }
+            } else {
+                when (missing[index]) {
+                    Missing.ABSENT -> {}
+                    Missing.DEFAULT -> map[member.name] = member.default!!
+                    Missing.ERROR -> inMember(member.name) { error("A member is not found in the array.", json) }
+                }
+            }
+        }
+
+        return Value.Map(map)
+    }
+
+    /**
+     * A SET OF with OBJECT, from an object of which each member is an item, its name the first member of the item
+     * and its value the second (X.697 30.3).
+     */
+    private fun decodeObject(
+        element: Int,
+        json: Json,
+        depth: Int,
+    ): Value {
+        val given = members(json).members
+        val (key, member) = pair(element)
+
+        return Value.List(
+            given.mapIndexed { index, pair ->
+                inElement(index) {
+                    val keyValue = inMember(key.name) { decode(key.type, Json.Str(pair.name, pair.nameAt), depth + 2) }
+                    val value = inMember(member.name) { decode(member.type, pair.value, depth + 2) }
+
+                    Value.Map(linkedMapOf(key.name to keyValue, member.name to value))
+                }
+            },
+        )
+    }
+
+    /**
+     * A CHOICE with UNWRAPPED, from the value of one of its alternatives: the one written as the kind of JSON value it
+     * is, which is one only, but of an object, which may be several SEQUENCEs and SETs, each of which has a member the
+     * others do not (X.697 19.2.2, 19.2.3, 31.2): the one of which the object has all the members that must be there,
+     * and no other. A decoder told to be lenient takes one with other members too, as it would, if it is the only
+     * one. One that is none of them, of a type with an extension marker, is an alternative of a later version, which
+     * decodes to nothing.
+     */
+    private fun decodeUnwrapped(
+        members: Members,
+        kinds: IntArray,
+        json: Json,
+        depth: Int,
+    ): Value {
+        val kind =
+            when (json) {
+                is Json.Null -> JerKinds.NULL
+                is Json.Bool -> JerKinds.BOOLEAN
+                is Json.Str -> JerKinds.STRING
+                is Json.Array -> JerKinds.ARRAY
+                is Json.Object -> JerKinds.OBJECT
+                else -> JerKinds.NUMBER
+            }
+        val candidates = members.defined.filterIndexed { index, _ -> (kinds.getOrElse(index) { 0 } and kind) != 0 }
+        val chosen =
+            when (candidates.size) {
+                0 -> null
+                1 -> candidates[0]
+                else -> {
+                    val given = members(json).members
+
+                    fun fits(
+                        member: MemberInfo,
+                        strict: Boolean,
+                    ): Boolean {
+                        val inner = types.kind(member.type).let { (it as? Kind.Sequence)?.members ?: (it as? Kind.Set)?.members } ?: return false
+
+                        return inner.all.all { component -> component.optional || component.hasDefault || given.any { it.name == component.jerName } } &&
+                            (!strict || given.all { name -> inner.all.any { it.jerName == name.name } })
+                    }
+
+                    fun one(strict: Boolean): MemberInfo? = candidates.filter { fits(it, strict) }.singleOrNull()
+
+                    one(true) ?: if (types.lenient) one(false) else null
+                }
+            }
+
+        return when {
+            chosen != null -> Value.Choice(chosen.name, inMember(chosen.name) { decode(chosen.type, json, depth + 1) })
+            // An alternative of a later version (X.680 6, 7.2).
+            members.additions != null -> Value.Choice("", Value.Null)
+            kind == JerKinds.OBJECT && candidates.isNotEmpty() -> error("Expected the members of an alternative of the CHOICE.", json)
+            else -> error("Expected a JSON value that an alternative of the CHOICE is written as.", json)
+        }
+    }
+}
+
+/** What the item of an enumeration at `index`, of those defined, is written as: its name, or the text TEXT gives it (X.697 22.2). */
+private fun itemText(
+    kind: Kind.Enumerated,
+    jer: JerInstructions?,
+    index: Int,
+): String = jer?.text?.getOrNull(index) ?: kind.items[index].first
+
+private const val BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+/** Bytes in base64, with the alphabet of RFC 4648 4, and `=` to make the length a multiple of 4, in one line however long (X.697 25.2, RFC 2045 6.8). */
+internal fun base64Encode(bytes: ByteArray): String {
+    val out = StringBuilder((bytes.size + 2) / 3 * 4)
+
+    for (start in bytes.indices step 3) {
+        val length = minOf(3, bytes.size - start)
+        var word = 0
+
+        for (offset in 0 until 3) {
+            word = (word shl 8) or (if (offset < length) bytes[start + offset].toInt() and 0xff else 0)
+        }
+
+        for (index in 0 until 4) {
+            out.append(if (index <= length) BASE64[(word shr (18 - 6 * index)) and 63] else '=')
+        }
+    }
+
+    return out.toString()
+}
+
+/** The bytes of base64 as [base64Encode] writes it, and nothing else: no other character, as a line break, and the bits past the bytes 0. */
+internal fun base64Decode(text: String): ByteArray? {
+    if (text.length % 4 != 0) return null
+
+    val chunks = text.length / 4
+    val out = java.io.ByteArrayOutputStream(chunks * 3)
+
+    for (chunk in 0 until chunks) {
+        val start = chunk * 4
+        var padding = 0
+
+        while (padding < 4 && text[start + 3 - padding] == '=') padding += 1
+
+        if (padding > 2 || (padding > 0 && chunk != chunks - 1)) return null
+
+        var word = 0
+
+        for (index in start until start + 4 - padding) {
+            val value = BASE64.indexOf(text[index])
+
+            if (value < 0) return null
+
+            word = (word shl 6) or value
+        }
+
+        word = word shl (6 * padding)
+
+        val bytes = intArrayOf((word shr 16) and 0xff, (word shr 8) and 0xff, word and 0xff)
+        val count = 3 - padding
+
+        // The bits past the bytes are 0.
+        for (index in count until 3) {
+            if (bytes[index] != 0) return null
+        }
+
+        for (index in 0 until count) out.write(bytes[index])
+    }
+
+    return out.toByteArray()
 }

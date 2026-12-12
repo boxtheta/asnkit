@@ -66,7 +66,8 @@ internal val KINDS: List<KindOfNode> =
             42,
             "Module",
             "name, tags = null, extensibility_implied = false, imports = [], types = [], values = [], " +
-                "objects = [], object_classes = [], object_sets = [], location = null, pragmas = null",
+                "objects = [], object_classes = [], object_sets = [], location = null, pragmas = null, " +
+                "encoding_default = null, encoding_control = null",
         ),
         KindOfNode(43, "Import", "module, symbols"),
         KindOfNode(44, "ValueAssignment", "name, type, value, location = null, pragmas = null"),
@@ -93,6 +94,10 @@ internal val KINDS: List<KindOfNode> =
         KindOfNode(65, "ContentsConstraint", "type = null, encoded_by = null"),
         KindOfNode(66, "UserDefinedConstraint", ""),
         KindOfNode(67, "UnsupportedConstraint", ""),
+        KindOfNode(68, "JerInstructions", "unwrapped = null, object = false, array = false, base64 = false, name = null, text = null"),
+        KindOfNode(69, "JerInstruction", "instruction, negated = false, name = null, keyword = null, changes = null, location = null"),
+        KindOfNode(70, "JerTextChange", "identifier = null, text = null, keyword = null"),
+        KindOfNode(71, "JerTargetedInstruction", "instruction, targets = [], imports_from = []"),
     )
 
 /** The number of the kind with this name. */

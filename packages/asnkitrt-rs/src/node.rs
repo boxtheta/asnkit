@@ -24,6 +24,7 @@ const EXTENSION_MARKER: u8 = number("ExtensionMarker");
 const EXTENSION_ADDITION_GROUP: u8 = number("ExtensionAdditionGroup");
 const BUILTIN_TYPE: u8 = number("BuiltinType");
 const REFERENCED_TYPE: u8 = number("ReferencedType");
+const JER_INSTRUCTIONS: u8 = number("JerInstructions");
 const INTEGER_TYPE: u8 = number("IntegerType");
 const BIT_STRING_TYPE: u8 = number("BitStringType");
 const ENUMERATED_TYPE: u8 = number("EnumeratedType");
@@ -737,6 +738,66 @@ pub struct Type {
     /// and ranges, an `UnsupportedValue` if they may be more than it has,
     /// and an extension marker (version 2.2).
     pub real_values: Option<Vec<Element>>,
+    /// The final JER encoding instructions of the type (version 3.0).
+    pub jer: Option<Box<Jer>>,
+}
+
+/// The final JER encoding instructions of a type (X.697 13), as the
+/// compiler works them out (version 3.0). A reference without them has
+/// those of the type it refers to, but NAME.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Jer {
+    /// UNWRAPPED: the kinds of JSON values each alternative is written
+    /// as, in the order they are defined in, as bits: 1 null, 2 a boolean,
+    /// 4 a number, 8 a string, 16 an array and 32 an object.
+    pub unwrapped: Option<Vec<u8>>,
+    pub object: bool,
+    pub array: bool,
+    pub base64: bool,
+    /// NAME: the name of the member of which this is the type.
+    pub name: Option<String>,
+    /// TEXT: what each item of the enumeration is written as, in the
+    /// order they are defined in.
+    pub text: Option<Vec<String>>,
+}
+
+fn read_jer(item: &Cbor) -> Result<Jer> {
+    let node = Node::of(item)?;
+
+    if node.kind != JER_INSTRUCTIONS {
+        return bad("Expected JER encoding instructions.");
+    }
+
+    Ok(Jer {
+        unwrapped: node
+            .get(0)
+            .map(|item| {
+                list(item)?
+                    .iter()
+                    .map(|kind| match kind {
+                        Cbor::Int(kind) if (0..64).contains(kind) => Ok(*kind as u8),
+                        _ => bad("Expected the kinds of an alternative."),
+                    })
+                    .collect()
+            })
+            .transpose()?,
+        object: node.boolean(1, false)?,
+        array: node.boolean(2, false)?,
+        base64: node.boolean(3, false)?,
+        name: node.optional_text(4)?,
+        text: node
+            .get(5)
+            .map(|item| {
+                list(item)?
+                    .iter()
+                    .map(|text| match text {
+                        Cbor::Text(text) => Ok(text.clone()),
+                        _ => bad("Expected a text string."),
+                    })
+                    .collect()
+            })
+            .transpose()?,
+    })
 }
 
 fn read_type(item: &Cbor) -> Result<Type> {
@@ -819,6 +880,12 @@ fn read_type(item: &Cbor) -> Result<Type> {
         module_name: node.optional_text(first + 9)?,
         single_values: read_elements(node.get(first + 11))?,
         real_values: read_elements(node.get(first + 12))?,
+        // `encoding_prefixes` is never in a compiled specification.
+        jer: node
+            .get(first + 14)
+            .map(read_jer)
+            .transpose()?
+            .map(Box::new),
     })
 }
 

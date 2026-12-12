@@ -24,9 +24,16 @@ const TAG_POSITIVE_BIGNUM: u64 = 2;
 const TAG_NEGATIVE_BIGNUM: u64 = 3;
 
 /// The version of an `.asni` file, of its header and its nodes. A file is
-/// written with the lowest minor version that has all its nodes hold (see
-/// `minor_version()`).
+/// written with the lowest version that has all its nodes hold (see
+/// `version()`): of major version 2, of the lowest minor version that
+/// does, if no type has JER encoding instructions, and else 3.0.
 const ASNI_VERSION: (u8, u8) = (2, 2);
+/// The version of an `.asni` file of which a type has JER encoding
+/// instructions, in the field `jer`, which a reader of version 2 would
+/// not see, and so decode JER of other JSON than written.
+const ASNI_JER_VERSION: (u8, u8) = (3, 0);
+/// The field of the types that version 3.0 added.
+const JER: &str = "jer";
 
 /// The kind of a `NamedValue`, of which the third field, `type`, is that of
 /// version 2.1.
@@ -36,8 +43,11 @@ const NAMED_VALUE: u64 = 29;
 const SINGLE_VALUES: &str = "single_values";
 /// The field of the types that version 2.2 added too.
 const REAL_VALUES: &str = "real_values";
-/// The version of an `.asnst` file, of its map and its nodes.
+/// The version of an `.asnst` file, of its map and its nodes, the lowest
+/// one that has all the tree holds: 1.3 has the JER encoding instructions
+/// (`asnst_version()`).
 const ASNST_VERSION: (u8, u8) = (1, 2);
+const ASNST_JER_VERSION: (u8, u8) = (1, 3);
 /// Where the metadata of an `.asni` file begins: after the magic, the
 /// version and the CRC-32.
 const ASNI_HEADER_SIZE: usize = 10;
@@ -223,8 +233,10 @@ fn encode_metadata(metadata: &Metadata, out: &mut Vec<u8>) {
 /// The contents of an `.asni` file.
 pub fn write_asni(metadata: &Metadata, nodes: &Json) -> Vec<u8> {
     let mut out = b"ASNI".to_vec();
-    out.push(ASNI_VERSION.0);
-    out.push(minor_version(nodes));
+    let (major, minor) = version(nodes);
+
+    out.push(major);
+    out.push(minor);
     // The CRC-32, once the rest is written.
     out.extend_from_slice(&[0; 4]);
     encode_metadata(metadata, &mut out);
@@ -234,6 +246,70 @@ pub fn write_asni(metadata: &Metadata, nodes: &Json) -> Vec<u8> {
     out[6..ASNI_HEADER_SIZE].copy_from_slice(&crc.to_be_bytes());
 
     out
+}
+
+/// The lowest version that has all that nodes in the compact form hold:
+/// 3.0 if a type has `jer`, and else 2 and the minor version of
+/// `minor_version()`.
+fn version(nodes: &Json) -> (u8, u8) {
+    if has_field(nodes, &crate::compact::places_of_field(JER)) {
+        return ASNI_JER_VERSION;
+    }
+
+    (ASNI_VERSION.0, minor_version(nodes))
+}
+
+/// Whether a node of nodes in the compact form has a field, which is at
+/// the places given, by kind.
+fn has_field(nodes: &Json, places: &std::collections::HashMap<u64, usize>) -> bool {
+    let mut pending = vec![nodes];
+
+    while let Some(node) = pending.pop() {
+        if let Json::Array(items) = node {
+            let kind = items
+                .first()
+                .and_then(Json::as_u64)
+                .filter(|kind| *kind != 0);
+
+            if let Some(kind) = kind
+                && places
+                    .get(&kind)
+                    .is_some_and(|at| items.get(*at).is_some_and(|field| !field.is_null()))
+            {
+                return true;
+            }
+
+            pending.extend(items);
+        } else if let Json::Object(map) = node {
+            pending.extend(map.values());
+        }
+    }
+
+    false
+}
+
+/// The version of an `.asnst` file of a tree in the readable form: 1.3
+/// if a type has `encoding_prefixes` or a module `encoding_default` or
+/// `encoding_control`, and else 1.2.
+fn asnst_version(tree: &Json) -> (u8, u8) {
+    const FIELDS: [&str; 3] = ["encoding_prefixes", "encoding_default", "encoding_control"];
+    let mut pending = vec![tree];
+
+    while let Some(node) = pending.pop() {
+        match node {
+            Json::Array(items) => pending.extend(items),
+            Json::Object(map) => {
+                if FIELDS.iter().any(|field| map.contains_key(*field)) {
+                    return ASNST_JER_VERSION;
+                }
+
+                pending.extend(map.values());
+            }
+            _ => {}
+        }
+    }
+
+    ASNST_VERSION
 }
 
 /// The lowest minor version that has all that nodes in the compact form
@@ -285,8 +361,11 @@ pub fn write_asnst(metadata: &Metadata, tree: &Json) -> Vec<u8> {
     encode_text("asnst", &mut out);
     encode_text("version", &mut out);
     encode_head(MAJOR_ARRAY, 2, &mut out);
-    encode_head(MAJOR_UNSIGNED, u64::from(ASNST_VERSION.0), &mut out);
-    encode_head(MAJOR_UNSIGNED, u64::from(ASNST_VERSION.1), &mut out);
+
+    let (major, minor) = asnst_version(tree);
+
+    encode_head(MAJOR_UNSIGNED, u64::from(major), &mut out);
+    encode_head(MAJOR_UNSIGNED, u64::from(minor), &mut out);
     encode_text("metadata", &mut out);
     encode_metadata(metadata, &mut out);
     encode_text("tree", &mut out);

@@ -10,9 +10,10 @@ runtime loads, also on small devices, so it is:
 - The four bytes ``ASNI``.
 
 - One byte with the major and one with the minor version of the
-  file. A reader accepts any minor version of the major version it
-  knows, ignoring the fields of nodes it does not know of in a later
-  one.
+  file. A reader accepts any minor version of the major versions it
+  knows, 2 and 3, ignoring the fields of nodes it does not know of in a
+  later one. Version 3.0 is 2.2 with the JER encoding instructions of
+  the types, which a reader of version 2 would not see.
 
 - Four bytes of the CRC-32 of the rest of the file, the most
   significant first, as :func:`zlib.crc32` computes it, which tells a
@@ -58,11 +59,26 @@ FORMAT_ASNST = "asnst"
 
 # The version of an .asni file, of its header and its nodes, as (major,
 # minor). That of an .asnst file is SCHEMA_VERSION. A file is written with
-# the lowest minor version that has all its nodes hold: 2 if a type or a
+# the lowest version that has all its nodes hold: 3.0 if a type has JER
+# encoding instructions, in jer, which a reader of version 2 would not
+# see, and so decode JER of other JSON than written. Else of major
+# version 2, of the lowest minor version that does: 2 if a type or a
 # constraint in WITH COMPONENT(S) has single values, or a type has the
 # values of a REAL, 1 if a NamedValue has a type, which 2.0 does not
 # have, and 0 otherwise.
 ASNI_VERSION = (2, 2)
+ASNI_JER_VERSION = (3, 0)
+
+# The major versions of an .asni file that are read: 3 is 2.2 with the
+# JER encoding instructions of the types.
+ASNI_MAJOR_VERSIONS = (2, 3)
+
+# The version of an .asnst file of which a type has encoding_prefixes or
+# a module encoding_default or encoding_control, and that of one with
+# none of them.
+ASNST_VERSION = (1, 2)
+ASNST_JER_VERSION = SCHEMA_VERSION
+_ASNST_JER_FIELDS = ("encoding_prefixes", "encoding_default", "encoding_control")
 
 # The kind of a NamedValue, of which the third field, type, is that of
 # version 2.1.
@@ -78,6 +94,14 @@ _VERSION_2_2 = {
     )
     for name, fields in COMPACT_FIELD_NAMES.items()
     if "single_values" in fields
+}
+
+# Where jer, of version 3.0, is in each kind of node that has it, counted
+# from 1 past the number of the kind.
+_VERSION_3_0 = {
+    KIND_NUMBERS[name]: fields.index("jer") + 1
+    for name, fields in COMPACT_FIELD_NAMES.items()
+    if "jer" in fields
 }
 
 # The magic, the version and the CRC-32 of the rest of the file.
@@ -183,11 +207,60 @@ def _write_asni(metadata: Metadata | None, nodes: Any) -> bytes:
         metadata = Metadata()
 
     rest = cbor.dumps(_metadata_to_primitive(metadata)) + cbor.dumps(nodes)
-    version = (ASNI_VERSION[0], _minor_version(nodes))
+    version = _version(nodes)
 
     return b"".join(
         [MAGIC_ASNI, bytes(version), zlib.crc32(rest).to_bytes(4, "big"), rest]
     )
+
+
+def _version(nodes: Any) -> Tuple[int, int]:
+    """The lowest version that has all nodes in the compact form hold:
+    3.0 if a type has jer, and else 2 and the minor version of
+    :func:`_minor_version()`.
+
+    """
+
+    pending = [nodes]
+
+    while pending:
+        node = pending.pop()
+
+        if isinstance(node, (list, tuple)):
+            kind = node[0] if node and not isinstance(node[0], bool) else None
+            place = _VERSION_3_0.get(kind) if isinstance(kind, int) else None
+
+            if place is not None and len(node) > place and node[place] is not None:
+                return ASNI_JER_VERSION
+
+            pending.extend(node)
+        elif isinstance(node, dict):
+            pending.extend(node.values())
+
+    return (ASNI_VERSION[0], _minor_version(nodes))
+
+
+def _asnst_version(tree: Any) -> Tuple[int, int]:
+    """The version of an .asnst file of a tree in the readable form: 1.3
+    if a type has encoding_prefixes or a module encoding_default or
+    encoding_control, and else 1.2.
+
+    """
+
+    pending = [tree]
+
+    while pending:
+        node = pending.pop()
+
+        if isinstance(node, list):
+            pending.extend(node)
+        elif isinstance(node, dict):
+            if any(field in node for field in _ASNST_JER_FIELDS):
+                return ASNST_JER_VERSION
+
+            pending.extend(node.values())
+
+    return ASNST_VERSION
 
 
 def _minor_version(nodes: Any) -> int:
@@ -219,11 +292,13 @@ def _minor_version(nodes: Any) -> int:
     return minor
 
 
-def _check_version(version: Tuple[int, int], expected: Tuple[int, int]) -> None:
-    if version[0] != expected[0]:
+def _check_version(version: Tuple[int, int], majors: Tuple[int, ...]) -> None:
+    if version[0] not in majors:
         raise ConvertError(
-            "Unsupported version {}.{}, expected {}.x.".format(
-                version[0], version[1], expected[0]
+            "Unsupported version {}.{}, expected {}.".format(
+                version[0],
+                version[1],
+                " or ".join("{}.x".format(major) for major in majors),
             )
         )
 
@@ -237,7 +312,7 @@ def _check_prefix(data: bytes) -> None:
     if len(data) < HEADER_SIZE:
         raise ConvertError("Expected an .asni or .asnst file.")
 
-    _check_version((data[4], data[5]), ASNI_VERSION)
+    _check_version((data[4], data[5]), ASNI_MAJOR_VERSIONS)
 
     if zlib.crc32(data[HEADER_SIZE:]) != int.from_bytes(data[6:HEADER_SIZE], "big"):
         raise ConvertError(
@@ -278,7 +353,7 @@ def _read_asnst(data: bytes) -> Tuple[Header, Any]:
     ):
         raise ConvertError("Expected the version of an .asnst file as two numbers.")
 
-    _check_version((version[0], version[1]), SCHEMA_VERSION)
+    _check_version((version[0], version[1]), (SCHEMA_VERSION[0],))
 
     return (
         Header(
@@ -343,12 +418,14 @@ def to_asnst(tree: SyntaxTree, metadata: Metadata | None = None) -> bytes:
     if metadata is None:
         metadata = Metadata()
 
+    primitive = to_primitive(tree)
+
     return cbor.dumps(
         {
             "format": FORMAT_ASNST,
-            "version": list(SCHEMA_VERSION),
+            "version": list(_asnst_version(primitive)),
             "metadata": _metadata_to_primitive(metadata),
-            "tree": to_primitive(tree),
+            "tree": primitive,
         }
     )
 

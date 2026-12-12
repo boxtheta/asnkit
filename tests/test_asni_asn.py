@@ -22,6 +22,7 @@ from typing import Any
 import asnkitrt
 from asnkitrt import syntax
 from asnkitrt.runtime import CodecType
+from asnkitrt.syntax import cbor
 
 GOLDEN = os.path.join("packages", "asnkit-compiler", "tests", "golden", "cases")
 
@@ -167,6 +168,9 @@ def read_kinds() -> dict[int, tuple[str, list[str]]]:
                     "module_name",
                     "constraints",
                     "single_values",
+                    "real_values",
+                    "encoding_prefixes",
+                    "jer",
                 ]
             elif field == "*constraint fields*":
                 fields += list(CONSTRAINT_FIELDS)
@@ -294,9 +298,19 @@ def convert_node(node: list[Any]) -> dict[str, Any]:
     values = {}
 
     for name, item in zip(fields, node[1:]):
-        if name in ("parameters", "actual_parameters", "constraints"):
+        if name in (
+            "parameters",
+            "actual_parameters",
+            "constraints",
+            "encoding_prefixes",
+        ):
             assert item is None
 
+            continue
+
+        # Not in examples/asni.asn, which describes the nodes of version
+        # 2: the JER encoding instructions of version 3.0 are left out.
+        if name in ("real_values", "jer"):
             continue
 
         if item is None:
@@ -359,6 +373,22 @@ def load_asni_asn(codec: CodecType) -> asnkitrt.Specification:
     return asnkitrt.load(syntax.from_compact(case["compile"]["nodes"]), codec)
 
 
+def asni_nodes(filename: str) -> Any:
+    """The nodes of an .asni file, in the compact form."""
+
+    with open(filename, "rb") as fin:
+        data = fin.read()
+
+    _, offset = cbor.loads_first(data, 10)
+
+    return cbor.loads_first(data, offset)[0]
+
+
+# Compiled specifications that are not those of golden cases, as those of
+# version 3.0, of which the JER encoding instructions are left out.
+FILES = ["tests/files/jer_instructions.asni"]
+
+
 class AsniAsnTest(unittest.TestCase):
     def check(self, codec: CodecType) -> None:
         asni = load_asni_asn(codec)
@@ -366,7 +396,12 @@ class AsniAsnTest(unittest.TestCase):
 
         self.assertGreater(len(cases), 60)
 
-        for case_id, case in cases:
+        files = [
+            (filename, {"compile": {"nodes": asni_nodes(filename)}})
+            for filename in FILES
+        ]
+
+        for case_id, case in cases + files:
             nodes = case["compile"]["nodes"]
             value = (  # The top node is a CompiledSpecification.
                 convert_node(nodes)

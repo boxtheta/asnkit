@@ -29,6 +29,9 @@ pub mod any_defined_by;
 #[path = "checks.rs"]
 mod checks;
 
+#[path = "jer.rs"]
+mod jer;
+
 #[path = "defaults.rs"]
 mod defaults;
 pub(crate) use checks::cycles;
@@ -2037,6 +2040,22 @@ fn update(type_: &mut Type, actual: &Type) {
         all.extend(to.constraints.take().unwrap_or_default());
         to.constraints = Some(all);
     }
+
+    // So are the JER encoding instructions, of which those of what takes
+    // the place of the type are those a reference would have of it, with
+    // no NAME (X.697 9.9, 13.1.2).
+    if !from.jer_assigned().is_empty() {
+        let mut all: Vec<_> = from
+            .jer_assigned()
+            .iter()
+            .filter(|instruction| instruction.category != crate::ast::JerCategory::Name)
+            .cloned()
+            .collect();
+        let encoding = to.encoding_mut();
+
+        all.append(&mut encoding.assigned);
+        encoding.assigned = all;
+    }
 }
 
 fn dummy_to_actual_parameter(parameter: &Value, dummy: &str, actual: &Value) -> Value {
@@ -3165,6 +3184,7 @@ impl Compiler {
     pub fn resolve_checking(&mut self, check: &mut Instances) -> CompileResult<()> {
         self.drop_object_fields()?;
         self.check_definitions()?;
+        self.assign_jer_instructions()?;
 
         // Whether a type is given actual parameters, of which what it is
         // with them is checked, or takes COMPONENTS OF one.
@@ -3244,6 +3264,7 @@ impl Compiler {
         }
 
         self.resolve_all()?;
+        self.finish_jer_instructions()?;
         self.check_constraints()?;
         self.check_finite()
     }

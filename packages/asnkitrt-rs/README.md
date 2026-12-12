@@ -5,8 +5,10 @@ The asnkit runtime for Rust. It loads the `.asni` files produced by
 parser, needs `alloc` but not `std`, and builds for embedded targets.
 
 The codecs are BER, DER, OER, PER and UPER, plus JER (feature `jer`),
-XER (feature `xer`) and GSER (feature `gser`). It can also check values
-against their constraints. GSER decoding accepts bare values and the value
+XER (feature `xer`) and GSER (feature `gser`). JER applies the JER
+encoding instructions of the specification (X.697: `UNWRAPPED`,
+`OBJECT`, `ARRAY`, `NAME`, `TEXT` and `BASE64`), of `.asni` 3.0. It can
+also check values against their constraints. GSER decoding accepts bare values and the value
 assignments produced by the encoder. It supports the generic value forms;
 LDAP variant encodings and symbolic object identifier descriptors are not
 supported. Unknown SEQUENCE and SET members are rejected.
@@ -161,8 +163,8 @@ inner type constraint with one is checked.
 
 The decoders of JER and XER refuse a `data-value-descriptor` of a
 `CHARACTER STRING`. The decoder of JER does not read the `base10Value`
-of a `REAL` that X.697 23.4 allows with an encoding instruction, which
-the runtimes do not have, and reads JSON integers of up to 4300 digits.
+object of a `REAL` (X.697 23.4), which no runtime writes, as it holds a
+`REAL` as a float, and reads JSON integers of up to 4300 digits.
 
 Other known limits, each of which a decoder takes in and none of which
 makes a wrong value of one that is right:

@@ -2,11 +2,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Encoding instructions (X.680 31.3, 13.5 and 54), as those of JER
-//! (X.697) and of XER (X.693), are not supported: each of the ways they
-//! are written is an error that tells so, and where it is, and not a
-//! syntax error. A tag, which may be written with the encoding reference
-//! TAG (X.680 31.2.2), is read as it was.
+//! Encoding instructions (X.680 31.3, 13.5 and 54). Those of JER (X.697)
+//! are read, checked and compiled: see `jer_instructions.rs`. Those of
+//! any other encoding reference, as XER (X.693), are not supported: each
+//! of the ways they are written is an error that tells so, and where it
+//! is, and not a syntax error. A tag, which may be written with the
+//! encoding reference TAG (X.680 31.2.2), is read as it was.
 
 use asnkit_compiler::{Input, compile, parse};
 use serde_json::Value;
@@ -22,8 +23,8 @@ fn error_of(text: &str) -> String {
 fn prefix_error(reference: &str, line: usize, column: usize) -> String {
     format!(
         "The encoding prefix '[{reference}: ...]' gives an encoding instruction of {reference}, \
-         and encoding instructions are not supported (X.680 31.3), at line {line}, column \
-         {column}."
+         and encoding instructions of {reference} are not supported (X.680 31.3), at line \
+         {line}, column {column}."
     )
 }
 
@@ -31,11 +32,11 @@ fn prefix_error(reference: &str, line: usize, column: usize) -> String {
 fn an_encoding_prefix_of_an_assignment_is_an_error() {
     let message = error_of(
         "Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n\
-         Value ::= [JER:UNWRAPPED] CHOICE { number REAL, string UTF8String }\n\
+         Value ::= [XER:UNTAGGED] CHOICE { number REAL, string UTF8String }\n\
          END\n",
     );
 
-    assert_eq!(message, prefix_error("JER", 2, 12));
+    assert_eq!(message, prefix_error("XER", 2, 12));
 }
 
 #[test]
@@ -94,7 +95,7 @@ fn an_encoding_prefix_of_any_reference_is_an_error() {
 
 #[test]
 fn a_default_encoding_reference_is_an_error() {
-    for reference in ["JER", "XER", "PER"] {
+    for reference in ["XER", "PER"] {
         let message = error_of(&format!(
             "Foo DEFINITIONS\n  {reference} INSTRUCTIONS AUTOMATIC TAGS ::= BEGIN\n\
              A ::= INTEGER\n\
@@ -105,8 +106,8 @@ fn a_default_encoding_reference_is_an_error() {
             message,
             format!(
                 "Module 'Foo' has the default encoding reference '{reference} INSTRUCTIONS', of \
-                 encoding instructions of {reference}, and encoding instructions are not \
-                 supported (X.680 13.5), at line 2, column 3."
+                 encoding instructions of {reference}, and encoding instructions of {reference} \
+                 are not supported (X.680 13.5), at line 2, column 3."
             )
         );
     }
@@ -136,21 +137,26 @@ fn an_encoding_control_section_is_an_error() {
     assert_eq!(
         message,
         "The encoding control section 'ENCODING-CONTROL XER' assigns encoding instructions of \
-         XER, and encoding instructions are not supported (X.680 54), at line 3, column 1."
+         XER, and encoding instructions of XER are not supported (X.680 54), at line 3, column \
+         1."
     );
 
-    // One with no assignment before it, and one of JER after one of XER.
+    // One of XER after one of JER.
     let message = error_of(
         "Foo DEFINITIONS ::= BEGIN\n\
+         A ::= CHOICE { a INTEGER }\n\
          ENCODING-CONTROL JER\n\
-         \x20 UNWRAPPED Value\n\
+         \x20 [UNWRAPPED] CHOICE\n\
+         ENCODING-CONTROL XER\n\
+         \x20 GLOBAL-DEFAULTS MODIFIED-ENCODINGS\n\
          END\n",
     );
 
     assert_eq!(
         message,
-        "The encoding control section 'ENCODING-CONTROL JER' assigns encoding instructions of \
-         JER, and encoding instructions are not supported (X.680 54), at line 2, column 1."
+        "The encoding control section 'ENCODING-CONTROL XER' assigns encoding instructions of \
+         XER, and encoding instructions of XER are not supported (X.680 54), at line 5, column \
+         1."
     );
 }
 
@@ -276,6 +282,8 @@ fn a_tag_with_the_encoding_reference_tag_is_the_same_tag() {
 
 #[test]
 fn a_syntax_error_in_a_tag_is_told_as_before() {
+    // An instruction is not a tag in a module of which the default
+    // encoding reference is TAG.
     let message = error_of("Foo DEFINITIONS ::= BEGIN\nA ::= [UNWRAPPED] INTEGER\nEND\n");
 
     assert_eq!(
