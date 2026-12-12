@@ -1578,7 +1578,7 @@ as `L[1]`.
 
 The JER encoding instructions of X.697 are read and applied, and those
 of no other encoding reference (see
-[Known limitations](../README.md#known-limitations)). The compiler
+[Known limitations](https://github.com/boxtheta/asnkit#known-limitations)). The compiler
 reads them as X.697 9 to 13 tell, in a syntax tree as they are written:
 
 - In a prefix of a type, as `[JER:UNWRAPPED]`, or as `[UNWRAPPED]` in a
