@@ -1353,19 +1353,19 @@ class JerInstructionsTest(unittest.TestCase):
         def number(value):
             return ("number", value)
 
-        # A number decoded is a float, as a REAL is, and written with a
-        # fraction then.
-        for value, encoded, reencoded in [
-            (("null", None), b"null", None),
-            (("boolean", False), b"false", None),
-            (number(1.5), b"1.5", None),
-            (number(-2), b"-2", b"-2.0"),
-            (("string", "a\u00e9"), b'"a\\u00e9"', None),
-            (("array", []), b"[]", None),
-            (("object", []), b"{}", None),
+        # A number is given as a float, as a REAL is, and is written with
+        # a fraction: the runtime for the web, which the vectors recorded
+        # of this test are held to, has no integer that is not a float.
+        for value, encoded in [
+            (("null", None), b"null"),
+            (("boolean", False), b"false"),
+            (number(1.5), b"1.5"),
+            (number(-2.0), b"-2.0"),
+            (("string", "a\u00e9"), b'"a\\u00e9"'),
+            (("array", []), b"[]"),
+            (("object", []), b"{}"),
             (
-                ("array", [number(1), ("string", "x"), ("null", None)]),
-                b'[1,"x",null]',
+                ("array", [number(1.0), ("string", "x"), ("null", None)]),
                 b'[1.0,"x",null]',
             ),
             (
@@ -1383,16 +1383,18 @@ class JerInstructionsTest(unittest.TestCase):
                     ],
                 ),
                 b'{"a":true,"b":{"c":[0.25]}}',
-                None,
             ),
         ]:
             with self.subTest(value=value):
                 self.assertEqual(spec.encode("JsonValue", value), encoded)
+                self.assertEqual(spec.decode("JsonValue", encoded), value)
 
-                decoded = spec.decode("JsonValue", encoded)
-                self.assertEqual(
-                    spec.encode("JsonValue", decoded), reencoded or encoded
-                )
+        # A number with no fraction is decoded as a float too.
+        self.assertEqual(spec.decode("JsonValue", b"-2"), number(-2.0))
+        self.assertEqual(
+            spec.decode("JsonValue", b'[1,"x",null]'),
+            ("array", [number(1.0), ("string", "x"), ("null", None)]),
+        )
 
         self.assertEqual(
             spec.decode("JsonValue", b'{"k":[true,{"n":null}]}'),
