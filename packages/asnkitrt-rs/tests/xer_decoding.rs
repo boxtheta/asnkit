@@ -69,7 +69,8 @@ fn what_is_xer_is_decoded() {
     }
 }
 
-/// Each error tells where it is and what is wrong.
+/// Each error tells where it is, in the value and in the data, and what
+/// is wrong.
 #[test]
 fn what_is_not_xer_is_an_error_where_it_is() {
     for case in cases()["errors"].as_array().unwrap() {
@@ -77,7 +78,7 @@ fn what_is_not_xer_is_an_error_where_it_is() {
         let type_ = case["type"].as_str().unwrap();
         let xer = case["xer"].as_str().unwrap();
         let error = spec.decode(type_, xer.as_bytes()).unwrap_err();
-        let Error::Decode(what, _, found) = &error else {
+        let Error::Decode(what, offset, found) = &error else {
             panic!("{case}: {error:?}");
         };
 
@@ -88,6 +89,7 @@ fn what_is_not_xer_is_an_error_where_it_is() {
         );
 
         assert_eq!(*what, case["message"].as_str().unwrap(), "{case}");
+        assert_eq!(Some(*offset as u64), case["offset"].as_u64(), "{case}");
     }
 }
 

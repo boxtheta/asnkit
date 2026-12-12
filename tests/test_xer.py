@@ -1205,7 +1205,10 @@ class XerDecodingTest(unittest.TestCase):
                     )
 
     def test_errors(self):
-        """Each error tells where it is and what is wrong."""
+        """Each error tells where it is, in the value and in the data, and
+        what is wrong.
+
+        """
 
         specs = {False: load_xer_decoding(), True: load_xer_decoding(lenient=True)}
 
@@ -1218,6 +1221,10 @@ class XerDecodingTest(unittest.TestCase):
 
                 self.assertEqual(cm.exception.location_str, case["location"])
                 self.assertEqual(cm.exception.message, case["message"])
+                self.assertEqual(cm.exception.offset, case["offset"])
+                self.assertEqual(
+                    str(cm.exception), case["location"] + ": " + case["message"]
+                )
 
     def test_messages_of_reals(self):
         spec = load_xer_decoding()
@@ -1275,6 +1282,231 @@ class XerDecodingTest(unittest.TestCase):
             spec.encode("M", {"a": 1, "b": 2, "c": 3}),
             b"<M><a>1</a><b>2</b><c>3</c></M>",
         )
+
+
+# What the decoder of XER tells of what is not XML, as the runtimes for Rust
+# and the JVM tell it.
+ENDS = "The XML ends before the document element is closed."
+END_TAG = "The XML has an end tag that does not match its start tag."
+TAG = "The XML has a tag that is not well formed."
+REFERENCE = "The XML has a reference that is not to a character."
+CHARACTER = "The XML has a character that XML does not allow."
+OUTSIDE = "The XML has something other than white-space outside the document element."
+DECLARED_AGAIN = "The XML has an XML declaration that is not at its start."
+MARKUP = "The XML has markup that is not well formed."
+
+
+class XerOffsetsTest(unittest.TestCase):
+    """The offset of an error, in bytes of the UTF-8 of the data, as the
+    runtimes for Rust and the JVM have it.
+
+    """
+
+    def decode_error(self, spec, name, data):
+        with self.assertRaises(asnkitrt.DecodeError) as cm:
+            spec.decode(name, data)
+
+        return cm.exception
+
+    def test_the_examples_of_the_issue(self):
+        spec = load_xer_decoding()
+        error = self.decode_error(spec, "S", b"<S><a>1</a><zzz>2</zzz></S>")
+
+        self.assertEqual(error.offset, 11)
+        self.assertEqual(str(error), "S.zzz: The type has no member of this name.")
+
+        error = self.decode_error(spec, "S", b"<S><a>1</a")
+
+        self.assertEqual(error.offset, 10)
+        self.assertEqual(
+            str(error), "S: The XML ends before the document element is closed."
+        )
+
+    def test_an_offset_is_in_bytes(self):
+        text = '<?xml version="1.0" encoding="UTF-8"?>\n<ST><s>\u00e9\U0001f600</s><zzz/></ST>'
+        data = text.encode("utf-8")
+
+        for given in [data, bytearray(data)]:
+            with self.subTest(given=type(given)):
+                error = self.decode_error(load_xer_decoding(), "ST", given)
+
+                self.assertEqual(
+                    str(error), "ST.zzz: The type has no member of this name."
+                )
+                self.assertEqual(error.offset, data.index(b"<zzz/>"))
+                self.assertNotEqual(error.offset, text.index("<zzz/>"))
+
+        # After a byte order mark, which a lenient decoder takes.
+        data = "\ufeff<ST><s>\u00e9</s><s/></ST>".encode("utf-8")
+        error = self.decode_error(load_xer_decoding(lenient=True), "ST", data)
+
+        self.assertEqual(str(error), "ST.s: The member is given more than once.")
+        self.assertEqual(error.offset, data.index(b"<s/>"))
+        self.assertEqual(error.offset, 16)
+
+    def test_data_that_is_not_utf8(self):
+        spec = load_xer_decoding()
+
+        for data, offset in [
+            (b"<S><a>\xff</a></S>", 6),
+            (b"<S><a>\xc3</a></S>", 6),
+            (b"<S>\xc3\xa9<a>\xed\xa0\x80</a></S>", 8),
+            (b"<S><a>\xe2\x82", 6),
+        ]:
+            with self.subTest(data=data):
+                error = self.decode_error(spec, "S", data)
+
+                self.assertEqual(str(error), "S: Expected UTF-8.")
+                self.assertEqual(error.offset, offset)
+
+    def test_an_error_late_in_large_data(self):
+        spec = load_xer_decoding()
+        items = "<INTEGER>1</INTEGER>" * 10000
+        data = "<L>{}<INTEGER>x</INTEGER></L>".format(items).encode("utf-8")
+        error = self.decode_error(spec, "L", data)
+
+        self.assertEqual(str(error), "L[10000]: Expected an integer.")
+        self.assertEqual(error.offset, data.index(b"<INTEGER>x"))
+
+        error = self.decode_error(spec, "L", data[:-4])
+
+        self.assertEqual(str(error), "L: " + ENDS)
+        self.assertEqual(error.offset, len(data) - 4)
+
+    def test_lenient_decoding(self):
+        spec = load_xer_decoding(lenient=True)
+
+        self.assertEqual(spec.decode("S", b"<S><a>1</a><zzz>2</zzz></S>"), {"a": 1})
+
+        error = self.decode_error(spec, "S", b"<S><!-- c --><zzz/><x:a>1.5</x:a></S>")
+
+        self.assertEqual(str(error), "S.a: Expected an integer.")
+        self.assertEqual(error.offset, 19)
+
+    def test_what_xer_does_not_have(self):
+        """What XER does not have is an error where it begins."""
+
+        spec = load_xer_decoding()
+
+        for data, message, offset in [
+            (b"<S><a>1</a><!-- c --></S>", "XER has no comments.", 11),
+            (b"<S><a>1</a><?pi x?></S>", "XER has no processing instructions.", 11),
+            (b"<S><a x='1'>1</a></S>", "XER has no attributes.", 3),
+            (b"<S><x:a>1</x:a></S>", "XER has no namespaces.", 3),
+            (
+                b"<!DOCTYPE S [<!ENTITY e 'x'>]><S><a>1</a></S>",
+                "A document type declaration is not supported.",
+                0,
+            ),
+            (
+                b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE S><S/>',
+                "A document type declaration is not supported.",
+                39,
+            ),
+        ]:
+            with self.subTest(data=data):
+                error = self.decode_error(spec, "S", data)
+
+                self.assertEqual(error.message, message)
+                self.assertEqual(error.offset, offset)
+
+        error = self.decode_error(
+            load_xer_decoding(lenient=True),
+            "S",
+            b"\xef\xbb\xbf<?xml version='1.1'?><S/>",
+        )
+
+        self.assertEqual(str(error), "S: The document is not of XML 1.0.")
+        self.assertEqual(error.offset, 3)
+
+    def test_what_is_not_xml_is_told_where_it_is(self):
+        """What is not XML is told as the runtime for Rust tells it, and
+        where, whatever expat found.
+
+        """
+
+        from asnkitrt.codecs import xer
+
+        for text, message, offset in [
+            ("<S><p>1</p", ENDS, 10),
+            ("<S><p>1</p>", ENDS, 11),
+            ("", ENDS, 0),
+            ("<S", ENDS, 2),
+            ("<S><!-- x", ENDS, 9),
+            ("<S><![CDATA[x", ENDS, 13),
+            ("<S><!-", ENDS, 6),
+            ("<S a='1", ENDS, 7),
+            ("<S>&amp", ENDS, 7),
+            ("<S><p>1</q></S>", END_TAG, 7),
+            ("<S><p>\u00e9</q></S>", END_TAG, 8),
+            ("</S>", END_TAG, 0),
+            ("<S/><S/>", OUTSIDE, 4),
+            ("<S>x</S>y", OUTSIDE, 8),
+            ("<S/>\n  y", OUTSIDE, 7),
+            ("x<S/>", OUTSIDE, 0),
+            ("<S/>&amp;", OUTSIDE, 4),
+            ("<S a=1/>", TAG, 0),
+            ("<S><p a='1' a='2'/></S>", TAG, 3),
+            ("<S><p a='<'/></S>", TAG, 3),
+            ("<S(/>", TAG, 0),
+            ("< S/>", TAG, 0),
+            ("<S><p/ ></S>", TAG, 3),
+            ("<S></ S>", TAG, 3),
+            ("<S><pa='1'/></S>", TAG, 3),
+            ("<S>&nope;</S>", REFERENCE, 3),
+            ("<S>\u00e9&nope;</S>", REFERENCE, 5),
+            ("<S>&#0;</S>", REFERENCE, 3),
+            ("<S>&#xZZ;</S>", REFERENCE, 3),
+            ("<S>a & b</S>", REFERENCE, 5),
+            ("<S><p a='&x;'/></S>", REFERENCE, 9),
+            ("<S>\x01</S>", CHARACTER, 3),
+            ("<S><!-- \x01 --></S>", CHARACTER, 8),
+            ("<S>]]></S>", MARKUP, 3),
+            ("<S><!x></S>", MARKUP, 3),
+            ("<S><!-- a -- b --></S>", MARKUP, 3),
+            ("<S><!-- a ---></S>", MARKUP, 3),
+            ("<S>&#X41;</S>", REFERENCE, 3),
+            ("<S a='&#0;'/>", REFERENCE, 6),
+            ("<S a='\x01'/>", CHARACTER, 6),
+            ("<S><?pi \x01?></S>", CHARACTER, 8),
+            ("<S><![CDATA[\x01]]></S>", CHARACTER, 12),
+            ("<S><?XML a?></S>", DECLARED_AGAIN, 3),
+            ("<S/>\x00", CHARACTER, 4),
+            ('<S/><?xml version="1.0"?>', DECLARED_AGAIN, 4),
+            ("<!DOCTYPE S><S/>", "A document type declaration is not supported.", 0),
+        ]:
+            data = text.encode("utf-8")
+
+            with self.subTest(text=text):
+                self.assertEqual(
+                    (xer.diagnose(data).message, xer.diagnose(data).offset),
+                    (message, offset),
+                )
+
+                for lenient in [True, False]:
+                    with self.assertRaises(asnkitrt.DecodeError) as cm:
+                        xer.parse(data, lenient)
+
+                    self.assertEqual(
+                        (cm.exception.message, cm.exception.offset), (message, offset)
+                    )
+
+        for text in [
+            "<S/>",
+            "\ufeff<?xml version='1.0'?><!-- c --><?pi x?>\n"
+            "<S a=\"&lt;&#65;\" b='x'>t&amp;<![CDATA[<]]><p\n/></S >\n<!---->",
+            "<\u00e9:p-1._x>\u00e9</\u00e9:p-1._x>",
+        ]:
+            with self.subTest(text=text):
+                self.assertIsNone(xer.diagnose(text.encode("utf-8")))
+                xer.parse(text.encode("utf-8"), True)
+
+        # What `diagnose()` does not tell.
+        with self.assertRaises(asnkitrt.DecodeError) as cm:
+            xer.parse(b"<a>" * 129, True)
+
+        self.assertEqual(cm.exception.message, "The XML is nested too deeply.")
+        self.assertEqual(cm.exception.offset, 3 * 128)
 
 
 if __name__ == "__main__":

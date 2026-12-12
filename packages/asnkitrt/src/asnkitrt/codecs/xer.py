@@ -224,13 +224,19 @@ def prolog(text, lenient):
     or encoding would be read as another text, and is an error even then.
     Returns the text after the byte order mark.
 
+    An error is at the start of the document, or at the declaration, after
+    the byte order mark.
+
     """
+
+    at = 0
 
     if text.startswith("\ufeff"):
         if not lenient:
-            raise DecodeError("XER has no byte order mark.")
+            raise DecodeError("XER has no byte order mark.", 0)
 
         text = text[1:]
+        at = 3
 
     if text.startswith("<?xml") and (
         text[5:6] in tuple(XML_SPACES) or text[5:7] == "?>"
@@ -239,38 +245,71 @@ def prolog(text, lenient):
         declaration = text[: end + 2] if end >= 0 else text
 
         if pseudo_attribute(declaration, "version") != "1.0":
-            raise DecodeError("The document is not of XML 1.0.")
+            raise DecodeError("The document is not of XML 1.0.", at)
 
         encoding = pseudo_attribute(declaration, "encoding")
 
         if encoding is not None and encoding.upper() != "UTF-8":
-            raise DecodeError("The document is not in UTF-8.")
+            raise DecodeError("The document is not in UTF-8.", at)
 
         if not lenient and not text.startswith(DECLARATION):
             raise DecodeError(
-                'The XML declaration of XER is <?xml version="1.0" encoding="UTF-8"?>.'
+                'The XML declaration of XER is <?xml version="1.0" encoding="UTF-8"?>.',
+                at,
             )
     elif not lenient and text[:1] in tuple(XML_SPACES) and text[:1]:
         raise DecodeError(
             "XER has white-space before the document element only after the XML "
-            "declaration."
+            "declaration.",
+            at,
         )
 
     return text
 
 
-class TreeBuilder:
-    """The elements of a document, as expat reads them, with what BASIC-XER
-    does not have an error, or left out if `lenient`.
+# How deep elements may be nested, as the other runtimes take.
+MAX_DEPTH = 128
+
+
+class Element(ElementTree.Element):
+    """An element as `parse()` reads it if told to, with `at`, the offset of
+    the `<` of its start tag in the data, in bytes.
 
     """
 
-    def __init__(self, lenient):
+    at = 0
+
+
+def offset_of(element):
+    """The offset of the start tag of `element`, if `parse()` told it."""
+
+    return getattr(element, "at", None)
+
+
+class TreeBuilder:
+    """The elements of a document, as expat reads them, with what BASIC-XER
+    does not have an error, or left out if `lenient`. `document` is the
+    whole data, and `base` where in it what `parser` reads begins, after
+    the byte order mark. Each element is an `Element`, with where it is,
+    if `where`, which takes longer.
+
+    """
+
+    def __init__(self, lenient, parser, document, base, where=False):
         self.lenient = lenient
+        self.positions = where
+        self.parser = parser
+        self.document = document
+        self.base = base
         self.root = None
         self.stack = []
         # The text read since the last element began or ended.
         self.pieces = []
+
+    def where(self):
+        """The offset in the data of what the parser is at."""
+
+        return self.base + self.parser.CurrentByteIndex
 
     def flush(self):
         """Puts the text read before the first child of the element that
@@ -292,15 +331,24 @@ class TreeBuilder:
     def start(self, name, attributes):
         self.flush()
 
+        if len(self.stack) >= MAX_DEPTH:
+            raise DecodeError("The XML is nested too deeply.", self.where())
+
         if self.lenient:
             name = name.rpartition(":")[2]
         elif attributes:
             # A namespace is declared with an attribute too.
-            raise DecodeError("XER has no attributes.")
+            raise DecodeError("XER has no attributes.", self.where())
         elif ":" in name:
-            raise DecodeError("XER has no namespaces.")
+            raise DecodeError("XER has no namespaces.", self.where())
 
-        element = ElementTree.Element(name)
+        element: ElementTree.Element
+
+        if self.positions:
+            element = Element(name)
+            element.at = self.where()
+        else:
+            element = ElementTree.Element(name)
 
         if self.stack:
             self.stack[-1].append(element)
@@ -320,41 +368,62 @@ class TreeBuilder:
 
     def comment(self, _text):
         if not self.lenient:
-            raise DecodeError("XER has no comments.")
+            raise DecodeError("XER has no comments.", self.where())
 
     def processing_instruction(self, _target, _data):
         if not self.lenient:
-            raise DecodeError("XER has no processing instructions.")
+            raise DecodeError("XER has no processing instructions.", self.where())
 
     def cdata(self):
         if not self.lenient:
-            raise DecodeError("XER has no CDATA sections.")
+            # Expat tells where it begins before it reads it, and what is not
+            # XML in it comes first.
+            at = self.where()
+            close = self.document.find(b"]]>", at + 9)
+
+            if close < 0 or bad_character(self.document, at + 9, close) is not None:
+                raise malformed(self.document, at)
+
+            raise DecodeError("XER has no CDATA sections.", at)
 
     def doctype(self, *_args):
         # A document type declaration can define entities, which are made
-        # as large as they say and read from where they say.
-        raise DecodeError("A document type declaration is not supported.")
+        # as large as they say and read from where they say. Expat tells
+        # it after its name, where it begins is before.
+        raise DecodeError(
+            "A document type declaration is not supported.",
+            max(self.document.rfind(b"<!DOCTYPE", 0, self.where() + 1), 0),
+        )
 
 
-def parse(data, lenient):
+def parse(data, lenient, where=False):
     """The document element of `data`. BASIC-XER has no attributes,
     namespaces, comments, processing instructions or CDATA sections, and
     no XML declaration but one (X.693 8.1.2, 8.2.1, 8.3.1), so each is an
     error, but if `lenient`, when they are left out, the name of an element
     is its local name, and any declaration of XML 1.0 in UTF-8 is taken.
 
+    Each element has the offset of its start tag if `where`, and an error
+    the offset of what it is about, in bytes of `data`: an element, a comment, a
+    processing instruction, a CDATA section or a document type
+    declaration, where it begins; what `diagnose()` finds of XML that is
+    not XML.
+
     """
 
     try:
         text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        raise DecodeError("Expected UTF-8.") from None
+    except UnicodeDecodeError as error:
+        raise DecodeError("Expected UTF-8.", error.start) from None
 
-    text = prolog(text, lenient)
-    builder = TreeBuilder(lenient)
+    rest = prolog(text, lenient)
+    # Where `rest` is in `data`, after the byte order mark.
+    base = 3 if len(rest) != len(text) else 0
+    data = bytes(data)
     # With no namespaces, a prefix is part of a name, as it is read in
     # the other runtimes, also one that is not declared.
     parser = expat.ParserCreate()
+    builder = TreeBuilder(lenient, parser, data, base, where)
     parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
     parser.StartElementHandler = builder.start
     parser.EndElementHandler = builder.end
@@ -365,11 +434,397 @@ def parse(data, lenient):
     parser.StartDoctypeDeclHandler = builder.doctype
 
     try:
-        parser.Parse(text, True)
+        parser.Parse(rest, True)
     except expat.ExpatError:
-        raise DecodeError("Bad XML.") from None
+        raise malformed(data, base + parser.ErrorByteIndex) from None
 
     return builder.root
+
+
+def malformed(data, at):
+    """The error of XML that expat refused at `at`: what `diagnose()` finds,
+    or else that it is not XML, where expat found it.
+
+    """
+
+    error = diagnose(data)
+
+    return DecodeError("Bad XML.", at) if error is None else error
+
+
+# What `diagnose()` tells, as the other runtimes do. The XML ends before
+# its document element does, or has none.
+ENDS = "The XML ends before the document element is closed."
+END_TAG = "The XML has an end tag that does not match its start tag."
+TAG = "The XML has a tag that is not well formed."
+REFERENCE = "The XML has a reference that is not to a character."
+CHARACTER = "The XML has a character that XML does not allow."
+OUTSIDE = "The XML has something other than white-space outside the document element."
+DECLARED_AGAIN = "The XML has an XML declaration that is not at its start."
+MARKUP = "The XML has markup that is not well formed."
+DOCTYPE = "A document type declaration is not supported."
+
+# A character XML does not allow (XML 1.0 2.2).
+NOT_XML_CHARACTER = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+NOT_SPACE = re.compile(rb"[^ \t\r\n]")
+TEXT_END = re.compile(rb"[<&]")
+NAME = re.compile(rb"[A-Za-z_:\x80-\xff][A-Za-z0-9_:.\x80-\xff-]*")
+SPACES = re.compile(rb"[ \t\r\n]*")
+DIGITS = re.compile(rb"[0-9]*")
+HEX_DIGITS = re.compile(rb"[0-9a-fA-F]*")
+FIVE_ENTITIES = (b"lt", b"gt", b"amp", b"quot", b"apos")
+
+
+def xml_name(data, at):
+    """The name of XML at `at`, empty if there is none, and the offset after
+    it, of which the characters that are not ASCII are not looked at.
+
+    """
+
+    match = NAME.match(data, at)
+
+    if match is None:
+        return b"", at
+
+    return match.group(), match.end()
+
+
+def skip_space(data, at):
+    return typing.cast(re.Match, SPACES.match(data, at)).end()
+
+
+def bad_character(data, start, end):
+    """Where the first character of `data[start:end]` that XML does not
+    allow is, if there is one.
+
+    """
+
+    try:
+        text = data[start:end].decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+    match = NOT_XML_CHARACTER.search(text)
+
+    if match is None:
+        return None
+
+    return start + len(text[: match.start()].encode("utf-8"))
+
+
+class Malformed(Exception):
+    """What `diagnose()` found, as a `DecodeError`."""
+
+    def __init__(self, message, offset):
+        super().__init__(message)
+        self.error = DecodeError(message, offset)
+
+
+def diagnose(data):
+    """What is wrong with `data`, XML that expat refused, and where: the
+    first thing in it that XML does not allow, at the `<` of the tag or the
+    markup, the `&` of the reference or the character it is, or at the end
+    of `data` if it ends too soon. None if it finds nothing wrong.
+
+    Expat, and the readers of the other runtimes, refuse the same XML, but
+    each tells it in its own words and at its own place, so the runtimes
+    for Rust, Python and the JVM each look at it this same way to tell
+    why. It reads only as much as XER needs, without the document type
+    declaration, which is refused, and with names of any characters that
+    are not ASCII.
+
+    """
+
+    try:
+        _diagnose(data)
+    except Malformed as malformed:
+        return malformed.error
+
+    return None
+
+
+def _diagnose(data):
+    end = len(data)
+    start = 3 if data.startswith(b"\xef\xbb\xbf") else 0
+    at = start
+    # The names of the elements that are open.
+    open_names: list[bytes] = []
+    rooted = False
+
+    while True:
+        if at >= end:
+            if rooted and not open_names:
+                return
+
+            raise Malformed(ENDS, end)
+
+        byte = data[at]
+
+        if byte == 0x26:
+            if not open_names:
+                raise Malformed(OUTSIDE, at)
+
+            at = diagnose_reference(data, at)
+        elif byte != 0x3C:
+            # Text, up to the next markup or reference: the first of a
+            # character XML does not allow, something outside the document
+            # element that is not white-space, and ]]>, in that order where
+            # they are at the same place.
+            match = TEXT_END.search(data, at)
+            run_end = end if match is None else match.start()
+            found = []
+            bad = bad_character(data, at, run_end)
+
+            if bad is not None:
+                found.append((bad, 0, CHARACTER))
+
+            if not open_names:
+                outside = NOT_SPACE.search(data, at, run_end)
+
+                if outside is not None:
+                    found.append((outside.start(), 1, OUTSIDE))
+
+            ends_cdata = data.find(b"]]>", at, run_end)
+
+            if ends_cdata >= 0:
+                found.append((ends_cdata, 2, MARKUP))
+
+            if found:
+                offset, _, message = min(found)
+
+                raise Malformed(message, offset)
+
+            at = run_end
+        elif data.startswith(b"<?", at):
+            target, after = xml_name(data, at + 2)
+            close = data.find(b"?>", at + 2)
+
+            if close < 0:
+                raise Malformed(ENDS, end)
+
+            if not target or (after < close and data[after] not in b" \t\r\n"):
+                raise Malformed(MARKUP, at)
+
+            if target.lower() == b"xml" and at != start:
+                raise Malformed(DECLARED_AGAIN, at)
+
+            bad = bad_character(data, after, close)
+
+            if bad is not None:
+                raise Malformed(CHARACTER, bad)
+
+            at = close + 2
+        elif data.startswith(b"<!--", at):
+            # A comment has no -- but the one it ends with.
+            dashes = data.find(b"--", at + 4)
+
+            if dashes < 0 or dashes + 2 >= end:
+                raise Malformed(ENDS, end)
+
+            if data[dashes + 2] != 0x3E:
+                raise Malformed(MARKUP, at)
+
+            bad = bad_character(data, at + 4, dashes)
+
+            if bad is not None:
+                raise Malformed(CHARACTER, bad)
+
+            at = dashes + 3
+        elif data.startswith(b"<![CDATA[", at):
+            if not open_names:
+                raise Malformed(OUTSIDE, at)
+
+            close = data.find(b"]]>", at + 9)
+
+            if close < 0:
+                raise Malformed(ENDS, end)
+
+            bad = bad_character(data, at + 9, close)
+
+            if bad is not None:
+                raise Malformed(CHARACTER, bad)
+
+            at = close + 3
+        elif data.startswith(b"<!DOCTYPE", at):
+            raise Malformed(DOCTYPE, at)
+        elif data.startswith(b"<!", at):
+            # Of which the XML ends before it can be told.
+            rest = data[at:]
+
+            if any(
+                markup.startswith(rest)
+                for markup in (b"<!--", b"<![CDATA[", b"<!DOCTYPE")
+            ):
+                raise Malformed(ENDS, end)
+
+            raise Malformed(MARKUP, at)
+        elif data.startswith(b"</", at):
+            name, after = xml_name(data, at + 2)
+            after = skip_space(data, after)
+
+            if after >= end:
+                raise Malformed(ENDS, end)
+
+            if data[after] != 0x3E or not name:
+                raise Malformed(TAG, at)
+
+            if not open_names or open_names[-1] != name:
+                raise Malformed(END_TAG, at)
+
+            open_names.pop()
+            at = after + 1
+        else:
+            if rooted and not open_names:
+                raise Malformed(OUTSIDE, at)
+
+            name, at, empty = diagnose_start_tag(data, at)
+
+            if not empty:
+                open_names.append(name)
+
+            rooted = True
+
+
+def diagnose_start_tag(data, at):
+    """The name, the offset after the start tag at `at` and whether the
+    element is empty, or `Malformed`.
+
+    """
+
+    end = len(data)
+    name, after = xml_name(data, at + 1)
+    attributes = []
+
+    if not name:
+        raise Malformed(ENDS, end) if after >= end else Malformed(TAG, at)
+
+    while True:
+        spaced = skip_space(data, after)
+
+        if spaced >= end:
+            raise Malformed(ENDS, end)
+
+        byte = data[spaced]
+
+        if byte == 0x3E:
+            return name, spaced + 1, False
+        elif byte == 0x2F:
+            if spaced + 1 >= end:
+                raise Malformed(ENDS, end)
+
+            if data[spaced + 1] != 0x3E:
+                raise Malformed(TAG, at)
+
+            return name, spaced + 2, True
+        elif spaced == after:
+            # An attribute is after white-space.
+            raise Malformed(TAG, at)
+
+        attribute, following = xml_name(data, spaced)
+
+        if not attribute or attribute in attributes:
+            raise Malformed(TAG, at)
+
+        attributes.append(attribute)
+        following = skip_space(data, following)
+
+        if following >= end:
+            raise Malformed(ENDS, end)
+
+        if data[following] != 0x3D:
+            raise Malformed(TAG, at)
+
+        following = skip_space(data, following + 1)
+
+        if following >= end:
+            raise Malformed(ENDS, end)
+
+        quote = data[following]
+
+        if quote not in b"\"'":
+            raise Malformed(TAG, at)
+
+        close = data.find(bytes([quote]), following + 1)
+
+        if close < 0:
+            raise Malformed(ENDS, end)
+
+        # The value has no <, and its references and characters are of XML.
+        inside = following + 1
+
+        while inside < close:
+            byte = data[inside]
+
+            if byte == 0x3C:
+                raise Malformed(TAG, at)
+            elif byte == 0x26:
+                inside = diagnose_reference(data, inside)
+            else:
+                stop = data.find(b"&", inside, close)
+                stop = close if stop < 0 else stop
+                less = data.find(b"<", inside, stop)
+                bad = bad_character(data, inside, stop if less < 0 else less)
+
+                if bad is not None:
+                    raise Malformed(CHARACTER, bad)
+
+                if less >= 0:
+                    raise Malformed(TAG, at)
+
+                inside = stop
+
+        after = close + 1
+
+
+def diagnose_reference(data, at):
+    """The offset after the reference at `at`, or `Malformed`: one of the
+    five names XML has, or the number of a character it has, then `;`.
+
+    """
+
+    end = len(data)
+
+    if data[at + 1 : at + 2] == b"#":
+        is_hex = data[at + 2 : at + 3] == b"x"
+        first = at + 2 + is_hex
+        digits = HEX_DIGITS if is_hex else DIGITS
+        after = typing.cast(re.Match, digits.match(data, min(first, end))).end()
+
+        if after >= end:
+            raise Malformed(ENDS, end)
+
+        if data[after] != 0x3B or after == first:
+            raise Malformed(REFERENCE, at)
+
+        code = int(data[first:after], 16 if is_hex else 10)
+
+        if code > 0x10FFFF or 0xD800 <= code < 0xE000:
+            raise Malformed(REFERENCE, at)
+
+        if NOT_XML_CHARACTER.match(chr(code)):
+            raise Malformed(REFERENCE, at)
+
+        return after + 1
+
+    name, after = xml_name(data, at + 1)
+
+    if after >= end:
+        raise Malformed(ENDS, end)
+
+    if data[after] != 0x3B or name not in FIVE_ENTITIES:
+        raise Malformed(REFERENCE, at)
+
+    return after + 1
+
+
+def at_element(error, element):
+    """Gives `error` the offset of the start tag of `element`, if it has
+    none yet.
+
+    """
+
+    if isinstance(error, DecodeError) and error.offset is None:
+        error.offset = offset_of(element)
 
 
 def decode_boolean(element):
@@ -519,11 +974,15 @@ class MembersType(Type):
 
             if index is not None:
                 if name in found:
-                    raise member_error("The member is given more than once.", name)
+                    raise member_error(
+                        "The member is given more than once.", name, offset_of(child)
+                    )
 
                 if not in_any_order and index < next_index:
                     raise member_error(
-                        "The member is out of the order of the SEQUENCE.", name
+                        "The member is out of the order of the SEQUENCE.",
+                        name,
+                        offset_of(child),
                     )
 
                 found[name] = child
@@ -533,7 +992,9 @@ class MembersType(Type):
             elif self.additions is not None and (in_any_order or next_index <= after):
                 next_index = max(next_index, after)
             else:
-                raise member_error("The type has no member of this name.", name)
+                raise member_error(
+                    "The type has no member of this name.", name, offset_of(child)
+                )
 
         values: dict[str, typing.Any] = {}
         missing = missing_members(self.members, self.units, found)
@@ -550,6 +1011,7 @@ class MembersType(Type):
                         value = member.decode(member_element)
                 except ErrorWithLocation as e:
                     # Add member location
+                    at_element(e, member_element)
                     e.add_location(member)
                     raise e
                 values[name] = value
@@ -581,8 +1043,11 @@ class ArrayType(Type):
 
     def decode(self, element):
         only_elements(element)
+        items = list(element)
 
-        return in_items(self.element_type.decode_of, list(element))
+        return in_items(
+            self.element_type.decode_of, items, lambda index: offset_of(items[index])
+        )
 
     def __repr__(self):
         return "{}({}, {})".format(
@@ -1037,6 +1502,7 @@ class Choice(Type):
             return (name, member.decode(member_element))
         except ErrorWithLocation as e:
             # Add member location
+            at_element(e, member_element)
             e.add_location(member)
             raise e
 
@@ -1331,15 +1797,36 @@ class CompiledType(compiler.CompiledType):
         try:
             element = parse(data, self._lenient)
 
-            # The document element is named after the type (X.693 8.3.1).
-            if element.tag != self._type.name:
-                raise DecodeError("The document element is not named as the type is.")
+            try:
+                return self.decode_document(element)
+            except ErrorWithLocation:
+                pass
 
-            return self._type.decode(element)
+            # Read again, with where each element is, to tell where the
+            # error is.
+            element = parse(data, self._lenient, True)
+
+            try:
+                return self.decode_document(element)
+            except ErrorWithLocation as e:
+                at_element(e, element)
+                raise
         except ErrorWithLocation as e:
             # Add member location
+            if isinstance(e, DecodeError):
+                e.offset_in_message = False
+
             e.add_location(self._type)
             raise e
+
+    def decode_document(self, element):
+        # The document element is named after the type (X.693 8.3.1).
+        if element.tag != self._type.name:
+            raise DecodeError(
+                "The document element is not named as the type is.", offset_of(element)
+            )
+
+        return self._type.decode(element)
 
 
 def additions_of(descriptors):

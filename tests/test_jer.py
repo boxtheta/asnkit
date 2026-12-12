@@ -1003,7 +1003,10 @@ class JerDecodingTest(unittest.TestCase):
                     )
 
     def test_errors(self):
-        """Each error tells where it is and what is wrong."""
+        """Each error tells where it is, in the value and in the data, and
+        what is wrong.
+
+        """
 
         specs = {False: load_jer_decoding(), True: load_jer_decoding(lenient=True)}
 
@@ -1016,6 +1019,7 @@ class JerDecodingTest(unittest.TestCase):
 
                 self.assertEqual(cm.exception.location_str, case["location"])
                 self.assertEqual(cm.exception.message, case["message"])
+                self.assertEqual(cm.exception.offset, case["offset"])
                 self.assertEqual(
                     str(cm.exception), case["location"] + ": " + case["message"]
                 )
@@ -1079,6 +1083,132 @@ class JerDecodingTest(unittest.TestCase):
         )
         self.assertEqual(spec.decode("R", b'{"r":40}'), {"r": 40.0})
         self.assertIsInstance(spec.decode("R", b'{"r":40}')["r"], float)
+
+
+class JerOffsetsTest(unittest.TestCase):
+    """The offset of an error, in bytes of the UTF-8 of the data, as the
+    runtimes for Rust and the JVM have it.
+
+    """
+
+    def decode_error(self, spec, name, data):
+        with self.assertRaises(asnkitrt.DecodeError) as cm:
+            spec.decode(name, data)
+
+        return cm.exception
+
+    def test_a_member_the_type_does_not_have(self):
+        error = self.decode_error(load_jer_decoding(), "S", b'{"a":1,"zzz":2}')
+
+        self.assertEqual(error.offset, 7)
+        self.assertEqual(str(error), "S.zzz: The type has no member of this name.")
+
+    def test_an_offset_is_in_bytes(self):
+        spec = load_jer_decoding()
+        text = '{"\u00e9":"\u00fc", "a":"x"}'
+        data = text.encode("utf-8")
+
+        for given in [data, bytearray(data)]:
+            with self.subTest(given=type(given)):
+                error = self.decode_error(spec, "SX", given)
+
+                self.assertEqual(error.offset, data.index(b'"x"'))
+                self.assertEqual(error.offset, len(text.encode("utf-8")) - 4)
+                self.assertNotEqual(error.offset, text.index('"x"'))
+
+    def test_data_that_is_not_utf8(self):
+        spec = load_jer_decoding()
+
+        for data, offset in [
+            (b'{"a":\xff}', 5),
+            (b'{"a":"\xc3"}', 6),
+            (b'{"\xc3\xa9":"\xed\xa0\x80"}', 7),
+            (b'{"a":"\xe2\x82', 6),
+        ]:
+            with self.subTest(data=data):
+                error = self.decode_error(spec, "S", data)
+
+                self.assertEqual(str(error), "S: Expected UTF-8.")
+                self.assertEqual(error.offset, offset)
+
+    def test_an_error_late_in_large_data(self):
+        spec = load_jer_decoding()
+        items = ",".join(str(number) for number in range(10000))
+        data = "[{}, true]".format(items).encode("utf-8")
+        error = self.decode_error(spec, "L", data)
+
+        self.assertEqual(str(error), "L[10000]: Expected a JSON integer.")
+        self.assertEqual(error.offset, data.index(b"true"))
+
+    def test_lenient_decoding(self):
+        spec = load_jer_decoding(lenient=True)
+
+        self.assertEqual(spec.decode("S", b'{"a":1,"zzz":2}'), {"a": 1})
+
+        error = self.decode_error(spec, "S", b'{"zzz":[1, {}], "a":true}')
+
+        self.assertEqual(str(error), "S.a: Expected a JSON integer.")
+        self.assertEqual(error.offset, 20)
+
+    def test_errors_of_json(self):
+        """An error is where the JSON is found not to be JSON, and at the
+        end of the data if it ends too soon, as the runtime for Rust tells.
+
+        """
+
+        from asnkitrt.codecs import jer
+
+        for text, message, offset in [
+            ("", "Expected a JSON value.", 0),
+            ('{"p":1,', "Expected a name in a JSON object.", 7),
+            ('{"p":1', "Expected , or } in a JSON object.", 6),
+            ('{"p" 1}', "Expected : in a JSON object.", 5),
+            ("[1 2]", "Expected , or ] in a JSON array.", 3),
+            ('{"\u00e9":x}', "Expected a JSON value.", 6),
+            ('"abc', "A JSON string is not ended.", 4),
+            ('"a\\', "A JSON string is not ended.", 3),
+            ('"a\\qb"', "Bad escape in a JSON string.", 3),
+            ('"a\\u12x4"', "Bad \\u escape in a JSON string.", 4),
+            ('"a\\ud800b"', "A lone surrogate in a JSON string.", 2),
+            ('"a\\ud800\\u0041"', "A lone surrogate in a JSON string.", 2),
+            ('"a\\udc00"', "A lone surrogate in a JSON string.", 2),
+            ('"a\x01"', "A control character in a JSON string.", 2),
+            ("[1,-x]", "Bad JSON number.", 3),
+            ("1.e5", "Bad JSON number.", 0),
+            ("NaN", "Expected a JSON value.", 0),
+            ("[-Infinity]", "Expected a JSON value.", 1),
+            ("{} x", "Data after the JSON value.", 3),
+            ("[" * 129 + " [", "The JSON is nested too deeply.", 130),
+        ]:
+            with self.subTest(text=text):
+                with self.assertRaises(asnkitrt.DecodeError) as cm:
+                    jer.parse(text.encode("utf-8"))
+
+                self.assertEqual(cm.exception.message, message)
+                self.assertEqual(cm.exception.offset, offset)
+
+        self.assertEqual(
+            jer.parse(b' {"a" : [1, "\\ud83d\\ude00", {"b": null}], "c": -0.5e1}'),
+            (1, {"a": [1, "\U0001f600", {"b": None}], "c": -5.0}),
+        )
+
+    def test_the_first_name_given_twice(self):
+        """The first name, in the order they are given in, that is given
+        before.
+
+        """
+
+        spec = load_jer_decoding()
+
+        for count in [3, 40]:
+            text = "{" + "".join('"m{}":0,'.format(index) for index in range(count))
+            text += '"m2":0,"m1":0}'
+            error = self.decode_error(spec, "S", text.encode("utf-8"))
+
+            self.assertEqual(
+                str(error), "S.m2: The name is given more than once in the object."
+            )
+            self.assertEqual(error.offset, text.rindex('"m2"'))
 
 
 if __name__ == "__main__":

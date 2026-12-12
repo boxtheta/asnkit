@@ -79,7 +79,7 @@ Every error of the package is an `asnkitrt.Error`:
 | Error | When |
 |---|---|
 | `asnkitrt.EncodeError` | A value can not be encoded as its type. |
-| `asnkitrt.DecodeError` | Data is not what the codec writes for the type, whatever is wrong with it. `offset` tells where, in bytes, or in bits for PER and UPER, if it is known. |
+| `asnkitrt.DecodeError` | Data is not what the codec writes for the type, whatever is wrong with it. `offset` tells where, in bytes, or in bits for PER and UPER, if it is known: for JER and XER in bytes of the UTF-8 data. |
 | `asnkitrt.ConstraintsError` | A value is not one its constraints allow, when they are checked. |
 | `asnkitrt.CompileError` | What is loaded is not a compiled specification that the runtime supports. |
 | `asnkitrt.syntax.ConvertError` | A file is not an `.asni` or an `.asnst` file, is of another major version, or its CRC-32 does not match. |

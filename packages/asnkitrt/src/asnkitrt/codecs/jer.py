@@ -10,6 +10,7 @@ import string
 import datetime
 import json
 import math
+import re
 import time
 import typing
 
@@ -146,6 +147,363 @@ def json_loads(text):
     )
 
 
+# How deep arrays and objects may be nested, as the other runtimes take.
+MAX_DEPTH = 128
+
+
+class Object(dict):
+    """A JSON object as `parse()` reads it, with the offset of the quote of
+    each name, and of the first byte of the value of each, the first of a
+    name given more than once.
+
+    """
+
+    name_at: dict
+    value_at: dict
+
+
+class TwiceObject(Twice):
+    """A JSON object as `parse()` reads it, with a name given more than
+    once, and where the first name given again is, `twice_at`.
+
+    """
+
+    name_at: dict
+    value_at: dict
+    twice_at: int
+
+
+class Array(list):
+    """A JSON array as `parse()` reads it, with the offset of the first byte
+    of each item.
+
+    """
+
+    item_at: list
+
+
+_STRING_END = re.compile(rb'["\\\x00-\x1f]')
+_DIGITS = re.compile(rb"[0-9]*")
+_HEX4 = re.compile(rb"[0-9a-fA-F]{4}")
+_ESCAPES = {
+    ord('"'): '"',
+    ord("\\"): "\\",
+    ord("/"): "/",
+    ord("b"): "\b",
+    ord("f"): "\f",
+    ord("n"): "\n",
+    ord("r"): "\r",
+    ord("t"): "\t",
+}
+
+
+class Parser:
+    """JSON, read as the runtime for Rust reads it, with where each value
+    is, in bytes, and errors where they are, in its words: what the
+    decoder reads again to tell where an error is.
+
+    """
+
+    def __init__(self, data):
+        self.data = data
+        self.at = 0
+
+    def error(self, message: str, offset: int) -> typing.NoReturn:
+        raise DecodeError(message, offset)
+
+    def skip_space(self):
+        data = self.data
+        at = self.at
+
+        while at < len(data) and data[at] in b" \t\n\r":
+            at += 1
+
+        self.at = at
+
+    def value(self, depth):
+        """The value after the white-space at `self.at`, and the offset of
+        its first byte.
+
+        """
+
+        self.skip_space()
+        data = self.data
+        at = self.at
+
+        if depth > MAX_DEPTH:
+            self.error("The JSON is nested too deeply.", at)
+
+        if at >= len(data):
+            self.error("Expected a JSON value.", at)
+
+        byte = data[at]
+
+        if byte == 0x7B:
+            return at, self.object(depth)
+        elif byte == 0x5B:
+            return at, self.array(depth)
+        elif byte == 0x22:
+            return at, self.string()
+
+        for word, value in ((b"true", True), (b"false", False), (b"null", None)):
+            if byte == word[0] and data.startswith(word, at):
+                self.at = at + len(word)
+
+                return at, value
+
+        # Not NaN, Infinity or -Infinity, which are no JSON (ECMA-404 8),
+        # and which JER writes as strings (X.697 23.2).
+        if byte == 0x2D and data.startswith(b"Infinity", at + 1):
+            self.error("Expected a JSON value.", at)
+
+        if byte == 0x2D or 0x30 <= byte <= 0x39:
+            return at, self.number()
+
+        self.error("Expected a JSON value.", at)
+
+    def digits(self):
+        """How many digits are at `self.at`, which it moves after them."""
+
+        end = typing.cast(re.Match, _DIGITS.match(self.data, self.at)).end()
+        count = end - self.at
+        self.at = end
+
+        return count
+
+    def number(self):
+        data = self.data
+        start = self.at
+
+        if data[self.at] == 0x2D:
+            self.at += 1
+
+        first = data[self.at] if self.at < len(data) else None
+
+        if first == 0x30:
+            self.at += 1
+        elif first is not None and 0x31 <= first <= 0x39:
+            self.digits()
+        else:
+            self.error("Bad JSON number.", start)
+
+        is_float = False
+
+        if data[self.at : self.at + 1] == b".":
+            self.at += 1
+            is_float = True
+
+            if self.digits() == 0:
+                self.error("Bad JSON number.", start)
+
+        if data[self.at : self.at + 1] in (b"e", b"E"):
+            self.at += 1
+            is_float = True
+
+            if data[self.at : self.at + 1] in (b"+", b"-"):
+                self.at += 1
+
+            if self.digits() == 0:
+                self.error("Bad JSON number.", start)
+
+        text = data[start : self.at].decode("ascii")
+
+        if is_float:
+            return json_float(text)
+
+        if len(text.lstrip("-")) > MAX_DIGITS:
+            self.error("A JSON integer with too many digits.", start)
+
+        return int(text)
+
+    def hex4(self):
+        match = _HEX4.match(self.data, self.at)
+
+        if match is None:
+            self.error("Bad \\u escape in a JSON string.", self.at)
+
+        self.at += 4
+
+        return int(match.group(), 16)
+
+    def string(self):
+        data = self.data
+        # After the quote.
+        self.at += 1
+        parts = []
+
+        while True:
+            match = _STRING_END.search(data, self.at)
+
+            if match is None:
+                self.error("A JSON string is not ended.", len(data))
+
+            end = match.start()
+            parts.append(data[self.at : end].decode("utf-8"))
+            self.at = end
+            byte = data[end]
+
+            if byte == 0x22:
+                self.at += 1
+
+                return "".join(parts)
+            elif byte == 0x5C:
+                self.at += 1
+
+                if self.at >= len(data):
+                    self.error("A JSON string is not ended.", self.at)
+
+                escape = data[self.at]
+                self.at += 1
+
+                if escape in _ESCAPES:
+                    parts.append(_ESCAPES[escape])
+                elif escape == 0x75:
+                    # At the backslash of the escape.
+                    escape_at = self.at - 2
+                    code = self.hex4()
+
+                    if 0xD800 <= code < 0xDC00:
+                        # A pair.
+                        if not data.startswith(b"\\u", self.at):
+                            self.error("A lone surrogate in a JSON string.", escape_at)
+
+                        self.at += 2
+                        second = self.hex4()
+
+                        if not 0xDC00 <= second < 0xE000:
+                            self.error("A lone surrogate in a JSON string.", escape_at)
+
+                        code = 0x10000 + ((code - 0xD800) << 10) + (second - 0xDC00)
+                    elif 0xDC00 <= code < 0xE000:
+                        self.error("A lone surrogate in a JSON string.", escape_at)
+
+                    parts.append(chr(code))
+                else:
+                    self.error("Bad escape in a JSON string.", self.at - 1)
+            else:
+                self.error("A control character in a JSON string.", end)
+
+    def array(self, depth):
+        data = self.data
+        self.at += 1
+        items = Array()
+        items.item_at = []
+        self.skip_space()
+
+        if data[self.at : self.at + 1] == b"]":
+            self.at += 1
+
+            return items
+
+        while True:
+            at, item = self.value(depth + 1)
+            items.append(item)
+            items.item_at.append(at)
+            self.skip_space()
+            byte = data[self.at : self.at + 1]
+
+            if byte == b",":
+                self.at += 1
+            elif byte == b"]":
+                self.at += 1
+
+                return items
+            else:
+                self.error("Expected , or ] in a JSON array.", self.at)
+
+    def object(self, depth):
+        data = self.data
+        self.at += 1
+        pairs = []
+        name_at = {}
+        value_at = {}
+        twice = None
+        self.skip_space()
+
+        if data[self.at : self.at + 1] != b"}":
+            while True:
+                self.skip_space()
+
+                if data[self.at : self.at + 1] != b'"':
+                    self.error("Expected a name in a JSON object.", self.at)
+
+                at = self.at
+                name = self.string()
+                self.skip_space()
+
+                if data[self.at : self.at + 1] != b":":
+                    self.error("Expected : in a JSON object.", self.at)
+
+                self.at += 1
+                value_offset, value = self.value(depth + 1)
+                pairs.append((name, value))
+
+                # The first name given again is where it is given again.
+                if name not in name_at:
+                    name_at[name] = at
+                    value_at[name] = value_offset
+                elif twice is None:
+                    twice = (name, at)
+
+                self.skip_space()
+                byte = data[self.at : self.at + 1]
+
+                if byte == b",":
+                    self.at += 1
+                elif byte == b"}":
+                    break
+                else:
+                    self.error("Expected , or } in a JSON object.", self.at)
+
+        self.at += 1
+        members: typing.Any
+
+        if twice is None:
+            members = Object(pairs)
+        else:
+            members = TwiceObject(pairs)
+            members.name, members.twice_at = twice
+
+        members.name_at = name_at
+        members.value_at = value_at
+
+        return members
+
+
+def parse(data):
+    """The JSON of `data`, UTF-8 and nothing after the value, with where
+    each value is, and the offset of the first byte of the value.
+
+    """
+
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise DecodeError("Expected UTF-8.", error.start) from None
+
+    parser = Parser(bytes(data))
+    value = parser.value(0)
+    parser.skip_space()
+
+    if parser.at != len(parser.data):
+        parser.error("Data after the JSON value.", parser.at)
+
+    return value
+
+
+def at_value(error, data, key):
+    """Gives `error` the offset of the value `key` of `data`, a member of an
+    object or an item of an array that `parse()` read, if it has none yet.
+
+    """
+
+    if isinstance(error, DecodeError) and error.offset is None:
+        offsets = getattr(data, "value_at", None)
+
+        if offsets is not None:
+            error.offset = offsets.get(key)
+
+
 class Member(BaseType):
     """A member of an object that is not one of its type, as a location
     of an error, which tells its name.
@@ -156,13 +514,27 @@ class Member(BaseType):
         super().__init__(name, "member")
 
 
-def member_error(message, name):
-    """A `DecodeError` at the member `name` of an object."""
+def member_error(message, name, offset=None):
+    """A `DecodeError` at the member `name` of an object, which is at
+    `offset`, if it is known.
 
-    error = DecodeError(message)
+    """
+
+    error = DecodeError(message, offset)
     error.add_location(Member(name))
 
     return error
+
+
+def name_at(data, name):
+    """The offset of the quote of the name `name` in the object `data`, if
+    `parse()` read it.
+
+    """
+
+    offsets = getattr(data, "name_at", None)
+
+    return None if offsets is None else offsets.get(name)
 
 
 def members_of(data):
@@ -174,7 +546,11 @@ def members_of(data):
     expect(data, dict, "object")
 
     if isinstance(data, Twice):
-        raise member_error("The name is given more than once in the object.", data.name)
+        raise member_error(
+            "The name is given more than once in the object.",
+            data.name,
+            getattr(data, "twice_at", None),
+        )
 
     return data
 
@@ -314,7 +690,11 @@ class MembersType(Type):
         if not self.has_extension_marker and not self.lenient:
             for name in data:
                 if name not in self.names:
-                    raise member_error("The type has no member of this name.", name)
+                    raise member_error(
+                        "The type has no member of this name.",
+                        name,
+                        name_at(data, name),
+                    )
 
         values: dict[str, typing.Any] = {}
         # An OPTIONAL or DEFAULT member that is not there may be given as
@@ -342,6 +722,7 @@ class MembersType(Type):
                         value = member.decode(data[name])
                 except ErrorWithLocation as e:
                     # Add member location
+                    at_value(e, data, name)
                     e.add_location(member)
                     raise e
                 values[name] = value
@@ -498,7 +879,9 @@ class BitString(Type):
                 for name in members_of(data):
                     if name not in ("value", "length"):
                         raise member_error(
-                            "A BIT STRING has no member of this name.", name
+                            "A BIT STRING has no member of this name.",
+                            name,
+                            name_at(data, name),
                         )
 
             if (
@@ -623,7 +1006,14 @@ class SequenceOf(Type):
         return in_items(self.element_type.encode, data)
 
     def decode(self, data):
-        return in_items(self.element_type.decode, expect(data, list, "array"))
+        expect(data, list, "array")
+        offsets = getattr(data, "item_at", None)
+
+        return in_items(
+            self.element_type.decode,
+            data,
+            None if offsets is None else offsets.__getitem__,
+        )
 
     def __repr__(self):
         return "SequenceOf({}, {})".format(self.name, self.element_type)
@@ -643,7 +1033,14 @@ class SetOf(Type):
         return in_items(self.element_type.encode, data)
 
     def decode(self, data):
-        return in_items(self.element_type.decode, expect(data, list, "array"))
+        expect(data, list, "array")
+        offsets = getattr(data, "item_at", None)
+
+        return in_items(
+            self.element_type.decode,
+            data,
+            None if offsets is None else offsets.__getitem__,
+        )
 
     def __repr__(self):
         return "SetOf({}, {})".format(self.name, self.element_type)
@@ -694,6 +1091,7 @@ class Choice(Type):
             return (name, member.decode(value))
         except ErrorWithLocation as e:
             # Add member location
+            at_value(e, data, name)
             e.add_location(member)
             raise e
 
@@ -920,10 +1318,38 @@ class CompiledType(compiler.CompiledType):
 
     @reports_decode_errors
     def decode(self, data):
+        # Read as fast as it can be, and if there is an error, again, with
+        # where each value is, to tell where it is.
         try:
             return self._type.decode(json_loads(data.decode("utf-8")))
+        except NotImplementedError:
+            raise
+        except Exception:
+            pass
+
+        return self.decode_telling_where(data)
+
+    def decode_telling_where(self, data):
+        """`decode()` of `data` as the runtime for Rust reads it, with an
+        error where it is, in bytes of `data`.
+
+        """
+
+        try:
+            at, value = parse(data)
+
+            try:
+                return self._type.decode(value)
+            except DecodeError as e:
+                if e.offset is None:
+                    e.offset = at
+
+                raise
         except ErrorWithLocation as e:
             # Add member location
+            if isinstance(e, DecodeError):
+                e.offset_in_message = False
+
             e.add_location(self._type)
             raise e
 

@@ -31,8 +31,9 @@ fn encode_error<T>(what: &'static str) -> Result<T> {
     Err(Error::encode(what))
 }
 
-fn decode_error<T>(what: &'static str) -> Result<T> {
-    Err(Error::decode(what, 0))
+/// An error of the element at the offset `at`.
+fn decode_error<T>(what: &'static str, at: usize) -> Result<T> {
+    Err(Error::decode(what, at))
 }
 
 /// The name a type is given at the top, that of its definition.
@@ -79,15 +80,20 @@ pub fn encode_indented(types: &Types, id: TypeId, value: &Value, indent: usize) 
 /// namespaces, comments, processing instructions and CDATA sections,
 /// and reads what XER was written as before: a REAL as `0.0E0`, and an
 /// item of a SEQUENCE OF NULL with an identifier named after it.
+///
+/// The offset of an error is in bytes: what the XML has that XML or XER
+/// does not, where it begins, as `xml::parse()` tells; the `<` of the
+/// start tag of an element that is not one of the type, is given twice or
+/// out of order; that of the element a member is not found in; and else
+/// that of the element of the value that is wrong.
 pub fn decode<'a>(types: &'a Types, id: TypeId, data: &[u8]) -> Result<Value<'a>> {
-    let Ok(text) = core::str::from_utf8(data) else {
-        return decode_error("Expected UTF-8.");
-    };
+    let text = core::str::from_utf8(data)
+        .map_err(|error| Error::decode("Expected UTF-8.", error.valid_up_to()))?;
     let root = xml::parse(text, types.lenient)?;
 
     // The document element is named after the type (X.693 8.3.1).
     if root.name != name_of(types, id).replace(' ', "_") {
-        return decode_error("The document element is not named as the type is.");
+        return decode_error("The document element is not named as the type is.", root.at);
     }
 
     Coder { types }.decode(id, &root, 0)
@@ -104,17 +110,13 @@ fn only_elements(element: &Element) -> Result<()> {
     if is_blank(&element.text) && element.children.iter().all(|child| is_blank(&child.tail)) {
         Ok(())
     } else {
-        decode_error("Expected elements, not text.")
+        decode_error("Expected elements, not text.", element.at)
     }
 }
 
-/// That `element` is empty, as an element of a value that is its name.
-fn empty(element: &Element, what: &'static str) -> Result<()> {
-    if element.text.is_none() && element.children.is_empty() {
-        Ok(())
-    } else {
-        decode_error(what)
-    }
+/// Whether `element` is empty, as an element of a value that is its name.
+fn is_empty(element: &Element) -> bool {
+    element.text.is_none() && element.children.is_empty()
 }
 
 /// Whether `text` is an `XMLSignedNumber` (X.693 8.3.6): a `number`,
@@ -135,20 +137,20 @@ fn is_xml_integer(text: &str) -> bool {
 /// The REAL of an XER real number, which has to be one a float holds: a
 /// number too large is not infinite, and one not 0 is not 0. A `-` before
 /// the number is that of minus zero too (X.680 21.8).
-fn xml_real(text: &str, lenient: bool) -> Result<f64> {
+fn xml_real(text: &str, lenient: bool, at: usize) -> Result<f64> {
     let Some(value) = text
         .parse::<f64>()
         .ok()
         .filter(|_| decimal::is_xml_real(text, lenient))
     else {
-        return decode_error("Expected a real.");
+        return decode_error("Expected a real.", at);
     };
     let mantissa = text.split(['e', 'E']).next().unwrap_or("");
 
     if value.is_infinite() {
-        decode_error(TOO_LARGE_FOR_REAL)
+        decode_error(TOO_LARGE_FOR_REAL, at)
     } else if value == 0.0 && mantissa.bytes().any(|c| matches!(c, b'1'..=b'9')) {
-        decode_error(TOO_CLOSE_TO_ZERO_FOR_REAL)
+        decode_error(TOO_CLOSE_TO_ZERO_FOR_REAL, at)
     } else {
         Ok(value)
     }
@@ -176,18 +178,16 @@ fn is_blank(text: &Option<String>) -> bool {
 }
 
 /// A BOOLEAN, `<true/>` or `<false/>` (X.680 18.3): an empty element
-/// and nothing else, but space.
-fn boolean(element: &Element) -> Result<bool> {
-    match element.name.as_str() {
-        "true" | "false" if element.text.is_none() && element.children.is_empty() => {
-            Ok(element.name == "true")
-        }
-        _ => decode_error("Expected <true/> or <false/>."),
+/// and nothing else, but space, in the element at `at`.
+fn boolean(element: &Element, at: usize) -> Result<bool> {
+    match &*element.name {
+        "true" | "false" if is_empty(element) => Ok(element.name == "true"),
+        _ => decode_error("Expected <true/> or <false/>.", at),
     }
 }
 
-fn time_error<T>(result: Result<T>) -> Result<T> {
-    result.map_err(|_| Error::decode("Expected a date or a time.", 0))
+fn time_error<T>(at: usize, result: Result<T>) -> Result<T> {
+    result.map_err(|_| Error::decode("Expected a date or a time.", at))
 }
 
 impl<'a> Coder<'a> {
@@ -247,7 +247,13 @@ impl<'a> Coder<'a> {
     /// The element of a value that is an item of a SEQUENCE OF or a
     /// SET OF: a BOOLEAN, an ENUMERATED and a CHOICE are not in an element
     /// of their own then.
-    fn encode_of(&self, id: TypeId, name: &str, value: &Value, depth: usize) -> Result<Element> {
+    fn encode_of(
+        &self,
+        id: TypeId,
+        name: &str,
+        value: &Value,
+        depth: usize,
+    ) -> Result<Element<'static>> {
         match self.types.kind(id) {
             Kind::Boolean => match value {
                 Value::Boolean(value) => Ok(Element::new(if *value { "true" } else { "false" })),
@@ -281,7 +287,13 @@ impl<'a> Coder<'a> {
         }
     }
 
-    fn encode(&self, id: TypeId, name: &str, value: &Value, depth: usize) -> Result<Element> {
+    fn encode(
+        &self,
+        id: TypeId,
+        name: &str,
+        value: &Value,
+        depth: usize,
+    ) -> Result<Element<'static>> {
         if depth > MAX_DEPTH {
             return encode_error("The value is nested too deeply.");
         }
@@ -519,11 +531,14 @@ impl<'a> Coder<'a> {
         depth: usize,
     ) -> Result<Value<'a>> {
         let name = self.item_name(list, id);
+        let decode_error = |what| decode_error(what, element.at);
 
         match self.types.kind(id) {
-            Kind::Boolean => boolean(element).map(Value::Boolean),
+            Kind::Boolean => boolean(element, element.at).map(Value::Boolean),
             Kind::Enumerated { root, additions } => {
-                empty(element, "Expected an enumeration value.")?;
+                if !is_empty(element) {
+                    return decode_error("Expected an enumeration value.");
+                }
 
                 match names(root, additions).find(|(name, _)| name == &element.name) {
                     Some((name, number)) => Ok(self.enumeration_value(name, *number)),
@@ -594,7 +609,7 @@ impl<'a> Coder<'a> {
                     };
 
                     if let Some(what) = error {
-                        return Err(Error::decode(what, 0).in_member(&child.name));
+                        return Err(Error::decode(what, child.at).in_member(&child.name));
                     }
 
                     found[index] = Some(child);
@@ -605,8 +620,10 @@ impl<'a> Coder<'a> {
                     next = next.max(after);
                 }
                 None => {
-                    return Err(Error::decode("The type has no member of this name.", 0)
-                        .in_member(&child.name));
+                    return Err(
+                        Error::decode("The type has no member of this name.", child.at)
+                            .in_member(&child.name),
+                    );
                 }
             }
         }
@@ -627,7 +644,7 @@ impl<'a> Coder<'a> {
                 Some(inner) => {
                     let ty = self
                         .member_type(member, &map)
-                        .ok_or_else(|| Error::decode("Bad AnyDefinedBy choice.", 0))?;
+                        .ok_or_else(|| Error::decode("Bad AnyDefinedBy choice.", inner.at))?;
                     let value = self
                         .decode(ty, inner, depth + 1)
                         .map_err(|error| error.in_member(&member.name))?;
@@ -638,9 +655,13 @@ impl<'a> Coder<'a> {
                     (Missing::Default, Some(default)) => {
                         map.push((Cow::Borrowed(member.name.as_str()), default.reborrow()))
                     }
+                    // Where the element is that it is not found in.
                     (Missing::Error, _) => {
-                        return Err(Error::decode("A member is not found in the element.", 0)
-                            .in_member(&member.name));
+                        return Err(Error::decode(
+                            "A member is not found in the element.",
+                            element.at,
+                        )
+                        .in_member(&member.name));
                     }
                     _ => {}
                 },
@@ -661,9 +682,11 @@ impl<'a> Coder<'a> {
     /// The text of `element`, which has no elements in it.
     fn text<'e>(&self, element: &'e Element) -> Result<&'e str> {
         match &element.text {
-            _ if !element.children.is_empty() => decode_error("Expected text, not elements."),
+            _ if !element.children.is_empty() => {
+                decode_error("Expected text, not elements.", element.at)
+            }
             Some(text) => Ok(text),
-            None => decode_error("Expected text in the XML element."),
+            None => decode_error("Expected text in the XML element.", element.at),
         }
     }
 
@@ -676,7 +699,9 @@ impl<'a> Coder<'a> {
     /// The text of `element`, which has no elements in it, or nothing.
     fn text_or_nothing<'e>(&self, element: &'e Element) -> Result<&'e str> {
         match &element.text {
-            _ if !element.children.is_empty() => decode_error("Expected text, not elements."),
+            _ if !element.children.is_empty() => {
+                decode_error("Expected text, not elements.", element.at)
+            }
             text => Ok(text.as_deref().unwrap_or("")),
         }
     }
@@ -692,7 +717,7 @@ impl<'a> Coder<'a> {
 
             match control {
                 Some(control) => text.push(control),
-                None => return decode_error("Expected text in the XML element."),
+                None => return decode_error("Expected text in the XML element.", element.at),
             }
 
             text.push_str(child.tail.as_deref().unwrap_or(""));
@@ -702,6 +727,9 @@ impl<'a> Coder<'a> {
     }
 
     fn decode(&self, id: TypeId, element: &Element, depth: usize) -> Result<Value<'a>> {
+        let at = element.at;
+        let decode_error = |what| decode_error(what, at);
+
         if depth > MAX_DEPTH {
             return decode_error("The data is nested too deeply.");
         }
@@ -710,7 +738,7 @@ impl<'a> Coder<'a> {
             Kind::Ref(_) => decode_error("The type has no contents of its own."),
             Kind::Boolean => match element.children.as_slice() {
                 [value] if is_blank(&element.text) && is_blank(&value.tail) => {
-                    boolean(value).map(Value::Boolean)
+                    boolean(value, at).map(Value::Boolean)
                 }
                 _ => decode_error("Expected <true/> or <false/>."),
             },
@@ -727,13 +755,16 @@ impl<'a> Coder<'a> {
                 [] => xml_real(
                     self.text(element)?.trim_matches(is_space),
                     self.types.lenient,
+                    at,
                 )
                 .map(Value::Real),
                 // The special values are empty elements (X.693 8.3.8).
                 [special] if is_blank(&element.text) && is_blank(&special.tail) => {
-                    empty(special, "Expected a real.")?;
+                    if !is_empty(special) {
+                        return decode_error("Expected a real.");
+                    }
 
-                    match special.name.as_str() {
+                    match &*special.name {
                         "PLUS-INFINITY" => Ok(Value::Real(f64::INFINITY)),
                         "MINUS-INFINITY" => Ok(Value::Real(f64::NEG_INFINITY)),
                         "NOT-A-NUMBER" => Ok(Value::Real(f64::NAN)),
@@ -806,7 +837,9 @@ impl<'a> Coder<'a> {
                     _ => return decode_error("Expected one enumeration value, not more."),
                 };
 
-                empty(inner, "Expected an enumeration value.")?;
+                if !is_empty(inner) {
+                    return decode_error("Expected an enumeration value.");
+                }
 
                 match names(root, additions).find(|(name, _)| name == &inner.name) {
                     Some((name, number)) => Ok(self.enumeration_value(name, *number)),
@@ -837,25 +870,25 @@ impl<'a> Coder<'a> {
                     .collect::<Result<Vec<_>>>()
                     .map(Value::List)
             }
-            Kind::Utc => time_error(time::utc_time_from_string(self.text(element)?, false))
+            Kind::Utc => time_error(at, time::utc_time_from_string(self.text(element)?, false))
                 .map(Value::DateTime),
-            Kind::Generalized => time_error(time::generalized_time_from_string(
-                self.text(element)?,
-                false,
-            ))
+            Kind::Generalized => time_error(
+                at,
+                time::generalized_time_from_string(self.text(element)?, false),
+            )
             .map(Value::DateTime),
             Kind::Date => {
-                time_error(iso::date_from_string(self.trimmed(element)?)).map(Value::Date)
+                time_error(at, iso::date_from_string(self.trimmed(element)?)).map(Value::Date)
             }
             Kind::TimeOfDay => {
-                time_error(iso::time_from_string(self.trimmed(element)?)).map(Value::Time)
+                time_error(at, iso::time_from_string(self.trimmed(element)?)).map(Value::Time)
             }
-            Kind::DateTime => {
-                time_error(iso::date_time_from_string(self.trimmed(element)?)).map(Value::DateTime)
-            }
+            Kind::DateTime => time_error(at, iso::date_time_from_string(self.trimmed(element)?))
+                .map(Value::DateTime),
             Kind::Duration => {
                 let text = self.trimmed(element)?;
-                time::validate_duration(text).map_err(|_| Error::decode("Invalid DURATION.", 0))?;
+                time::validate_duration(text)
+                    .map_err(|_| Error::decode("Invalid DURATION.", at))?;
                 Ok(Value::text(text))
             }
             // One element, of the alternative (X.680 29.11), which is one

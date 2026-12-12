@@ -27,7 +27,12 @@ type with an extension marker, and XER no such element of one, and no
 attribute, namespace, comment, processing instruction, CDATA section or
 XML declaration but that of XER, unless the specification is loaded
 with ``lenient=True``. Every error of the package is an
-``asnkitrt.Error``.
+``asnkitrt.Error``. The ``offset`` of a ``DecodeError`` is where in the
+data the error is, in bits for PER and UPER and in bytes for the other
+codecs; for JER and XER, in bytes of the UTF-8 of the text, as the
+other runtimes have it, and ``str()`` of the error does not tell it.
+What is not JSON or not XML is told in the words of the other runtimes
+too, as ``The XML ends before the document element is closed.``
 
 Known limits:
 

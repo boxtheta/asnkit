@@ -245,6 +245,27 @@ describe('codecs', () => {
     assert.deepEqual(spec.decode('Record', '{"id":1,"name":"x"}'), { id: 1, name: 'x' });
   });
 
+  test('the offset of an error in text is in bytes of its UTF-8', () => {
+    const jer = new Specification(TYPES, 'jer');
+    const xer = new Specification(TYPES, 'xer');
+
+    assert.throws(() => jer.decode('Record', '{"name":"é","id":true}'), {
+      name: 'DecodeError',
+      message: 'Record.id: Expected a JSON integer.',
+      offset: 18,
+    });
+    assert.throws(() => xer.decode('Record', '<Record><name>é</name><zzz/></Record>'), {
+      name: 'DecodeError',
+      message: 'Record.zzz: The type has no member of this name.',
+      offset: 23,
+    });
+    assert.throws(() => xer.decode('Record', '<Record><id>1</id'), {
+      name: 'DecodeError',
+      message: 'Record: The XML ends before the document element is closed.',
+      offset: 17,
+    });
+  });
+
   test('the length of BER', () => {
     const spec = new Specification(TYPES, 'ber');
     const data = bytes('3003800101ffff');
