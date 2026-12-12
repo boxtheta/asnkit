@@ -684,7 +684,6 @@ class SchemaTest(unittest.TestCase):
         refuse."""
 
         import asnkitrt
-        from tests import compiled
 
         assert BINARY is not None
 
@@ -714,8 +713,14 @@ class SchemaTest(unittest.TestCase):
         with open(self.compiled_schema(text, "json-schema")) as fin:
             document = json.load(fin)
 
-        python = compiled.compile_string(text, "jer")
+        # Compiled here and not as a fixture of tests/fixtures, as this
+        # test is skipped where the fixtures are made again.
         source = os.path.join(self.directory.name, "spec.asn")
+        asni = os.path.join(self.directory.name, "spec.asni")
+        subprocess.run(
+            [BINARY, "compile", "-o", asni, source], check=True, capture_output=True
+        )
+        python = asnkitrt.load_asni_file(asni, "jer")
         values: list[tuple[str, Any, bool]] = [
             ("S", {"p": 1, "q": None}, True),
             ("S", {"p": None}, False),

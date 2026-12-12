@@ -741,12 +741,11 @@ impl<'a> Coder<'a> {
                 }
                 _ => decode_error("Expected a JSON string."),
             },
-            Kind::Choice(members)
-                if let Some(kinds) = jer.and_then(|jer| jer.unwrapped.as_ref()) =>
-            {
-                self.decode_unwrapped(members, kinds, json, at, depth)
-            }
             Kind::Choice(members) => {
+                if let Some(kinds) = jer.and_then(|jer| jer.unwrapped.as_ref()) {
+                    return self.decode_unwrapped(members, kinds, json, at, depth);
+                }
+
                 // An object of exactly one member (X.697 31.3.1).
                 let given = match object(json, at)? {
                     [] => return decode_error("Expected an alternative of the CHOICE."),
