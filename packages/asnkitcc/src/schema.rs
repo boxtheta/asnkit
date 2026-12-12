@@ -42,6 +42,10 @@
 //! nor what is encoded. An XML Schema has none: a `default` of XSD is
 //! put in an element that is present and empty, where XER leaves out a
 //! member of its default.
+//!
+//! The JSON Schema permits null for an OPTIONAL or DEFAULT member too,
+//! which the decoders read as the member not being there (X.697 27.3.4),
+//! unless it is a NULL, of which null is the value.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -636,6 +640,88 @@ fn reference_to(key: &str) -> Json {
     object([("$ref", Json::Str(format!("#/$defs/{key}")))])
 }
 
+/// If a member may be given as null for not being there: one that is
+/// OPTIONAL or DEFAULT, of a type no value of which is null, as one of a
+/// NULL and an open type is (X.697 27.3.4), as the decoders read it.
+fn null_is_absent(types: &Types, member: &MemberInfo) -> bool {
+    !mandatory(member)
+        && !matches!(
+            types.kind(member.ty),
+            Kind::Null | Kind::Any | Kind::AnyDefinedBy { .. } | Kind::OpenType
+        )
+}
+
+/// The keywords of JSON Schema that tell only of the values of one type,
+/// and that any other value, as null, passes.
+const OF_ONE_TYPE: [&str; 18] = [
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "items",
+    "minItems",
+    "maxItems",
+    "properties",
+    "required",
+    "dependentRequired",
+    "dependentSchemas",
+    "additionalProperties",
+    "minProperties",
+    "maxProperties",
+    "propertyNames",
+];
+
+/// If the keywords tell only of the values of one type, as the bounds of
+/// the parts of the `anyOf` of a union of ranges do.
+fn of_one_type<'a>(mut members: impl Iterator<Item = &'a (String, Json)>) -> bool {
+    members.all(|(name, value)| match (name.as_str(), value) {
+        ("anyOf", Json::Array(parts)) => parts
+            .iter()
+            .all(|part| matches!(part, Json::Object(inner) if of_one_type(inner.iter()))),
+        (name, _) => OF_ONE_TYPE.contains(&name),
+    })
+}
+
+/// The schema, which also permits null: as one more type, if it is of
+/// one type, as one more of its `anyOf`, if it is only that, and else as
+/// an `anyOf` of it and null.
+fn or_null(schema: Json) -> Json {
+    let null = || object([("type", text("null"))]);
+    let mut members = match schema {
+        Json::Object(members) => members,
+        Json::Bool(false) => return null(),
+        schema => return schema,
+    };
+    let typed = members
+        .iter()
+        .any(|(name, value)| name == "type" && matches!(value, Json::Str(_)));
+
+    if typed && of_one_type(members.iter().filter(|(name, _)| name != "type")) {
+        for (name, value) in &mut members {
+            if name == "type"
+                && let Json::Str(single) = value
+            {
+                *value = Json::Array(vec![text(single), text("null")]);
+            }
+        }
+
+        return Json::Object(members);
+    }
+
+    if let [(name, Json::Array(parts))] = members.as_mut_slice()
+        && name == "anyOf"
+    {
+        parts.push(null());
+
+        return Json::Object(members);
+    }
+
+    object([("anyOf", Json::Array(vec![Json::Object(members), null()]))])
+}
+
 impl Json {
     fn push(&mut self, name: &str, value: Json) {
         if let Json::Object(members) = self {
@@ -1123,6 +1209,12 @@ impl JsonSchema<'_> {
                 _ => self.reference(member.ty, &inner, depth + 1)?,
             };
 
+            // A member that is not there may be given as null, which is
+            // then not a value of its type (X.697 27.3.4).
+            if null_is_absent(self.types, member) {
+                schema = or_null(schema);
+            }
+
             if member.has_default() {
                 self.default_of(member, &mut schema, &inner);
             }
@@ -1135,8 +1227,10 @@ impl JsonSchema<'_> {
         }
 
         // An addition that must be there is so if it or an addition of its
-        // group, or one after it, is (X.680 25.13, 25.15).
+        // group, or one after it, is (X.680 25.13, 25.15): one given as
+        // null is not there.
         let mut dependent = Vec::new();
+        let mut dependent_schemas = Vec::new();
         let mut before: Vec<&str> = Vec::new();
 
         for unit in addition_units(members) {
@@ -1153,7 +1247,27 @@ impl JsonSchema<'_> {
                     .map(|name| text(name))
                     .collect();
 
-                if !names.is_empty() {
+                if names.is_empty() {
+                    continue;
+                }
+
+                if null_is_absent(self.types, member) {
+                    let null = Json::Object(vec![(
+                        member.name.clone(),
+                        object([("type", text("null"))]),
+                    )]);
+
+                    dependent_schemas.push((
+                        member.name.clone(),
+                        object([(
+                            "anyOf",
+                            Json::Array(vec![
+                                object([("required", Json::Array(names))]),
+                                object([("properties", null)]),
+                            ]),
+                        )]),
+                    ));
+                } else {
                     dependent.push((member.name.clone(), Json::Array(names)));
                 }
             }
@@ -1170,6 +1284,10 @@ impl JsonSchema<'_> {
 
         if !dependent.is_empty() {
             schema.push("dependentRequired", Json::Object(dependent));
+        }
+
+        if !dependent_schemas.is_empty() {
+            schema.push("dependentSchemas", Json::Object(dependent_schemas));
         }
 
         if members.additions.is_none() {

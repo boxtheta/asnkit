@@ -676,6 +676,90 @@ class SchemaTest(unittest.TestCase):
         ]:
             self.assertFalse(xsd.validate(etree.fromstring(wrong)), wrong)
 
+    def test_null_for_a_member_that_is_not_there(self) -> None:
+        """An OPTIONAL or DEFAULT member may be given as null for not being
+        there, unless its type has a value that is null, a NULL or an open
+        type (X.697 27.3.4): the JSON Schema takes what the decoders of
+        the Rust and the Python runtimes take, and refuses what they
+        refuse."""
+
+        import asnkitrt
+        from tests import compiled
+
+        assert BINARY is not None
+
+        text = (
+            "Absent DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+            "Colour ::= ENUMERATED { red, green }\n"
+            "Nothing ::= NULL\n"
+            "Shape ::= CHOICE { circle INTEGER, square BOOLEAN }\n"
+            "S ::= SEQUENCE {\n"
+            "    p INTEGER,\n"
+            "    q BOOLEAN OPTIONAL,\n"
+            "    r INTEGER (0..7 | 10) OPTIONAL,\n"
+            "    t Colour DEFAULT green,\n"
+            "    v NULL OPTIONAL,\n"
+            "    w Nothing DEFAULT NULL,\n"
+            "    x Shape OPTIONAL,\n"
+            "    z REAL OPTIONAL,\n"
+            "    o SEQUENCE { i INTEGER } OPTIONAL,\n"
+            "    l SEQUENCE OF INTEGER DEFAULT {}\n"
+            "}\n"
+            "P ::= SET { left INTEGER, right BOOLEAN OPTIONAL }\n"
+            "T ::= SEQUENCE { a INTEGER, ...,\n"
+            "    [[ b INTEGER, c BOOLEAN OPTIONAL ]], d NULL OPTIONAL, e INTEGER OPTIONAL }\n"
+            "END\n"
+        )
+
+        with open(self.compiled_schema(text, "json-schema")) as fin:
+            document = json.load(fin)
+
+        python = compiled.compile_string(text, "jer")
+        source = os.path.join(self.directory.name, "spec.asn")
+        values: list[tuple[str, Any, bool]] = [
+            ("S", {"p": 1, "q": None}, True),
+            ("S", {"p": None}, False),
+            ("S", {"p": 1, "r": None, "t": None, "x": None, "z": None}, True),
+            ("S", {"p": 1, "o": None, "l": None}, True),
+            ("S", {"p": 1, "o": {"i": None}}, False),
+            ("S", {"p": 1, "v": None, "w": None}, True),
+            ("P", {"left": 1, "right": None}, True),
+            ("P", {"left": None}, False),
+            # An addition given as null is not there, and needs none
+            # before it, but one of a NULL is there.
+            ("T", {"a": 1, "c": None, "e": None}, True),
+            ("T", {"a": 1, "c": True}, False),
+            ("T", {"a": 1, "e": 1}, False),
+            ("T", {"a": 1, "d": None}, False),
+            ("T", {"a": 1, "b": None}, False),
+            ("T", {"a": 1, "b": 2, "c": None, "d": None, "e": None}, True),
+        ]
+
+        for name, value, valid in values:
+            encoded = json.dumps(value).encode()
+            schema: dict[str, Any] = dict(document, **{"$ref": f"#/$defs/{name}"})
+
+            self.assertEqual(
+                jsonschema.Draft202012Validator(schema).is_valid(value),
+                valid,
+                f"{name} {encoded.decode()}",
+            )
+
+            rust = subprocess.run(
+                [BINARY, "convert", "--quiet", "-t", name, "--from", "jer"]
+                + ["--to", "jer", source],
+                input=encoded,
+                capture_output=True,
+            )
+
+            self.assertEqual(rust.returncode == 0, valid, f"{name} {encoded.decode()}")
+
+            if valid:
+                python.decode(name, encoded)
+            else:
+                with self.assertRaises(asnkitrt.DecodeError):
+                    python.decode(name, encoded)
+
 
 if __name__ == "__main__":
     unittest.main()
