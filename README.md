@@ -7,20 +7,11 @@
 [![npm](https://img.shields.io/npm/v/asnkitrt)](https://www.npmjs.com/package/asnkitrt)
 
 > [!NOTE]
-> `trunk` is at **2.0.0-rc91**, a release candidate, and this README
-> describes it. The registries still serve 1.2.0 by default, and 1.2.0
-> cannot read the version 2 `.asni` files that the 2.0 compiler writes.
-> Until 2.0.0 is released, ask for the release candidate explicitly:
-> `pip install --pre asnkitrt`, `cargo install asnkitcc --version 2.0.0-rc91`
-> (and the same `--version` for each plugin), `cargo add asnkitrt@2.0.0-rc91`
-> and `npm install asnkitrt@next`.
->
-> Release candidates of a new major version make no promise of
-> compatibility with each other: the APIs, the command line and the
-> `.asni` format may change between them, as the header of `.asni` files
-> did between rc4 and rc5. Use the same release candidate for the
-> compiler, the plugins and the runtimes, and compile your `.asni` files
-> again when you move to another. See [CHANGELOG.md](CHANGELOG.md).
+> 2.0.0 is a major release. 1.2.0 cannot read the version 2 `.asni`
+> files that the 2.0 compiler writes, and the APIs and the command line
+> have changed. Upgrade the compiler, the plugins and the runtimes
+> together, and compile your `.asni` files again, those made by a
+> release candidate too. See [CHANGELOG.md](CHANGELOG.md).
 
 An [ASN.1](https://en.wikipedia.org/wiki/Abstract_Syntax_Notation_One)
 toolkit that parses a specification once, so that encoding and decoding
@@ -253,9 +244,6 @@ cargo add asnkitrt                   # Encode and decode in Rust.
 npm install asnkitrt                 # Encode and decode in browsers and Node.js.
 npm install asnkit-compiler          # Compile ASN.1 in browsers and Node.js.
 ```
-
-While `trunk` is a release candidate, add the pre-release flags from the
-note at the top of this README.
 
 ## Example
 
