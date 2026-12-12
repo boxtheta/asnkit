@@ -554,6 +554,12 @@ impl<'a> Coder<'a> {
                         .map_err(|error| error.in_member(&member.name))?
                         .into(),
                 )),
+                // An element named as the items are, with that of the
+                // alternative in it, as the Python runtime wrote an item of
+                // a recursive type before, if lenient.
+                None if self.types.lenient && element.name == name.replace(' ', "_") => {
+                    self.decode(id, element, depth)
+                }
                 None if members.additions.is_some() => {
                     Ok(Value::Choice(Cow::Borrowed(""), Value::Null.into()))
                 }

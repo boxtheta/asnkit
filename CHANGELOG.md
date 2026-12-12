@@ -123,12 +123,18 @@ scripts that worked with 1.2.0 is marked **Breaking:**.
   values of zero and a `WITH COMPONENTS` of its base, of single values
   or value ranges, as `REAL (0 | WITH COMPONENTS {..., base (10)})`. A
   value range of a `REAL`, as `REAL (0<..<PLUS-INFINITY)`, is not
-  JER-visible, and the error tells so. A JER encoder refuses a value of
-  an alternative of a `CHOICE` that is `UNWRAPPED` that it would write
-  as a kind of JSON value the alternative is not written as, as minus
-  zero, an infinity or NaN of such a `REAL`, which a decoder would take
-  as another alternative. The JER of the
-  runtimes for Rust, Python and the JVM, and so of WebAssembly, C and
+  JER-visible, and the error tells so. Nor is a constraint with an
+  extension marker, which leaves those it is applied to as they are:
+  `REAL (0 | WITH COMPONENTS {..., base (10)}) (0, ...)` is a number,
+  and the schemas of `asnkitcc schema` have it so, of the values of the
+  root of the type its constraint is applied to (X.680 50.11, I.4.2.3),
+  which `real_values` of `.asni` 2.2 has after the extension marker. A
+  JER encoder refuses a value of an alternative of a `CHOICE` that is
+  `UNWRAPPED` that it would write as a kind of JSON value the
+  alternative is not written as, as minus zero, an infinity or NaN of
+  such a `REAL`, which a decoder would take as another alternative. The
+  JER of the runtimes for Rust, Python and the JVM, and so of
+  WebAssembly, C and
   `asnkitcc convert`, encodes and decodes with them, and the JSON
   Schema of `asnkitcc schema` describes the JSON they make; the XML
   Schema and the DTD, of XER, do not change. A value of any JSON is
@@ -341,6 +347,15 @@ What is encoded and decoded changes as follows:
   version, where it was taken modulo that number.
 - BER: a `SEQUENCE` or a `SET` of indefinite length with additions not
   known was not decoded.
+- XER, in the runtime for Python: an item of a `SEQUENCE OF` or a
+  `SET OF` of a `CHOICE` that refers to itself, as `JsonValue ::=
+  CHOICE { number REAL, array SEQUENCE OF JsonValue }`, is the element
+  of its alternative (X.680 26.5, 26.8, Table 5), as in the other
+  runtimes, where it was in an element named as the items are:
+  `<number>1.5E0</number>` in an `array`, where it was
+  `<JsonValue><number>1.5E0</number></JsonValue>`. Neither runtime read
+  what the other wrote. Told to be lenient, every runtime reads what
+  the runtime for Python wrote.
 - XER: an item of a `SEQUENCE OF` of `EXTERNAL` is `<SEQUENCE>` (X.680
   Table 4), where it was `<EXTERNAL>`. The runtime for Python wrote a
   tab, a line feed or a carriage return that was the whole text of a

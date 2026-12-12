@@ -1390,6 +1390,18 @@ values are extensible:
   value: a union with it permits any value, and `EXCEPT` it leaves out
   none.
 
+A `REAL` that is extensible may have values its root does not have,
+of a later version, but only those of the root of the type its last
+constraint is applied to (X.680 50.11). The values that are known
+follow the `ExtensionMarker`, written as those of the root, with an
+`UnsupportedValue` after them if they may be more: `REAL (0 | WITH
+COMPONENTS {..., base (10)}) (0, ...)` is `[0, UnsupportedValue,
+ExtensionMarker, Range(Excluded(MinusInfinity), Excluded(-0.0)),
+Range(0, Excluded(PlusInfinity)), UnsupportedValue]`, a number, which
+JER never writes as a string.
+Nothing follows the `ExtensionMarker` if the `REAL` may have any
+value, as `REAL (0, ...)` may.
+
 A `REAL` none of whose constraints changes the values it has, of its
 own or of the type it names, has no `real_values`. A
 `ReferencedType` has them of its own if its constraints change those
@@ -1633,9 +1645,10 @@ a reference with no `jer` has those of the type it refers to, and
   COMPONENTS {..., base (10)})`. A value range of a `REAL` is not
   JER-visible (X.697 7.2.2 m), as `REAL (0<..<PLUS-INFINITY)`, nor what
   follows `EXCEPT` (7.2.6) nor a constraint with an extension marker
-  (7.2.2 g), and `REAL (MINUS-INFINITY<..<PLUS-INFINITY)` has minus zero
-  anyway, which is greater than every negative number (X.680 51.4.2
-  NOTE). A `BIT STRING` is 8 if its size has one value, and else 32.
+  (7.2.2 g), which leaves those before it as they are: `REAL (0 | WITH
+  COMPONENTS {..., base (10)}) (0, ...)` is 4. And `REAL
+  (MINUS-INFINITY<..<PLUS-INFINITY)` has minus zero anyway, which is
+  greater than every negative number (X.680 51.4.2 NOTE). A `BIT STRING` is 8 if its size has one value, and else 32.
 - `object`, of a `SET OF` of a `SEQUENCE` of two members (X.697 17.2).
 - `array`, of a `SEQUENCE` (X.697 14.2).
 - `base64`, of an `OCTET STRING` (X.697 15.2).
@@ -1721,7 +1734,9 @@ XER writes a value in one form of those X.693 allows:
   type that is encoded, a member after the member and an item of a
   `SEQUENCE OF` or a `SET OF` as [Values](#values) tells, but for an
   item that is a `BOOLEAN`, an `ENUMERATED` or a `CHOICE`, which has no
-  element of its own (X.693 9.3.6).
+  element of its own, as the type of the items is or refers to, and so
+  one of a `CHOICE` that refers to itself (X.680 26.5, 26.8, Table 5,
+  X.693 8.3.5, 8.3.7).
 
 - An element with no text and no elements in it as `<name />`, with a
   space before the `/`. In text, `&`, `<` and `>` are `&amp;`, `&lt;`
@@ -1800,7 +1815,9 @@ does not have of the type:
   [Values](#values) tells, but for a `BOOLEAN`, an `ENUMERATED` and a
   `CHOICE`, which have none, and a `NULL`, which is named as its type
   (X.680 26.3 to 26.10). A decoder told to be lenient reads a `NULL`
-  named as the items are too, as XER was written before. The error
+  named as the items are too, as XER was written before, and a `CHOICE`
+  in an element named as the items are, as the runtime for Python wrote
+  an item of a `CHOICE` that refers to itself before. The error
   tells the index of the item, as `L[1]`.
 - Text where there are elements, as in a `SEQUENCE`, a `CHOICE` or an
   `ENUMERATED`, but white space, and elements where there is text, as in

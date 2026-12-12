@@ -1335,17 +1335,21 @@ class JerInstructionsTest(unittest.TestCase):
             other = asnkitrt.runtime.load(read_file("jer_instructions.asni"), codec)
 
             for name, value, _ in values:
-                # Of XER, an item of a SEQUENCE OF a CHOICE that refers to
-                # itself is not written alike by the runtimes for Python
-                # and Rust, which is not of JER: it is left out here.
-                if codec == "xer" and value[0] == "array":
-                    continue
-
                 with self.subTest(codec=codec, name=name, value=value):
                     decoded = other.decode(name, other.encode(name, value))
 
                     # With the sign of a zero.
                     self.assertEqual(to_json(decoded), to_json(value))
+
+        # An item of XER of the array of a CHOICE that refers to itself is
+        # the element of its alternative (X.680 26.5, 26.8, Table 5).
+        xer = asnkitrt.runtime.load(read_file("jer_instructions.asni"), "xer")
+
+        self.assertEqual(
+            xer.encode("JsonValue", values[2][1]),
+            b"<JsonValue><array><number>1.5E0</number>"
+            b"<number><PLUS-INFINITY /></number></array></JsonValue>",
+        )
 
         # GSER, which is encoded only, has no minus zero, as before.
         gser = asnkitrt.runtime.load(read_file("jer_instructions.asni"), "gser")

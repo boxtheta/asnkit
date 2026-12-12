@@ -864,6 +864,10 @@ def indent_xml(element, indent, level=0):
 class Type(BaseType):
     # Whether it reads what XER was written as before.
     lenient = False
+    # Whether an item of it in a SEQUENCE OF or a SET OF is its value, with
+    # no element of its own, as one of a BOOLEAN, an ENUMERATED and a
+    # CHOICE is (X.680 26.5, Table 5, X.693 8.3.5, 8.3.7).
+    bare_items = False
 
     def __init__(self, name, type_name):
         super().__init__(name.replace(" ", "_"), type_name)
@@ -1056,6 +1060,8 @@ class ArrayType(Type):
 
 
 class Boolean(Type):
+    bare_items = True
+
     def __init__(self, name):
         super(Boolean, self).__init__(name, "BOOLEAN")
 
@@ -1335,6 +1341,8 @@ class ObjectIdentifier(StringType):
 
 
 class Enumerated(Type):
+    bare_items = True
+
     def __init__(self, name, values, numeric):
         super(Enumerated, self).__init__(name, "ENUMERATED")
 
@@ -1449,6 +1457,8 @@ class SetOf(ArrayType):
 
 
 class Choice(Type):
+    bare_items = True
+
     def __init__(self, name, members, has_extension_marker):
         super(Choice, self).__init__(name, "CHOICE")
         self.members = members
@@ -1522,12 +1532,22 @@ class Choice(Type):
             e.add_location(member)
             raise e
 
-    def decode_of(self, element):
+    def decode_of(self, element, item_name=None):
+        """The element of the alternative (X.680 26.5, Table 5), or, if
+        lenient, an element named as the items are, `item_name` or its own
+        name, with that of the alternative in it, as XER of an item of a
+        recursive type was written before.
+
+        """
+
         name = element.tag
 
         try:
             member = self.name_to_member[name]
         except KeyError:
+            if self.lenient and name == (item_name or self.name):
+                return self.decode(element)
+
             if self.has_extension_marker:
                 return (None, None)
 
@@ -1769,6 +1789,23 @@ class Recursive(compiler.Recursive, Type):
 
     def decode(self, element):
         return self._inner.decode(element)
+
+    def encode_of(self, data):
+        # An item is written as one of the type referred to is (X.680
+        # 26.8), named as the items are if it has an element of its own.
+        if self._inner.bare_items:
+            return self._inner.encode_of(data)
+
+        return self.encode(data)
+
+    def decode_of(self, element):
+        if isinstance(self._inner, Choice):
+            return self._inner.decode_of(element, self.name)
+
+        if self._inner.bare_items:
+            return self._inner.decode_of(element)
+
+        return super().decode_of(element)
 
 
 class CompiledType(compiler.CompiledType):
