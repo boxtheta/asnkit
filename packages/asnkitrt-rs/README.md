@@ -181,8 +181,8 @@ makes a wrong value of one that is right:
 - An arc of an `OBJECT IDENTIFIER` written with a leading zero in JER and
   XER, as `1.2.03`, is taken as `1.2.3`; the runtime for Python keeps
   the text as it is.
-- A value is decoded 128 levels deep at most, as in the runtime for the
-  JVM; the runtime for Python goes as deep as its recursion limit.
+- A value is encoded and decoded 128 levels deep at most, as in the
+  runtimes for Python and the JVM.
 
 Not supported: `ANY` in JER and XER, which need its type, and the
 type `EMBEDDED PDV`. The `SIZE` of a `CHARACTER STRING` counts the

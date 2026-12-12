@@ -279,17 +279,19 @@ pub(crate) fn parse(whole: &str, lenient: bool) -> Result<Element<'_>> {
                     return malformed(whole, at);
                 }
 
-                if stack.len() >= MAX_DEPTH {
-                    return Err(Error::decode("The XML is nested too deeply.", at));
-                }
-
                 // The attributes have to be well formed, even to be left out,
                 // which the reader does not look at all of: the tag is looked
-                // at again, as `diagnose()` does, if it has any.
+                // at again, as `diagnose()` does, if it has any. A tag that is
+                // not well formed is that before it is too deep, as the
+                // runtimes for Python and the JVM read it.
                 let attributes = !start.attributes_raw().trim_ascii_start().is_empty();
 
                 if attributes && diagnose_start_tag(whole, at).is_err() {
                     return malformed(whole, at);
+                }
+
+                if stack.len() >= MAX_DEPTH {
+                    return Err(Error::decode("The XML is nested too deeply.", at));
                 }
 
                 // A namespace is declared with an attribute.
@@ -1082,6 +1084,12 @@ mod tests {
                 "The XML is nested too deeply.",
                 3 * MAX_DEPTH
             ))
+        );
+
+        // A tag too deep that is not well formed is that first.
+        assert_eq!(
+            parse(&("<a>".repeat(MAX_DEPTH) + "<a b>"), true),
+            Err(Error::decode(TAG, 3 * MAX_DEPTH))
         );
     }
 

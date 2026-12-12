@@ -289,7 +289,7 @@ class CheckConstraintsTest(BaseTest):
                 [3, 4, 5],
                 "A: Expected a list of between 2 and 2 elements, but got 3.",
             ),
-            ("A", [3, 6], "A: Expected an integer between 3 and 5, but got 6."),
+            ("A", [3, 6], "A[1]: Expected an integer between 3 and 5, but got 6."),
             (
                 "C",
                 [3, 4, 5],

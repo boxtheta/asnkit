@@ -424,6 +424,13 @@
    "value": {"$choice": ["list", [{"$choice": ["i", 1]}]]},
    "reencoded": "<JI><list><i>1</i></list></JI>",
    "why": "Named as the items are given."
+  },
+  {
+   "type": "JV",
+   "xer": "<JV><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></JV>",
+   "value": {"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", [{"$choice": ["array", []]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]}]]},
+   "reencoded": "<JV><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array /></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></JV>",
+   "why": "Each item, a CHOICE, is a level of its own without an element of its own (X.693 9.3.4): the 64th SEQUENCE OF is 127 levels below the type, and is not too deep."
   }
  ],
  "errors": [
@@ -1260,6 +1267,22 @@
    "message": "The XML is nested too deeply.",
    "offset": 384,
    "why": "XML nested more than 128 deep is refused, at the start tag of the element that is too deep, before the data ends."
+  },
+  {
+   "type": "JV",
+   "xer": "<JV><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><array><number>1</number></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></array></JV>",
+   "location": "JV.array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].array[0].number",
+   "message": "The data is nested too deeply.",
+   "offset": 452,
+   "why": "An item of the 64th SEQUENCE OF is a CHOICE 128 levels below the type, and its alternative is 129 below it: the value is nested more than 128 deep, though the XML is 66 deep only, and is refused at the element too deep."
+  },
+  {
+   "type": "L",
+   "xer": "<L><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a b>",
+   "location": "L",
+   "message": "The XML has a tag that is not well formed.",
+   "offset": 384,
+   "why": "A tag that is not well formed is refused as such, even where the XML is too deep."
   }
  ]
 }

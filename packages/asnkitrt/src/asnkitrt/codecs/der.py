@@ -12,6 +12,8 @@ from asnkitrt.codecs.codec import Codec
 
 from . import (
     Error,
+    ErrorWithLocation,
+    Item,
     NamedNumbersMixin,
     ber,
     generalized_time_to_datetime,
@@ -39,6 +41,7 @@ from .ber import (
     encode_length_definite,
     encode_signed_integer,
 )
+from . import depth
 from .compiler import clean_bit_string_value, same_bits, same_items
 
 
@@ -165,7 +168,12 @@ class ConstructedMixin(Lenient, ber.StandardDecodeMixin):
 
         return super().decode(data, offset, values)
 
-    def decode_segments(self, data, offset, length):
+    def decode_segments(self, data, offset, length, below=0):
+        # Each part in parts a level below what it is in. The string itself
+        # is never too deep here, as it is decoded.
+        if below and depth.beyond(self, below):
+            raise self.decode_error(depth.DATA_TOO_DEEP, offset)
+
         segments: list[bytes] = []
         end_offset = None if length is None else offset + length
 
@@ -195,7 +203,7 @@ class ConstructedMixin(Lenient, ber.StandardDecodeMixin):
             )
 
             if constructed:
-                inner, offset = self.decode_segments(data, offset, length)
+                inner, offset = self.decode_segments(data, offset, length, below + 1)
                 segments.extend(inner)
             else:
                 if offset + length > (len(data) if end_offset is None else end_offset):
@@ -355,17 +363,26 @@ class ArrayType(StandardEncodeMixin, Type):
     def encode_content(self, data, values=None):
         encoded_elements = bytearray()
 
-        for entry in data:
-            self.element_type.encode(entry, encoded_elements)
+        for index, entry in enumerate(data):
+            try:
+                self.element_type.encode(entry, encoded_elements)
+            except ErrorWithLocation as e:
+                e.add_location(Item(index))
+                raise e
 
         return encoded_elements
 
     def decode_content(self, data, offset, length):
-        decoded = []
+        decoded: list = []
         start_offset = offset
 
         while (offset - start_offset) < length:
-            decoded_element, offset = self.element_type.decode(data, offset)
+            try:
+                decoded_element, offset = self.element_type.decode(data, offset)
+            except ErrorWithLocation as e:
+                e.add_location(Item(len(decoded)))
+                raise e
+
             # A tag that is not the element's leaves the offset where it
             # was, which would be decoded again without an end.
             ber.check_decode_error(self.element_type, decoded_element, data, offset)
@@ -531,9 +548,15 @@ class SetOf(ArrayType):
     def encode_content(self, data, values=None):
         elements = []
 
-        for entry in data:
+        for index, entry in enumerate(data):
             encoded = bytearray()
-            self.element_type.encode(entry, encoded)
+
+            try:
+                self.element_type.encode(entry, encoded)
+            except ErrorWithLocation as e:
+                e.add_location(Item(index))
+                raise e
+
             elements.append(bytes(encoded))
 
         longest = max((len(element) for element in elements), default=0)
@@ -541,13 +564,18 @@ class SetOf(ArrayType):
         return b"".join(sorted(elements, key=lambda item: padded(item, longest)))
 
     def decode_content(self, data, offset, length):
-        decoded = []
+        decoded: list = []
         start_offset = offset
         previous = None
 
         while (offset - start_offset) < length:
             element_offset = offset
-            decoded_element, offset = self.element_type.decode(data, offset)
+            try:
+                decoded_element, offset = self.element_type.decode(data, offset)
+            except ErrorWithLocation as e:
+                e.add_location(Item(len(decoded)))
+                raise e
+
             # A tag that is not the element's leaves the offset where it
             # was, which would be decoded again without an end.
             ber.check_decode_error(self.element_type, decoded_element, data, offset)
@@ -693,8 +721,16 @@ class GeneralizedTime(StandardEncodeMixin, Type):
             raise self.decode_error(str(error), offset) from None
 
 
+class DepthPolicy(ber.DepthPolicy):
+    def sensitive(self, node):
+        return isinstance(node, ConstructedMixin) or super().sensitive(node)
+
+
 class Compiler(ber.Compiler):
     explicit_tag_class = ExplicitTag
+
+    def depth_policy(self):
+        return DepthPolicy()
 
     def compile_type(self, name, type_descriptor, module_name):
         compiled = super().compile_type(name, type_descriptor, module_name)

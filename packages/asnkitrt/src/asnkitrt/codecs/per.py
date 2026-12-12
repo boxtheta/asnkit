@@ -23,6 +23,7 @@ from . import (
     DecodeError,
     EncodeError,
     ErrorWithLocation,
+    Item,
     OutOfDataError,
     compiler,
     format_bytes,
@@ -39,6 +40,7 @@ from .ber import (
     encode_object_identifier,
     encode_real,
 )
+from . import depth
 from .compiler import (
     enum_values_as_dict,
     enum_values_split,
@@ -1206,15 +1208,23 @@ class ArrayType(Sized, Type):
         elif self.minimum != self.maximum:
             self.encode_length(len(data), encoder)
 
-        for entry in data:
-            self.element_type.encode(entry, encoder)
+        for index, entry in enumerate(data):
+            try:
+                self.element_type.encode(entry, encoder)
+            except ErrorWithLocation as e:
+                e.add_location(Item(index))
+                raise e
 
     def encode_unbound(self, data, encoder):
         encoder.align()
 
         for offset, length in encoder.append_length_determinant_chunks(len(data)):
-            for entry in data[offset : offset + length]:
-                self.element_type.encode(entry, encoder)
+            for index in range(offset, offset + length):
+                try:
+                    self.element_type.encode(data[index], encoder)
+                except ErrorWithLocation as e:
+                    e.add_location(Item(index))
+                    raise e
 
     def decode(self, decoder):
         unbound = self.number_of_bits is None
@@ -1232,19 +1242,32 @@ class ArrayType(Sized, Type):
             length = self.minimum
 
         decoder.spend(length)
+        decoded = []
+        decode = self.element_type.decode
 
-        return [self.element_type.decode(decoder) for _ in range(length)]
+        for index in range(length):
+            try:
+                decoded.append(decode(decoder))
+            except ErrorWithLocation as e:
+                e.add_location(Item(index))
+                raise e
+
+        return decoded
 
     def decode_unbound(self, decoder):
         decoder.align()
         decoded = []
+        decode = self.element_type.decode
 
         for length in decoder.read_length_determinant_chunks():
             decoder.spend(length)
 
             for _ in range(length):
-                decoded_element = self.element_type.decode(decoder)
-                decoded.append(decoded_element)
+                try:
+                    decoded.append(decode(decoder))
+                except ErrorWithLocation as e:
+                    e.add_location(Item(len(decoded)))
+                    raise e
 
         return decoded
 
@@ -2398,7 +2421,9 @@ class Recursive(compiler.Recursive, Type):
 
 
 class AdditionGroup(Sequence):
-    pass
+    # Its members are located as members of the SEQUENCE it is in, as in
+    # the other runtimes.
+    no_error_location = True
 
 
 class CompiledType(compiler.CompiledType):
@@ -2410,6 +2435,8 @@ class CompiledType(compiler.CompiledType):
             # Add member location
             e.add_location(self._type)
             raise e
+        except depth.TooDeep:
+            return depth.again(self).encode(data)
 
         return encoder.as_bytearray()
 
@@ -2424,8 +2451,56 @@ class CompiledType(compiler.CompiledType):
             raise e
 
 
+def data_too_deep(decoder, *_args):
+    return DecodeError(depth.DATA_TOO_DEEP, offset=decoder.number_of_read_bits())
+
+
+def value_too_deep(*_args):
+    return EncodeError(depth.VALUE_TOO_DEEP)
+
+
+class DepthPolicy(depth.Policy):
+    """The levels of PER, as the runtime for Rust has them: what is in an
+    open type is a level below what the open type is of, an ANY DEFINED BY
+    the type of its choice, and an addition group the members in it.
+
+    """
+
+    def children(self, node):
+        if isinstance(node, MembersType):
+            return list(node.root_members) + list(node.additions or [])
+        elif isinstance(node, ArrayType):
+            return [node.element_type]
+        elif isinstance(node, Choice):
+            members = list(node.root_index_to_member.values())
+
+            if node.additions_index_to_member is not None:
+                members += list(node.additions_index_to_member.values())
+
+            return members
+        elif isinstance(node, CharacterString):
+            return list(node.general.root_members) + list(node.general.additions or [])
+        elif isinstance(node, AnyDefinedBy):
+            return list(node.choices.values()) if node.choices else []
+        elif isinstance(node, Recursive):
+            return [node._inner]
+
+        return []
+
+    def extra(self, node):
+        return 0 if isinstance(node, (Recursive, AnyDefinedBy, AdditionGroup)) else 1
+
+    def install(self, node, extra):
+        if extra:
+            node.encode = depth.level(node.encode, value_too_deep)
+            node.decode = depth.level(node.decode, data_too_deep)
+
+
 class Compiler(compiler.Compiler):
     ENCODES_OPEN_TYPES = True
+
+    def depth_policy(self):
+        return DepthPolicy()
 
     def complete_encoding(self, encoded):
         # One octet 0 where it is empty, as of a NULL (X.691 11.2.1,

@@ -1,8 +1,8 @@
 -- Types to decode JER of: a CHOICE, a SEQUENCE and a SET with an
 -- extension marker and without, a REAL, a BIT STRING of no fixed size, an
--- ENUMERATED with an extension marker, a SEQUENCE OF, a SEQUENCE of
--- OPTIONAL and DEFAULT members, and SEQUENCEs with a group of additions
--- and with a DEFAULT addition. tests/files/jer_decoding.json
+-- ENUMERATED with an extension marker, a SEQUENCE OF, one of itself, a
+-- SEQUENCE of OPTIONAL and DEFAULT members, and SEQUENCEs with a group of
+-- additions and with a DEFAULT addition. tests/files/jer_decoding.json
 -- has what a decoder makes of JSON given as these types, and what it
 -- rejects, worked out of X.697.
 
@@ -27,6 +27,8 @@ B ::= BIT STRING
 N ::= ENUMERATED { a, b, ... }
 
 L ::= SEQUENCE OF INTEGER
+
+LL ::= SEQUENCE OF LL
 
 P ::= SEQUENCE {
   a INTEGER OPTIONAL,

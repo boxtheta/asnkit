@@ -2521,8 +2521,8 @@ class BerTest(BaseTest):
 
         self.assertEqual(
             str(cm.exception),
-            "Certificate.tbsCertificate.issuer.rdnSequence: Expected AttributeTypeAndValue "
-            "with tag '30', but got '31'. (At offset: 150)",
+            "Certificate.tbsCertificate.issuer.rdnSequence[6]: Expected "
+            "AttributeTypeAndValue with tag '30', but got '31'. (At offset: 150)",
         )
 
     def test_all_types(self):

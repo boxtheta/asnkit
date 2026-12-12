@@ -51,5 +51,6 @@ required-features = ["std", "jer", "xer"]
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
 flate2 = "1"
-# Numbers keep their digits, as the vectors have integers of any size.
-serde_json = { version = "1", features = ["arbitrary_precision"] }
+# Numbers keep their digits, as the vectors have integers of any size,
+# and cases may be nested deeper than serde_json reads by default.
+serde_json = { version = "1", features = ["arbitrary_precision", "unbounded_depth"] }

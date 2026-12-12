@@ -39,6 +39,7 @@ from . import (
     missing_members,
     read_or,
 )
+from . import depth
 from .compiler import enum_values_as_dict
 from .jer import (
     INTEGER_TOO_LARGE_FOR_REAL,
@@ -1546,7 +1547,8 @@ class Choice(Type):
             member = self.name_to_member[name]
         except KeyError:
             if self.lenient and name == (item_name or self.name):
-                return self.decode(element)
+                # At the level of the item, as its own element.
+                return depth.unbumped(self, self.decode, element)
 
             if self.has_extension_marker:
                 return (None, None)
@@ -1816,6 +1818,8 @@ class CompiledType(compiler.CompiledType):
             # Add member location
             e.add_location(self._type)
             raise e
+        except depth.TooDeep:
+            return depth.again(self).encode(data, indent)
 
         if indent is not None:
             indent_xml(element, indent * " ")
@@ -1889,10 +1893,69 @@ def additions_of(descriptors):
     return (markers[0], markers[1] if len(markers) > 1 else count)
 
 
+def data_too_deep(element, *_args):
+    return DecodeError(depth.DATA_TOO_DEEP, offset_of(element))
+
+
+def value_too_deep(*_args):
+    return EncodeError(depth.VALUE_TOO_DEEP)
+
+
+class DepthPolicy(depth.Policy):
+    """The levels of XER, as the runtime for Rust has them: an ANY DEFINED
+    BY is the type of its choice, and an item of a SEQUENCE OF or a SET
+    OF that is a CHOICE is a level that is not checked, of which only the
+    alternative is, nor is one that is a BOOLEAN or an ENUMERATED.
+
+    """
+
+    def children(self, node):
+        if isinstance(node, ArrayType):
+            return [node.element_type]
+        elif isinstance(node, (MembersType, Choice)):
+            return node.members
+        elif isinstance(node, AnyDefinedBy):
+            return list(node.choices.values()) if node.choices else []
+        elif isinstance(node, Recursive):
+            return [node._inner]
+
+        return []
+
+    def extra(self, node):
+        return 0 if isinstance(node, (Recursive, AnyDefinedBy)) else 1
+
+    def unchecked(self, node):
+        # An item that is a CHOICE is a level of its own.
+        return 1 if isinstance(node, Choice) else 0
+
+    def entries(self, node):
+        # An item is called as one, and may not be called as the type.
+        names = ["encode", "decode"]
+
+        if isinstance(node, (Choice, Recursive)):
+            names += ["encode_of", "decode_of"]
+
+        return names
+
+    def install(self, node, extra):
+        if not extra:
+            return
+
+        node.encode = depth.level(node.encode, value_too_deep)
+        node.decode = depth.level(node.decode, data_too_deep)
+
+        if isinstance(node, Choice):
+            node.encode_of = depth.bump(node.encode_of)  # type: ignore[method-assign]
+            node.decode_of = depth.bump(node.decode_of)  # type: ignore[method-assign]
+
+
 class Compiler(compiler.Compiler):
     def __init__(self, specification, numeric_enums=False, lenient=False):
         super().__init__(specification, numeric_enums)
         self._lenient = lenient
+
+    def depth_policy(self):
+        return DepthPolicy()
 
     def process_type(self, type_name, type_descriptor, module_name):
         compiled_type = self.compile_type(type_name, type_descriptor, module_name)

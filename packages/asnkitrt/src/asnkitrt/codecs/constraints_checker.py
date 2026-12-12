@@ -9,8 +9,9 @@ import string
 from copy import copy
 from typing import Any
 
-from . import ConstraintsError, ErrorWithLocation, NamedNumbersMixin
+from . import ConstraintsError, ErrorWithLocation, Item, NamedNumbersMixin
 from . import compiler
+from . import depth
 from ..errors import CompileError
 from ..constants import EXTENSION_MARKER
 from . import format_or
@@ -389,8 +390,12 @@ class List(Type):
                 )
             )
 
-        for entry in data:
-            self.element_type.encode(entry)
+        for index, entry in enumerate(data):
+            try:
+                self.element_type.encode(entry)
+            except ErrorWithLocation as e:
+                e.add_location(Item(index))
+                raise e
 
         self.check_inner_constraint(data)
 
@@ -498,6 +503,48 @@ class CompiledType(compiler.CompiledType):
             # Add member location
             e.add_location(self._type)
             raise e
+        except depth.TooDeep:
+            return depth.again(self).encode(data)
+
+
+def value_too_deep(*_args):
+    return ConstraintsError(depth.VALUE_TOO_DEEP)
+
+
+class DepthPolicy(depth.Policy):
+    """The levels of a value, as the runtime for Rust checks them: each
+    type is a level, and the constraints of WITH COMPONENTS and WITH
+    COMPONENT of a type a level below it.
+
+    """
+
+    def children(self, node):
+        if isinstance(node, List):
+            found = [node.element_type]
+        elif isinstance(node, (Dict, Choice)):
+            found = list(node.members)
+        elif isinstance(node, Recursive):
+            found = [node.inner]
+        else:
+            found = []
+
+        inner = getattr(node, "inner_constraint", None)
+
+        if isinstance(inner, WithComponents):
+            found += [
+                checker
+                for alternative in inner.alternatives
+                for _, _, checker in alternative
+                if checker is not None
+            ]
+        elif isinstance(inner, WithComponent):
+            found += list(inner.alternatives)
+
+        return found
+
+    def install(self, node, extra):
+        if extra:
+            node.encode = depth.level(node.encode, value_too_deep)
 
 
 class Compiler(compiler.Compiler):
@@ -505,6 +552,9 @@ class Compiler(compiler.Compiler):
         compiled_type = self.compile_type(type_name, type_descriptor, module_name)
 
         return CompiledType(compiled_type)
+
+    def depth_policy(self):
+        return DepthPolicy()
 
     def compile_type(self, name, type_descriptor, module_name):
         module_name = type_descriptor.get("module-name", module_name)
