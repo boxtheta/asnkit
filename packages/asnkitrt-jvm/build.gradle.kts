@@ -19,8 +19,9 @@ repositories {
 }
 
 dependencies {
-    // CBOR for the .asni files, and the JSON of JER with the core it
-    // brings.
+    // CBOR for the .asni files, with the core it brings. The JSON of JER
+    // is read by a parser of the runtime's own, which tells where each
+    // value is.
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-cbor:2.22.4")
     // The XML of XER, read with StAX.
     implementation("com.fasterxml.woodstox:woodstox-core:7.3.0")

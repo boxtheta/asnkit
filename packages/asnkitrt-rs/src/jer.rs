@@ -15,7 +15,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::decimal;
-use crate::json::{self, Json};
+use crate::json::{self, Json, Member};
 use crate::time::{self, iso};
 use crate::types::{Kind, MemberInfo, Members, Missing, TypeId, Types, clean_bits};
 use crate::value::Value;
@@ -33,8 +33,9 @@ fn encode_error<T>(what: &'static str) -> Result<T> {
 /// absent (X.680 44.5).
 const DATA_VALUE_DESCRIPTOR: &str = "data-value-descriptor";
 
-fn decode_error<T>(what: &'static str) -> Result<T> {
-    Err(Error::decode(what, 0))
+/// An error of the value at the offset `at`.
+fn decode_error<T>(what: &'static str, at: usize) -> Result<T> {
+    Err(Error::decode(what, at))
 }
 
 /// Encodes `value` as the type `id`.
@@ -57,12 +58,18 @@ pub fn encode_indented(types: &Types, id: TypeId, value: &Value, indent: usize) 
 }
 
 /// Decodes `data` as the type `id`.
+///
+/// The offset of an error is in bytes: where the JSON is found not to be
+/// JSON, at the end of the data if it ends too soon; the quote of the
+/// name of a member that is not one of the type or is given twice; the
+/// object a member is not found in; and else the first byte of the value
+/// that is wrong.
 pub fn decode<'a>(types: &'a Types, id: TypeId, data: &[u8]) -> Result<Value<'a>> {
-    let Ok(text) = core::str::from_utf8(data) else {
-        return decode_error("Expected UTF-8.");
-    };
+    let text = core::str::from_utf8(data)
+        .map_err(|error| Error::decode("Expected UTF-8.", error.valid_up_to()))?;
+    let (at, json) = json::parse(text)?;
 
-    Coder { types }.decode(id, &json::parse(text)?, 0)
+    Coder { types }.decode(id, &json, at, 0)
 }
 
 struct Coder<'a> {
@@ -398,7 +405,10 @@ impl<'a> Coder<'a> {
         Ok(())
     }
 
-    fn decode(&self, id: TypeId, json: &Json, depth: usize) -> Result<Value<'a>> {
+    /// Decodes `json`, the value at the offset `at`, as the type `id`.
+    fn decode(&self, id: TypeId, json: &Json, at: usize, depth: usize) -> Result<Value<'a>> {
+        let decode_error = |what| decode_error(what, at);
+
         if depth > MAX_DEPTH {
             return decode_error("The data is nested too deeply.");
         }
@@ -452,20 +462,20 @@ impl<'a> Coder<'a> {
                     (Some(size), Json::Str(hex)) => (hex, size),
                     (None, Json::Object(_)) => {
                         // These two members only (X.697 24.3).
-                        if let Some(name) = object(json)?
+                        if let Some(member) = object(json, at)?
                             .iter()
-                            .map(|(name, _)| name)
-                            .find(|name| *name != "value" && *name != "length")
+                            .find(|member| member.name != "value" && member.name != "length")
                         {
                             return Err(Error::decode(
                                 "A BIT STRING has no member of this name.",
-                                0,
+                                member.name_at,
                             )
-                            .in_member(name));
+                            .in_member(&member.name));
                         }
 
+                        let value = |name| json.member(name).map(|member| &member.value);
                         let (Some(Json::Str(hex)), Some(Json::Int(Value::Integer(length)))) =
-                            (json.get("value"), json.get("length"))
+                            (value("value"), value("length"))
                         else {
                             return decode_error("Expected a value and a length of a BIT STRING.");
                         };
@@ -528,16 +538,13 @@ impl<'a> Coder<'a> {
             }
             // A CHARACTER STRING never has a data-value-descriptor (X.680
             // 44.5, X.697 39).
-            Kind::CharacterString(_)
-                if matches!(json, Json::Object(members)
-                    if members.iter().any(|(name, _)| name == DATA_VALUE_DESCRIPTOR)) =>
-            {
+            Kind::CharacterString(_) if json.member(DATA_VALUE_DESCRIPTOR).is_some() => {
                 decode_error("A CHARACTER STRING has no data-value-descriptor.")
             }
             Kind::Sequence(members)
             | Kind::Set(members)
             | Kind::External(members)
-            | Kind::CharacterString(members) => self.decode_members(members, json, depth),
+            | Kind::CharacterString(members) => self.decode_members(members, json, at, depth),
             Kind::SequenceOf(element) | Kind::SetOf(element) => {
                 let Json::Array(items) = json else {
                     return decode_error("Expected a JSON array.");
@@ -546,8 +553,8 @@ impl<'a> Coder<'a> {
                 items
                     .iter()
                     .enumerate()
-                    .map(|(index, item)| {
-                        self.decode(*element, item, depth + 1)
+                    .map(|(index, (item_at, item))| {
+                        self.decode(*element, item, *item_at, depth + 1)
                             .map_err(|error| error.in_element(index))
                     })
                     .collect::<Result<Vec<_>>>()
@@ -555,51 +562,50 @@ impl<'a> Coder<'a> {
             }
             Kind::Utc => match json {
                 Json::Str(text) => {
-                    time_error(time::utc_time_from_string(text, false)).map(Value::DateTime)
+                    time_error(at, time::utc_time_from_string(text, false)).map(Value::DateTime)
                 }
                 _ => decode_error("Expected a JSON string."),
             },
             Kind::Generalized => match json {
-                Json::Str(text) => {
-                    time_error(time::generalized_time_from_string(text, false)).map(Value::DateTime)
-                }
+                Json::Str(text) => time_error(at, time::generalized_time_from_string(text, false))
+                    .map(Value::DateTime),
                 _ => decode_error("Expected a JSON string."),
             },
             Kind::Date => match json {
-                Json::Str(text) => time_error(iso::date_from_string(text)).map(Value::Date),
+                Json::Str(text) => time_error(at, iso::date_from_string(text)).map(Value::Date),
                 _ => decode_error("Expected a JSON string."),
             },
             Kind::TimeOfDay => match json {
-                Json::Str(text) => time_error(iso::time_from_string(text)).map(Value::Time),
+                Json::Str(text) => time_error(at, iso::time_from_string(text)).map(Value::Time),
                 _ => decode_error("Expected a JSON string."),
             },
             Kind::DateTime => match json {
                 Json::Str(text) => {
-                    time_error(iso::date_time_from_string(text)).map(Value::DateTime)
+                    time_error(at, iso::date_time_from_string(text)).map(Value::DateTime)
                 }
                 _ => decode_error("Expected a JSON string."),
             },
             Kind::Duration => match json {
                 Json::Str(text) => {
                     time::validate_duration(text)
-                        .map_err(|_| Error::decode("Invalid DURATION.", 0))?;
+                        .map_err(|_| Error::decode("Invalid DURATION.", at))?;
                     Ok(Value::Text(Cow::Owned(text.clone())))
                 }
                 _ => decode_error("Expected a JSON string."),
             },
             Kind::Choice(members) => {
                 // An object of exactly one member (X.697 31.3.1).
-                let (name, inner) = match object(json)? {
+                let given = match object(json, at)? {
                     [] => return decode_error("Expected an alternative of the CHOICE."),
-                    [(name, inner)] => (name, inner),
+                    [given] => given,
                     _ => return decode_error("Expected one alternative of the CHOICE, not more."),
                 };
 
-                match members.all().find(|member| &member.name == name) {
+                match members.all().find(|member| member.name == given.name) {
                     Some(member) => Ok(Value::Choice(
                         Cow::Borrowed(member.name.as_str()),
-                        self.decode(member.ty, inner, depth + 1)
-                            .map_err(|error| error.in_member(name))?
+                        self.decode(member.ty, &given.value, given.at, depth + 1)
+                            .map_err(|error| error.in_member(&given.name))?
                             .into(),
                     )),
                     // An alternative of a later version (X.680 6, 7.2).
@@ -617,41 +623,50 @@ impl<'a> Coder<'a> {
         }
     }
 
-    fn decode_members(&self, members: &'a Members, json: &Json, depth: usize) -> Result<Value<'a>> {
+    fn decode_members(
+        &self,
+        members: &'a Members,
+        json: &Json,
+        at: usize,
+        depth: usize,
+    ) -> Result<Value<'a>> {
         // A member for each component that is there (X.697 27.3.1, 29).
         // One of no member of a type with an extension marker is an
         // addition of a later version, which is left out (X.680 6, 7.1).
         // Of one without, it is left out only when the decoder is told
         // to be lenient, as BER leaves out what is after the members.
-        let given = object(json)?;
+        let given = object(json, at)?;
 
         if members.additions.is_none()
             && !self.types.lenient
-            && let Some((name, _)) = given
+            && let Some(unknown) = given
                 .iter()
-                .find(|(name, _)| !members.all().any(|member| &member.name == name))
+                .find(|given| !members.all().any(|member| member.name == given.name))
         {
-            return Err(Error::decode("The type has no member of this name.", 0).in_member(name));
+            return Err(
+                Error::decode("The type has no member of this name.", unknown.name_at)
+                    .in_member(&unknown.name),
+            );
         }
 
         let mut map = Vec::new();
         let missing = members.missing(|member| {
-            json.get(&member.name)
-                .is_some_and(|inner| !self.null_is_absent(member, inner))
+            json.member(&member.name)
+                .is_some_and(|inner| !self.null_is_absent(member, &inner.value))
         });
 
         for (member, missing) in members.all().zip(missing) {
-            match json.get(&member.name) {
+            match json.member(&member.name) {
                 // An OPTIONAL or DEFAULT member that is not there may be
                 // given as null, if its type has no value that is null
                 // (X.697 27.3.4).
-                Some(inner) if !self.null_is_absent(member, inner) => {
+                Some(inner) if !self.null_is_absent(member, &inner.value) => {
                     let ty = self
                         .member_type(member, &map)
-                        .ok_or_else(|| Error::decode("Bad AnyDefinedBy choice.", 0))?;
+                        .ok_or_else(|| Error::decode("Bad AnyDefinedBy choice.", inner.at))?;
 
                     let value = self
-                        .decode(ty, inner, depth + 1)
+                        .decode(ty, &inner.value, inner.at, depth + 1)
                         .map_err(|error| error.in_member(&member.name))?;
 
                     map.push((Cow::Borrowed(member.name.as_str()), value));
@@ -660,8 +675,9 @@ impl<'a> Coder<'a> {
                     (Missing::Default, Some(default)) => {
                         map.push((Cow::Borrowed(member.name.as_str()), default.reborrow()));
                     }
+                    // Where the object is that it is not found in.
                     (Missing::Error, _) => {
-                        return Err(Error::decode("A member is not found in the object.", 0)
+                        return Err(Error::decode("A member is not found in the object.", at)
                             .in_member(&member.name));
                     }
                     _ => {}
@@ -698,21 +714,24 @@ impl<'a> Coder<'a> {
     }
 }
 
-/// The members of an object, which has each name once (X.697 27.3.1,
-/// 31.3.1, 24.3).
-fn object(json: &Json) -> Result<&[(String, Json)]> {
+/// The members of an object, the value at the offset `at`, which has each
+/// name once (X.697 27.3.1, 31.3.1, 24.3). A name given again is where it
+/// is given again.
+fn object(json: &Json, at: usize) -> Result<&[Member]> {
     let Json::Object(members) = json else {
-        return decode_error("Expected a JSON object.");
+        return decode_error("Expected a JSON object.", at);
     };
 
     match Json::twice(members) {
-        Some(name) => {
-            Err(Error::decode("The name is given more than once in the object.", 0).in_member(name))
-        }
+        Some(again) => Err(Error::decode(
+            "The name is given more than once in the object.",
+            again.name_at,
+        )
+        .in_member(&again.name)),
         None => Ok(members),
     }
 }
 
-fn time_error<T>(result: Result<T>) -> Result<T> {
-    result.map_err(|_| Error::decode("Expected a date or a time.", 0))
+fn time_error<T>(at: usize, result: Result<T>) -> Result<T> {
+    result.map_err(|_| Error::decode("Expected a date or a time.", at))
 }

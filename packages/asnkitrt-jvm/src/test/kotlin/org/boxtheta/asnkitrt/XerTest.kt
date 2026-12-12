@@ -74,45 +74,67 @@ class XerTest {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE A [<!ENTITY a \"aaaaaaaaaa\"><!ENTITY b \"&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;\">" +
                 "<!ENTITY c \"&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;\">]><A>&c;</A>"
 
-        for (bad in listOf(
-            "",
-            "<A>",
-            "<A></B>",
-            "<A/><B/>",
-            "<A>&nope;</A>",
-            "<A>&#0;</A>",
-            "<A x=1/>",
-            "<A x='1' x='2'/>",
-            "text<A/>",
-            "<A/>text",
-            "<A>\u0001</A>",
-            "<A>&#xD800;</A>",
-            "</A>",
-            "<A>" + "<x>".repeat(200) + "</x>".repeat(200) + "</A>",
-        )) {
-            val error = assertThrows<DecodeException>(bad) { read(bad) }
+        val ends = "The XML ends before the document element is closed."
+        val outside = "The XML has something other than white-space outside the document element."
+        val reference = "The XML has a reference that is not to a character."
+        val tag = "The XML has a tag that is not well formed."
+        val character = "The XML has a character that XML does not allow."
+        val endTag = "The XML has an end tag that does not match its start tag."
 
-            assertTrue(error.message.endsWith("Bad XML."), "$bad: ${error.message}")
+        // What is wrong, and where, the same as the runtimes for Rust and Python tell, to a lenient
+        // decoder too.
+        for ((bad, expected) in listOf(
+            "" to (ends to 0),
+            "<A>" to (ends to 3),
+            "<A></B>" to (endTag to 3),
+            "<A/><B/>" to (outside to 4),
+            "<A>&nope;</A>" to (reference to 3),
+            "<A>&#0;</A>" to (reference to 3),
+            "<A x=1/>" to (tag to 0),
+            "<A x='1' x='2'/>" to (tag to 0),
+            "text<A/>" to (outside to 0),
+            "<A/>text" to (outside to 4),
+            "<A>\u0001</A>" to (character to 3),
+            "<A>&#xD800;</A>" to (reference to 3),
+            "</A>" to (endTag to 0),
+            "<A>" + "<x>".repeat(200) + "</x>".repeat(200) + "</A>" to ("The XML is nested too deeply." to 384),
+            "<A>\uFFFE</A>" to (character to 3),
+            "<A x='\uFFFE'/>" to (character to 6),
+            "<A/><![CDATA[]]>" to (outside to 4),
+            "<A>x</A>\n<?xml version=\"1.0\"?>" to ("The XML has an XML declaration that is not at its start." to 9),
+            "<A>x</A><!-- \u0001 -->" to (character to 13),
+            "<A>x</A><?pi \uFFFE?>" to (character to 13),
+        )) {
+            for (spec in listOf(strings, lenientStrings)) {
+                val error = assertThrows<DecodeException>(bad) { spec.decode("A", bad.toByteArray()) }
+
+                assertEquals("A: ${expected.first}", error.message, bad)
+                assertEquals(expected.second, error.offset, bad)
+            }
         }
 
         // A document type declaration can define entities, which are made as large as they say and
         // read from where they say.
-        for (bad in listOf(
-            "<!DOCTYPE A [<!ENTITY e 'x'>]><A>&e;</A>",
-            "<!DOCTYPE A SYSTEM \"file:///etc/passwd\"><A/>",
-            "<!DOCTYPE A><A/>",
-            laughs,
+        for ((bad, offset) in listOf(
+            "<!DOCTYPE A [<!ENTITY e 'x'>]><A>&e;</A>" to 0,
+            "<!DOCTYPE A SYSTEM \"file:///etc/passwd\"><A/>" to 0,
+            "<!DOCTYPE A><A/>" to 0,
+            laughs to 38,
         )) {
             for (spec in listOf(strings, lenientStrings)) {
                 val error = assertThrows<DecodeException>(bad) { spec.decode("A", bad.toByteArray()) }
 
                 assertEquals("A: A document type declaration is not supported.", error.message, bad)
+                assertEquals(offset, error.offset, bad)
             }
         }
 
         assertEquals("A: The document is not of XML 1.0.", assertThrows<DecodeException> { read("<?xml version=\"1.1\"?><A>&#1;</A>") }.message)
 
-        assertEquals("A: Expected UTF-8.", assertThrows<DecodeException> { strings.decode("A", byteArrayOf(0x3c, 0x41, 0x3e, 0xff.toByte())) }.message)
+        val utf8 = assertThrows<DecodeException> { strings.decode("A", byteArrayOf(0x3c, 0x41, 0x3e, 0xff.toByte())) }
+
+        assertEquals("A: Expected UTF-8.", utf8.message)
+        assertEquals(3, utf8.offset)
     }
 
     @Test

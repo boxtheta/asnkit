@@ -159,7 +159,8 @@ codec.
   `asnkit_last_error()`, of the thread it happened on, and its status
   `asnkit_last_error_status()`, which tells which error a function
   that returned `NULL` had. `asnkit_last_error_offset()` tells where a
-  decoding error is, in bytes, or in bits for PER and UPER. The
+  decoding error is, in bytes (of the UTF-8 text for JER and XER), or
+  in bits for PER and UPER. The
   statuses are as the errors of the other runtimes:
   `ASNKIT_ERROR_ENCODE`, `_DECODE`, `_CONSTRAINTS`, `_UNSUPPORTED`,
   `_NO_SUCH_TYPE` and `_LOAD`, and

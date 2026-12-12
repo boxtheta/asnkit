@@ -75,7 +75,9 @@ or a string for JER, XER and GSER.
   right away, instead of when it is garbage collected.
 
 Errors are thrown as `Error`s named `EncodeError`, `DecodeError` (with
-the `offset` of the error, in bytes, or in bits for PER and UPER),
+the `offset` of the error, in bytes, or in bits for PER and UPER: for
+JER and XER in bytes of the UTF-8 text, also when it is given as a
+string),
 `ConstraintsError`, `UnsupportedError`, `NoSuchTypeError` and
 `LoadError`, or as a `TypeError` for wrong arguments. An
 `EncodeError`, a `DecodeError` and a `ConstraintsError`, and an

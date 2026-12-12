@@ -69,7 +69,8 @@ fn what_is_jer_is_decoded() {
     }
 }
 
-/// Each error tells where it is and what is wrong.
+/// Each error tells where it is, in the value and in the data, and what
+/// is wrong.
 #[test]
 fn what_is_not_jer_is_an_error_where_it_is() {
     for case in cases()["errors"].as_array().unwrap() {
@@ -77,7 +78,7 @@ fn what_is_not_jer_is_an_error_where_it_is() {
         let type_ = case["type"].as_str().unwrap();
         let jer = case["jer"].as_str().unwrap();
         let error = spec.decode(type_, jer.as_bytes()).unwrap_err();
-        let Error::Decode(what, _, found) = &error else {
+        let Error::Decode(what, offset, found) = &error else {
             panic!("{case}: {error:?}");
         };
         let location = case["location"].as_str().unwrap();
@@ -85,6 +86,7 @@ fn what_is_not_jer_is_an_error_where_it_is() {
 
         assert_eq!(found.to_string(), location, "{case}");
         assert_eq!(*what, message, "{case}");
+        assert_eq!(Some(*offset as u64), case["offset"].as_u64(), "{case}");
         assert_eq!(
             error.to_string(),
             format!("{location}: {message}"),

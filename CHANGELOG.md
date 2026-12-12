@@ -12,7 +12,8 @@ security fixes.
 
 ## [2.0.0] - 2026-12-12
 
-The stable release of 2.0, which is 2.0.0-rc91 but for its version.
+The stable release of 2.0. It is 2.0.0-rc91 with the null of the JSON
+Schema and the offsets of the errors of JER and XER, told below.
 This section tells what changed since 1.2.0, as it is in 2.0.0: what a
 release candidate added and a later one changed or removed is told as
 it ended. The sections of the release candidates, from 2.0.0-rc1 to
@@ -309,6 +310,27 @@ What is encoded and decoded changes as follows:
   tab, a line feed or a carriage return that was the whole text of a
   string, or alone between control characters, as `<ctl-- />`, which no
   decoder read.
+- JER and XER, in every runtime: a decoding error tells where it is, in
+  bytes of the UTF-8 of the data, where its offset was 0 (Rust, the JVM)
+  or none (Python): the quote of the name of a member that the type does
+  not have or that is given twice, the `{` of the object or the `<` of
+  the element a member is not found in, the first byte of a JSON value
+  or the `<` of the element of a value that is wrong, the `<` of an
+  element that is given twice or out of order, and where what XER does
+  not have begins. JSON that is not JSON is an error where the runtime
+  for Rust finds it, in every runtime, in place of `Malformed data:
+  JSONDecodeError: ...` (Python) and `Bad JSON: ...` (the JVM), and XML
+  that is not XML tells what is wrong, and where, the same in every
+  runtime, in place of `Bad XML.`: an end of the data before the
+  document element is closed, an end tag that does not match, a tag,
+  reference, character or markup that is not well formed, or what is
+  outside the document element. XML nested more than 128 deep is
+  refused in Python too. The name given twice in a JSON object that an
+  error tells is the first in the object, in Rust as in the other
+  runtimes, where it was the first in alphabetical order. The runtime
+  for Rust refuses a comment with `--`, `]]>` in text, a processing
+  instruction named `xml`, `&#X` and attributes that are not well
+  formed, as the others did.
 - A `REAL` given as an integer of 2^127 or more is the nearest float in
   the runtime for Rust, where it was another.
 - The runtime for Python: a `SEQUENCE OF` in DER with an element of
