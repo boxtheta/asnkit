@@ -14,7 +14,10 @@ has no dependencies.
    {'id': 1, 'question': 'Is 1+1=3?'}
 
 The supported codecs are BER, DER, JER, OER, PER, UPER and XER, and
-GSER for encoding only. Each is imported only when used. A Rust runtime
+GSER for encoding only. Each is imported only when used. JER applies the
+JER encoding instructions of the specification (X.697: ``UNWRAPPED``,
+``OBJECT``, ``ARRAY``, ``NAME``, ``TEXT`` and ``BASE64``), of ``.asni``
+3.0. A Rust runtime
 with the same behavior, and WebAssembly and C runtimes built from it,
 live in the same
 `repository`_, which also documents the formats and the known
@@ -27,15 +30,20 @@ type with an extension marker, and XER no such element of one, and no
 attribute, namespace, comment, processing instruction, CDATA section or
 XML declaration but that of XER, unless the specification is loaded
 with ``lenient=True``. Every error of the package is an
-``asnkitrt.Error``.
+``asnkitrt.Error``. The ``offset`` of a ``DecodeError`` is where in the
+data the error is, in bits for PER and UPER and in bytes for the other
+codecs; for JER and XER, in bytes of the UTF-8 of the text, as the
+other runtimes have it, and ``str()`` of the error does not tell it.
+What is not JSON or not XML is told in the words of the other runtimes
+too, as ``The XML ends before the document element is closed.``
 
 Known limits:
 
 - The decoders of JER and XER refuse a ``data-value-descriptor`` of a
   ``CHARACTER STRING``. The decoder of JER does not read the
-  ``base10Value`` of a ``REAL`` that X.697 23.4 allows with an encoding
-  instruction, which the runtimes do not have, and reads JSON integers
-  of up to 4300 digits.
+  ``base10Value`` object of a ``REAL`` (X.697 23.4), which no runtime
+  writes, as it holds a ``REAL`` as a float, and reads JSON integers of
+  up to 4300 digits.
 - Constraints are checked as they are written in a compiled
   specification, those visible to PER (X.691 10.3); a value outside the
   root of one with an extension marker is taken, of every type (X.680

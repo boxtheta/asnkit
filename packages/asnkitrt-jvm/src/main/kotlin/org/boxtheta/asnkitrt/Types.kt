@@ -159,6 +159,12 @@ internal class MemberInfo(
 
     /** Whether it may be left out of a value: it is `OPTIONAL`, or has a default of a value not known. */
     val mayBeAbsent: Boolean get() = optional || unknownDefault
+
+    /** The name of the member in JER, if it is not [name], that the JER encoding instruction NAME gives it (X.697 16). */
+    var jsonName: String? = null
+
+    /** The name of the member in JER (X.697 27.3.2, 31.3.2). */
+    val jerName: String get() = jsonName ?: name
 }
 
 /** How a member a value does not have is taken: see [Members.missing]. */
@@ -222,6 +228,21 @@ internal class Members(
     }
 
     fun named(name: String): MemberInfo? = byName[name]
+
+    /** The members by their name in JER, the first of a name, which are those by [name] if none has another. */
+    private val byJerName: Map<String, MemberInfo> by lazy {
+        if (all.none { it.jsonName != null }) {
+            byName
+        } else {
+            val names = LinkedHashMap<String, MemberInfo>()
+
+            all.forEach { names.putIfAbsent(it.jerName, it) }
+            names
+        }
+    }
+
+    /** The member of this name in JER ([MemberInfo.jerName]), the first in [all] if more than one has it. */
+    fun jerNamed(name: String): MemberInfo? = byJerName[name]
 
     /** The additions, in the order they are encoded in. */
     val additionMembers: List<MemberInfo> get() = all.subList(root.size, all.size)
@@ -422,6 +443,36 @@ internal class TypeNode {
      * begin with anything, as an ANY, which is last.
      */
     var canonical: TagKey? = null
+
+    /**
+     * The final JER encoding instructions of the type, its own or those of the type it refers to, but NAME, which is
+     * that of a member ([MemberInfo.jsonName]) (X.697 9.9, 13).
+     */
+    var jer: JerInstructions? = null
+}
+
+/** The final JER encoding instructions of a type (X.697 13), but NAME. */
+internal class JerInstructions(
+    /** UNWRAPPED: the kinds of JSON values each alternative is written as, in the order of [Members.defined], as bits ([JerKinds]). */
+    val unwrapped: IntArray?,
+    /** OBJECT: a SET OF of pairs written as an object (X.697 17, 30.3). */
+    val obj: Boolean,
+    /** ARRAY: a SEQUENCE written as an array (X.697 14, 27.2). */
+    val array: Boolean,
+    /** BASE64: an OCTET STRING written in base64 (X.697 15, 25.2). */
+    val base64: Boolean,
+    /** TEXT: what each item of the enumeration is written as, in the order they are defined in (X.697 18, 22.2). */
+    val text: List<String>?,
+)
+
+/** The bits of the kinds of JSON values of [JerInstructions.unwrapped]. */
+internal object JerKinds {
+    const val NULL: Int = 1
+    const val BOOLEAN: Int = 2
+    const val NUMBER: Int = 4
+    const val STRING: Int = 8
+    const val ARRAY: Int = 16
+    const val OBJECT: Int = 32
 }
 
 /** The codecs this runtime has. */
@@ -481,6 +532,21 @@ internal class Types(
 
     /** The kind of a type, past the references. */
     fun kind(id: Int): Kind = nodes[nodes[id].concrete].kind
+
+    /**
+     * Whether a member of the type `id` that is not there may not be given as null in JER (X.697 27.3.4): an open
+     * type, a NULL, and a CHOICE with UNWRAPPED that is extensible or has an alternative written as null.
+     */
+    fun jerNullIsValue(id: Int): Boolean =
+        when (val kind = kind(id)) {
+            is Kind.Null, is Kind.Any, is Kind.AnyDefinedBy, is Kind.OpenType -> true
+            is Kind.Choice -> {
+                val kinds = nodes[id].jer?.unwrapped
+
+                kinds != null && (kind.members.additions != null || kinds.any { it and JerKinds.NULL != 0 })
+            }
+            else -> false
+        }
 
     /** If a type begins with a tag of this class and number. A type that has none, as ANY, accepts any. */
     fun accepts(
@@ -619,7 +685,7 @@ private fun elementNameOf(
 }
 
 private fun hasOwn(type: Type): Boolean =
-    type.tag != null || type.size != null || type.restrictedTo != null || type.permittedAlphabet != null || type.singleValues != null ||
+    type.jer != null || type.tag != null || type.size != null || type.restrictedTo != null || type.permittedAlphabet != null || type.singleValues != null ||
         type.realValues != null
 
 /** If a type is the type it refers to, and nothing else. */
@@ -784,7 +850,10 @@ private class Lowering(
     fun lowerMember(
         member: Member,
         module: Int,
-    ): MemberInfo = MemberInfo(member.name, lowerType(member.type, module), member.optional, member.default?.let { lowerTyped(it, module) })
+    ): MemberInfo =
+        MemberInfo(member.name, lowerType(member.type, module), member.optional, member.default?.let { lowerTyped(it, module) }).also {
+            it.jsonName = member.type.jer?.name
+        }
 
     /** Lowers the types of the values of open types in a default, as `T : v`, each of which is then known by its id. */
     private fun lowerTyped(
@@ -882,6 +951,7 @@ private class Lowering(
         val range = integerRange(type.restrictedTo)
 
         node.tag = type.tag
+        node.jer = type.jer?.let { JerInstructions(it.unwrapped?.toIntArray(), it.obj, it.array, it.base64, it.text) }
         // Its own until `settle` works them out with those of the type it
         // refers to.
         node.constraints =
@@ -1455,6 +1525,9 @@ private fun settle(
             inherited.isEmpty() -> own
             else -> own.over(inherited, node.alphabetGiven)
         }
+    // A reference with no JER encoding instructions of its own has those of the type it refers to (X.697 9.9).
+    if (node.jer == null && kind is Kind.Ref) node.jer = types.nodes[kind.target].jer
+
     node.concrete = concrete
     node.tags = tags
     node.effectiveInner = if (node.inner != null) id else inheritedInner

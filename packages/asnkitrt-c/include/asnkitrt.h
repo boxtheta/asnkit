@@ -99,8 +99,8 @@ const char *asnkit_last_error(void);
 asnkit_status asnkit_last_error_status(void);
 
 /* If the last error of this thread was ASNKIT_ERROR_DECODE, writes where
- * it was found to *offset, in bytes, or in bits for PER and UPER, and
- * returns 1. Returns 0 otherwise. */
+ * it was found to *offset, in bytes (of the UTF-8 text for JER and XER),
+ * or in bits for PER and UPER, and returns 1. Returns 0 otherwise. */
 int asnkit_last_error_offset(size_t *offset);
 
 /* The version of the runtime, as "1.2.3". */

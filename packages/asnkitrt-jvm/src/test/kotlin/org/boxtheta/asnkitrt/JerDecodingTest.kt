@@ -43,7 +43,7 @@ class JerDecodingTest {
         }
     }
 
-    /** Each error tells where it is and what is wrong. */
+    /** Each error tells where it is, in the value and in the data, and what is wrong. */
     @Test
     fun whatIsNotJerIsAnErrorWhereItIs() {
         for (case in cases["errors"]) {
@@ -55,6 +55,37 @@ class JerDecodingTest {
             assertEquals(location, error.path, "$case")
             assertEquals(type, (error.location.first() as Step.Name).name, "$case")
             assertEquals("$location: ${case["message"].textValue()}", error.message, "$case")
+            assertEquals(case["offset"].intValue(), error.offset, "$case")
+        }
+    }
+
+    /**
+     * The offset of an error is in bytes of the data, of which a character that is not ASCII is
+     * more than one, and UTF-8 that is not UTF-8 is an error at its first byte.
+     */
+    @Test
+    fun anOffsetIsInBytes() {
+        val spec = spec(false)
+
+        for ((data, expected) in listOf(
+            // The example of the issue that asked for it: the name of a member the type does not have.
+            "{\"a\":1,\"zzz\":2}".toByteArray() to Triple("S.zzz", "The type has no member of this name.", 7),
+            "{\"a\":\"\u00e9\ud83d\ude00\"}".toByteArray() to Triple("S.a", "Expected a JSON integer.", 5),
+            "{\"a\":1,\"\u00e9\ud83d\ude00\":2}".toByteArray() to Triple("S.\u00e9\ud83d\ude00", "The type has no member of this name.", 7),
+            "[\"\u00e9\", true]".toByteArray() to Triple("L[0]", "Expected a JSON integer.", 1),
+            "[1, \"\u00e9\", true]".toByteArray() to Triple("L[1]", "Expected a JSON integer.", 4),
+            "{\"a\":1, \"\u00e9\":x}".toByteArray() to Triple("S", "Expected a JSON value.", 13),
+            byteArrayOf('{'.code.toByte(), '"'.code.toByte(), 0xc3.toByte(), 0xa9.toByte(), 0xff.toByte()) to Triple("S", "Expected UTF-8.", 4),
+            // A sequence the data ends in, and a surrogate, which is no UTF-8.
+            byteArrayOf('"'.code.toByte(), 0xe2.toByte(), 0x82.toByte()) to Triple("S", "Expected UTF-8.", 1),
+            byteArrayOf('"'.code.toByte(), 'x'.code.toByte(), 0xed.toByte(), 0xa0.toByte(), 0x80.toByte()) to Triple("S", "Expected UTF-8.", 2),
+            byteArrayOf('"'.code.toByte(), 0xc0.toByte(), 0x80.toByte()) to Triple("S", "Expected UTF-8.", 1),
+        )) {
+            val type = expected.first.substringBefore('.').substringBefore('[')
+            val error = assertThrows<DecodeException>(expected.toString()) { spec.decode(type, data) }
+
+            assertEquals("${expected.first}: ${expected.second}", error.message, expected.toString())
+            assertEquals(expected.third, error.offset, expected.toString())
         }
     }
 

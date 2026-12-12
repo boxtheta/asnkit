@@ -88,8 +88,8 @@ pub enum Error {
     /// A value that can not be encoded, and where in it.
     Encode(&'static str, Location),
     /// Data that can not be decoded, the offset it was found at: bytes
-    /// for BER, DER and OER and bits for PER and UPER, and where in the
-    /// value.
+    /// for BER, DER and OER, bits for PER and UPER, and bytes of the
+    /// UTF-8 text for JER and XER, and where in the value.
     Decode(&'static str, usize, Location),
     /// A value that does not fulfil its constraints, and where in it.
     Constraints(&'static str, Location),

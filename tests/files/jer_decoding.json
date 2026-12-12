@@ -7,7 +7,11 @@
   "is loaded, false if it is not there. Values are written as in tests/vectors",
   "(tests/vectors/values.py), and 'reencoded', when there is one, is the text JER writes",
   "of the value decoded. An error has the 'location' of what is wrong, with the index of an",
-  "item in [], and the 'message' the runtimes give.",
+  "item in [], the 'message' the runtimes give, and the 'offset' of what is wrong, in bytes",
+  "of the UTF-8 of 'jer': the quote of the name of a member that the type does not have or",
+  "that is given twice, the object a member is not found in, the first byte of a value that",
+  "is wrong, and where JSON that is not JSON is found not to be, at the end of the data if it",
+  "ends too soon.",
   "Licensed under the Apache License 2.0, see LICENSE-COMPILER."
  ],
  "decodes": [
@@ -37,6 +41,13 @@
    "value": {"a": 1, "b": true},
    "reencoded": "{\"a\":1,\"b\":true}",
    "why": "An addition the decoder knows."
+  },
+  {
+   "type": "S",
+   "jer": " {\"a\":1}\n \r\n\t",
+   "value": {"a": 1},
+   "reencoded": "{\"a\":1}",
+   "why": "JSON is one value, with white-space around it (ECMA-404 2), as a file of text ends in a new line."
   },
   {
    "type": "S",
@@ -235,6 +246,7 @@
    "jer": "{\"c\":{\"x\":1,\"y\":true}}",
    "location": "E.c",
    "message": "Expected one alternative of the CHOICE, not more.",
+   "offset": 5,
    "why": "A CHOICE is an object of exactly one member (X.697 31.3.1), not two."
   },
   {
@@ -243,6 +255,7 @@
    "lenient": true,
    "location": "E.c",
    "message": "Expected one alternative of the CHOICE, not more.",
+   "offset": 5,
    "why": "Also when the decoder is told to be lenient, which is about members a type does not have."
   },
   {
@@ -250,6 +263,7 @@
    "jer": "{\"c\":{}}",
    "location": "E.c",
    "message": "Expected an alternative of the CHOICE.",
+   "offset": 5,
    "why": "Nor none (X.697 31.3.1)."
   },
   {
@@ -257,6 +271,7 @@
    "jer": "{\"c\":{\"z\":1}}",
    "location": "E.c",
    "message": "Expected a name of an alternative of the CHOICE.",
+   "offset": 5,
    "why": "An alternative a CHOICE with no extension marker does not have."
   },
   {
@@ -264,6 +279,7 @@
    "jer": "{\"c\":{\"x\":1,\"x\":2}}",
    "location": "E.c.x",
    "message": "The name is given more than once in the object.",
+   "offset": 12,
    "why": "A name twice in an object (X.697 31.3.1)."
   },
   {
@@ -271,6 +287,7 @@
    "jer": "{\"x\":1,\"z\":2}",
    "location": "CX",
    "message": "Expected one alternative of the CHOICE, not more.",
+   "offset": 0,
    "why": "A CHOICE with an extension marker is an object of one member too (X.697 31.3.1)."
   },
   {
@@ -278,6 +295,7 @@
    "jer": "{\"z\":1,\"z\":2}",
    "location": "CX.z",
    "message": "The name is given more than once in the object.",
+   "offset": 7,
    "why": "An alternative of a later version given twice."
   },
   {
@@ -285,6 +303,7 @@
    "jer": "{\"a\":1,\"zzz\":2}",
    "location": "S.zzz",
    "message": "The type has no member of this name.",
+   "offset": 7,
    "why": "A member a SEQUENCE with no extension marker does not have: its object has one member for each component that is there (X.697 27.3.1)."
   },
   {
@@ -292,6 +311,7 @@
    "jer": "{\"a\":1,\"zzz\":2}",
    "location": "T.zzz",
    "message": "The type has no member of this name.",
+   "offset": 7,
    "why": "The same of a SET (X.697 29)."
   },
   {
@@ -299,6 +319,7 @@
    "jer": "{\"a\":1,\"a\":2}",
    "location": "S.a",
    "message": "The name is given more than once in the object.",
+   "offset": 7,
    "why": "A member given twice (X.697 27.3.1): which one is the value?"
   },
   {
@@ -307,6 +328,7 @@
    "lenient": true,
    "location": "S.a",
    "message": "The name is given more than once in the object.",
+   "offset": 7,
    "why": "Also when the decoder is told to be lenient."
   },
   {
@@ -314,6 +336,7 @@
    "jer": "{\"a\":1,\"a\":1}",
    "location": "SX.a",
    "message": "The name is given more than once in the object.",
+   "offset": 7,
    "why": "A member given twice, of the same value."
   },
   {
@@ -321,6 +344,7 @@
    "jer": "{\"a\":1,\"zzz\":1,\"zzz\":2}",
    "location": "SX.zzz",
    "message": "The name is given more than once in the object.",
+   "offset": 15,
    "why": "An addition of a later version given twice."
   },
   {
@@ -328,6 +352,7 @@
    "jer": "{\"a\":null}",
    "location": "S.a",
    "message": "Expected a JSON integer.",
+   "offset": 5,
    "why": "null is no INTEGER, and the member is not OPTIONAL (X.697 21, 27.3.4)."
   },
   {
@@ -335,6 +360,7 @@
    "jer": "{}",
    "location": "S.a",
    "message": "A member is not found in the object.",
+   "offset": 0,
    "why": "A member that is not OPTIONAL and has no default is not there (X.697 27.3.1)."
   },
   {
@@ -342,6 +368,7 @@
    "jer": "{\"r\":1e400}",
    "location": "R.r",
    "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "offset": 5,
    "why": "A finite REAL that a float of 64 bits does not hold, and that the runtimes would make PLUS-INFINITY."
   },
   {
@@ -349,6 +376,7 @@
    "jer": "{\"r\":-1e400}",
    "location": "R.r",
    "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "offset": 5,
    "why": "One the runtimes would make MINUS-INFINITY."
   },
   {
@@ -356,6 +384,7 @@
    "jer": "{\"r\":1.7976931348623159e308}",
    "location": "R.r",
    "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "offset": 5,
    "why": "Larger than the largest float by more than half of its last digit, so infinite as a float."
   },
   {
@@ -363,6 +392,7 @@
    "jer": "{\"r\":1e-400}",
    "location": "R.r",
    "message": "The number is not 0 and too close to 0 for a REAL, a float of 64 bits here.",
+   "offset": 5,
    "why": "A REAL that is not 0, that the runtimes would make 0."
   },
   {
@@ -370,6 +400,7 @@
    "jer": "{\"r\":-1e-400}",
    "location": "R.r",
    "message": "The number is not 0 and too close to 0 for a REAL, a float of 64 bits here.",
+   "offset": 5,
    "why": "One the runtimes would make minus zero."
   },
   {
@@ -377,6 +408,7 @@
    "jer": "{\"r\":2e-324}",
    "location": "R.r",
    "message": "The number is not 0 and too close to 0 for a REAL, a float of 64 bits here.",
+   "offset": 5,
    "why": "Nearer to 0 than to the float nearest to 0 that is not 0."
   },
   {
@@ -384,6 +416,7 @@
    "jer": "{\"r\":10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}",
    "location": "R.r",
    "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "offset": 5,
    "why": "10 to the power of 400, as an integer."
   },
   {
@@ -391,6 +424,7 @@
    "jer": "{\"r\":-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}",
    "location": "R.r",
    "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "offset": 5,
    "why": "Minus 10 to the power of 400, as an integer."
   },
   {
@@ -398,6 +432,7 @@
    "jer": "{\"r\":NaN}",
    "location": "R",
    "message": "Expected a JSON value.",
+   "offset": 5,
    "why": "No JSON (ECMA-404 8): NOT-A-NUMBER is the string \"NaN\" (X.697 23.2)."
   },
   {
@@ -405,6 +440,7 @@
    "jer": "{\"r\":Infinity}",
    "location": "R",
    "message": "Expected a JSON value.",
+   "offset": 5,
    "why": "No JSON: PLUS-INFINITY is the string \"INF\" (X.697 23.2)."
   },
   {
@@ -412,6 +448,7 @@
    "jer": "{\"r\":-Infinity}",
    "location": "R",
    "message": "Expected a JSON value.",
+   "offset": 5,
    "why": "No JSON: MINUS-INFINITY is the string \"-INF\" (X.697 23.2)."
   },
   {
@@ -419,6 +456,7 @@
    "jer": "{\"r\":1,\"r\":2}",
    "location": "R.r",
    "message": "The name is given more than once in the object.",
+   "offset": 7,
    "why": "A member given twice."
   },
   {
@@ -426,6 +464,7 @@
    "jer": "{\"value\":\"40\",\"length\":4,\"zzz\":1}",
    "location": "B.zzz",
    "message": "A BIT STRING has no member of this name.",
+   "offset": 25,
    "why": "A BIT STRING of no fixed size is an object of value and length (X.697 24.3), and nothing else."
   },
   {
@@ -433,6 +472,7 @@
    "jer": "{\"value\":\"40\",\"value\":\"4F\",\"length\":4}",
    "location": "B.value",
    "message": "The name is given more than once in the object.",
+   "offset": 14,
    "why": "value given twice."
   },
   {
@@ -440,6 +480,7 @@
    "jer": "5",
    "location": "N",
    "message": "Expected a JSON string.",
+   "offset": 0,
    "why": "An ENUMERATED is a string (X.697 22), also of an item of a later version."
   },
   {
@@ -447,6 +488,7 @@
    "jer": "null",
    "location": "N",
    "message": "Expected a JSON string.",
+   "offset": 0,
    "why": "null is no ENUMERATED."
   },
   {
@@ -454,6 +496,7 @@
    "jer": "{\"r\":179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792}",
    "location": "R.r",
    "message": "The number is too large for a REAL, a float of 64 bits here.",
+   "offset": 5,
    "why": "2**1024 - 2**970 is as near the largest float as 2**1024, which a float does not hold, as of an even significand."
   },
   {
@@ -461,6 +504,7 @@
    "jer": "[11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111]",
    "location": "L",
    "message": "A JSON integer with too many digits.",
+   "offset": 1,
    "why": "The runtimes read JSON integers of up to 4300 digits."
   },
   {
@@ -468,6 +512,7 @@
    "jer": "[1,true]",
    "location": "L[1]",
    "message": "Expected a JSON integer.",
+   "offset": 3,
    "why": "An item is of the type of the items."
   },
   {
@@ -475,6 +520,7 @@
    "jer": "{\"a\":null,\"a\":1}",
    "location": "P.a",
    "message": "The name is given more than once in the object.",
+   "offset": 10,
    "why": "Also when it is null, as it is not there (X.697 27.3.1)."
   },
   {
@@ -482,6 +528,7 @@
    "jer": "{\"a\":1,\"e\":5,\"c\":3}",
    "location": "G.b",
    "message": "A member is not found in the object.",
+   "offset": 0,
    "why": "A value of an addition has those before it, and so the group, which has b, that is not OPTIONAL (X.680 25.13)."
   },
   {
@@ -489,7 +536,233 @@
    "jer": "{\"a\":1,\"d\":true,\"c\":3}",
    "location": "G.b",
    "message": "A member is not found in the object.",
+   "offset": 0,
    "why": "A group that is there has its members that are not OPTIONAL (X.680 25.13)."
+  },
+  {
+   "type": "SX",
+   "jer": "{\"é\":\"ü\",\"a\":\"x\"}",
+   "location": "SX.a",
+   "message": "Expected a JSON integer.",
+   "offset": 15,
+   "why": "An offset is in bytes of UTF-8, of which é and ü are two each."
+  },
+  {
+   "type": "E",
+   "jer": "{\"c\":{\"x\":true}}",
+   "location": "E.c.x",
+   "message": "Expected a JSON integer.",
+   "offset": 10,
+   "why": "An error in a value in another is at the value that is wrong."
+  },
+  {
+   "type": "P",
+   "jer": "{\"c\":{\"x\":1}, \"z\":{}}",
+   "location": "P.z",
+   "message": "Expected an alternative of the CHOICE.",
+   "offset": 18,
+   "why": "An error of a CHOICE is at its object."
+  },
+  {
+   "type": "L",
+   "jer": "[1, [2]]",
+   "location": "L[1]",
+   "message": "Expected a JSON integer.",
+   "offset": 4,
+   "why": "An error of an item is at the item."
+  },
+  {
+   "type": "S",
+   "jer": "{\"zzz\":2,\"a\":\"x\"}",
+   "lenient": true,
+   "location": "S.a",
+   "message": "Expected a JSON integer.",
+   "offset": 13,
+   "why": "A lenient decoder leaves out the member the type does not have, and tells the other errors where they are."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":1,",
+   "location": "S",
+   "message": "Expected a name in a JSON object.",
+   "offset": 7,
+   "why": "JSON that is not JSON (ECMA-404) is an error where it is found not to be, and at the end of the data if it ends too soon."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":1",
+   "location": "S",
+   "message": "Expected , or } in a JSON object.",
+   "offset": 6,
+   "why": "An object that is not ended."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\" 1}",
+   "location": "S",
+   "message": "Expected : in a JSON object.",
+   "offset": 5,
+   "why": "A name with no colon after it."
+  },
+  {
+   "type": "L",
+   "jer": "[1 2]",
+   "location": "L",
+   "message": "Expected , or ] in a JSON array.",
+   "offset": 3,
+   "why": "Items with no comma between them."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":\"é",
+   "location": "S",
+   "message": "A JSON string is not ended.",
+   "offset": 8,
+   "why": "A string that the data ends in is at the end of the data."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":1, ",
+   "location": "S",
+   "message": "Expected a name in a JSON object.",
+   "offset": 8,
+   "why": "White-space is JSON (ECMA-404 2), so data that ends too soon after some is at its end, the end of the data, and not after the last byte that is not white-space."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":1,\n\n",
+   "location": "S",
+   "message": "Expected a name in a JSON object.",
+   "offset": 9,
+   "why": "The same of new lines, as a file of text ends in."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":1 \t\r\n ",
+   "location": "S",
+   "message": "Expected , or } in a JSON object.",
+   "offset": 11,
+   "why": "The same of each white-space of JSON, after a value."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":\n",
+   "location": "S",
+   "message": "Expected a JSON value.",
+   "offset": 6,
+   "why": "The same after a colon."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\"  ",
+   "location": "S",
+   "message": "Expected : in a JSON object.",
+   "offset": 6,
+   "why": "The same after a name."
+  },
+  {
+   "type": "S",
+   "jer": "{\r\n",
+   "location": "S",
+   "message": "Expected a name in a JSON object.",
+   "offset": 3,
+   "why": "The same after the start of an object."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":\"x ",
+   "location": "S",
+   "message": "A JSON string is not ended.",
+   "offset": 8,
+   "why": "A space in a string is of the string, which the data ends in."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":\"x\n",
+   "location": "S",
+   "message": "A control character in a JSON string.",
+   "offset": 7,
+   "why": "A new line in a string is a control character, which a string may not have (ECMA-404 9): the error is there, before the data ends."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":\"x\\ ",
+   "location": "S",
+   "message": "Bad escape in a JSON string.",
+   "offset": 8,
+   "why": "A space after a backslash is no escape."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":1} x",
+   "location": "S",
+   "message": "Data after the JSON value.",
+   "offset": 8,
+   "why": "JSON is one value, with white-space around it."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":01}",
+   "location": "S",
+   "message": "Expected , or } in a JSON object.",
+   "offset": 6,
+   "why": "A number has no 0 before its first digit (ECMA-404 8): the number is 0, and 1 is after it."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":-}",
+   "location": "S",
+   "message": "Bad JSON number.",
+   "offset": 5,
+   "why": "A - with no digit after it, at the number."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":\"\\x\"}",
+   "location": "S",
+   "message": "Bad escape in a JSON string.",
+   "offset": 7,
+   "why": "An escape JSON does not have (ECMA-404 9), at the character after the backslash."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":\"\\ud800\"}",
+   "location": "S",
+   "message": "A lone surrogate in a JSON string.",
+   "offset": 6,
+   "why": "A surrogate that is not one of a pair is no character, at its escape."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":\"\u0001\"}",
+   "location": "S",
+   "message": "A control character in a JSON string.",
+   "offset": 6,
+   "why": "A control character is written as an escape in a JSON string (ECMA-404 9)."
+  },
+  {
+   "type": "S",
+   "jer": "{\"a\":tru}",
+   "location": "S",
+   "message": "Expected a JSON value.",
+   "offset": 5,
+   "why": "A literal JSON does not have."
+  },
+  {
+   "type": "N",
+   "jer": "",
+   "location": "N",
+   "message": "Expected a JSON value.",
+   "offset": 0,
+   "why": "No value at all."
+  },
+  {
+   "type": "L",
+   "jer": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[",
+   "location": "L",
+   "message": "The JSON is nested too deeply.",
+   "offset": 129,
+   "why": "JSON nested more than 128 deep is refused, at the value that is too deep, before the data ends."
   }
  ]
 }

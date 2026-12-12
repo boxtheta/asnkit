@@ -12,7 +12,9 @@ security fixes.
 
 ## [2.0.0] - 2026-12-12
 
-The stable release of 2.0, which is 2.0.0-rc91 but for its version.
+The stable release of 2.0. It is 2.0.0-rc91 with the null of the JSON
+Schema, the offsets of the errors of JER and XER, and the JER encoding
+instructions of X.697, told below.
 This section tells what changed since 1.2.0, as it is in 2.0.0: what a
 release candidate added and a later one changed or removed is told as
 it ended. The sections of the release candidates, from 2.0.0-rc1 to
@@ -63,8 +65,10 @@ scripts that worked with 1.2.0 is marked **Breaking:**.
   as an `ANY`, is an error, or left out with `--skip-unsupported`. The
   schemas have the sizes, alphabets and single values of strings, the
   values of a `REAL` and the defaults of members, and never refuse a
-  value of the type. `asnkit-compiler` on npm has `schema()`, and the
-  playground makes them.
+  value of the type: the JSON Schema takes `null` for an `OPTIONAL` or
+  `DEFAULT` member that is not a `NULL`, as the JER decoders read it
+  as the member not being there (X.697 27.3.4). `asnkit-compiler` on
+  npm has `schema()`, and the playground makes them.
 - Warnings of the compiler: `RecursiveType`; `UnknownObjectClass`,
   `ObjectNotOfSyntax`, `UnknownType`, `SettingOfWrongKind`,
   `MissingSetting` and `UnknownObject`, of information objects that are
@@ -101,10 +105,44 @@ scripts that worked with 1.2.0 is marked **Breaking:**.
   `Value::reborrow()` and `Error::BufferTooSmall`.
 - `asnkit-gen-rust`: the named numbers of an `INTEGER` are constants,
   as `OneAsymmetricKey::VERSION_V1`.
-- `.asni` 2.1 and 2.2, which a reader of 2.0 reads: a value of an open
-  type in a default, and the single values of a string and the values
-  of a `REAL`, for the schemas. A file is written with the lowest minor
-  version that has all it holds.
+- The JER encoding instructions of X.697: `UNWRAPPED`, which writes a
+  `CHOICE` as the value of its alternative alone, `OBJECT`, which
+  writes a `SET OF` of pairs as an object, `ARRAY`, which writes a
+  `SEQUENCE` as an array, `NAME`, which renames a member, `TEXT`, which
+  gives the items of an `ENUMERATED` other texts, and `BASE64`, which
+  writes an `OCTET STRING` in base64. The compiler reads them in
+  prefixes, as `[JER:UNWRAPPED]`, in an `ENCODING-CONTROL JER` section,
+  of which the targets are `ALL`, `CHOICE`, `ENUMERATED`, `OCTET
+  STRING`, `SEQUENCE`, `SET OF` and `ALL IMPORTS FROM` a module, and
+  with no encoding reference in a module of `JER INSTRUCTIONS`; works
+  out the final instructions of each type (X.697 13); and refuses those
+  that X.697 does not allow, as two alternatives of a `CHOICE` that is
+  `UNWRAPPED` that are both written as a string. A `REAL` is written as
+  a string for minus zero, the infinities and NaN, and so is a number
+  only if its JER-visible constraints leave them out (X.697 7.2): single
+  values of zero and a `WITH COMPONENTS` of its base, of single values
+  or value ranges, as `REAL (0 | WITH COMPONENTS {..., base (10)})`. A
+  value range of a `REAL`, as `REAL (0<..<PLUS-INFINITY)`, is not
+  JER-visible, and the error tells so. A JER encoder refuses a value of
+  an alternative of a `CHOICE` that is `UNWRAPPED` that it would write
+  as a kind of JSON value the alternative is not written as, as minus
+  zero, an infinity or NaN of such a `REAL`, which a decoder would take
+  as another alternative. The JER of the
+  runtimes for Rust, Python and the JVM, and so of WebAssembly, C and
+  `asnkitcc convert`, encodes and decodes with them, and the JSON
+  Schema of `asnkitcc schema` describes the JSON they make; the XML
+  Schema and the DTD, of XER, do not change. A value of any JSON is
+  `[JER:UNWRAPPED] CHOICE { ..., object [JER:OBJECT] SET OF SEQUENCE {
+  key UTF8String, value JsonValue } }`, as `docs/file_formats.md`
+  tells. A new name or text is a string in quotes or a keyword, as
+  `LOWERCAMELCASED`.
+- `.asni` 2.1, 2.2 and 3.0, and `.asnst` 1.3: a value of an open type
+  in a default, and the single values of a string and the values of a
+  `REAL`, for the schemas, which a reader of 2.0 reads, and the JER
+  encoding instructions of the types, which only a reader of 2.0.0
+  reads, as a file that has them is of version 3.0, and so the syntax
+  tree. A file is written with the lowest version that has all it
+  holds: one with no JER encoding instruction is as it was.
 - Builds of `asnkitcc`, `asnkit-gen-rust` and `asnkit-gen-rust-codec`
   for Linux (x86-64 and ARM64, linked statically), macOS (Apple silicon
   and Intel) and Windows (x86-64), on
@@ -192,10 +230,11 @@ scripts that worked with 1.2.0 is marked **Breaking:**.
     named number, a real number beyond a double, as `1e309`, a tag
     number beyond 2^64 - 1, and what is nested more than 64 levels
     deep, some of which panicked or aborted.
-- The compiler tells that an encoding instruction, as `[JER:UNWRAPPED]`
-  or `XER INSTRUCTIONS`, is not supported, where it was an `Invalid
-  ASN.1 syntax`. It holds a real number as the double nearest it, and
-  has limits, which the README of `asnkit-compiler` tells.
+- The compiler tells that an encoding instruction of an encoding
+  reference but JER, as `[XER:UNTAGGED]` or `XER INSTRUCTIONS`, is not
+  supported, where it was an `Invalid ASN.1 syntax`; those of JER are
+  compiled, as told above. It holds a real number as the double nearest
+  it, and has limits, which the README of `asnkit-compiler` tells.
 
 What is encoded and decoded changes as follows:
 
@@ -307,6 +346,31 @@ What is encoded and decoded changes as follows:
   tab, a line feed or a carriage return that was the whole text of a
   string, or alone between control characters, as `<ctl-- />`, which no
   decoder read.
+- JER and XER, in every runtime: a decoding error tells where it is, in
+  bytes of the UTF-8 of the data, where its offset was 0 (Rust, the JVM)
+  or none (Python): the quote of the name of a member that the type does
+  not have or that is given twice, the `{` of the object or the `<` of
+  the element a member is not found in, the first byte of a JSON value
+  or the `<` of the element of a value that is wrong, the `<` of an
+  element that is given twice or out of order, and where what XER does
+  not have begins. JSON that is not JSON is an error where the runtime
+  for Rust finds it, in every runtime, in place of `Malformed data:
+  JSONDecodeError: ...` (Python) and `Bad JSON: ...` (the JVM), and XML
+  that is not XML tells what is wrong, and where, the same in every
+  runtime, in place of `Bad XML.`: an end of the data before the
+  document element is closed, an end tag that does not match, a tag,
+  reference, character or markup that is not well formed, or what is
+  outside the document element. XML nested more than 128 deep is
+  refused in Python too. The name given twice in a JSON object that an
+  error tells is the first in the object, in Rust as in the other
+  runtimes, where it was the first in alphabetical order. The runtime
+  for Rust refuses a comment with `--`, `]]>` in text, a processing
+  instruction named `xml`, `&#X` and attributes that are not well
+  formed, as the others did. `asnkitcc convert` decodes JER, XER and
+  GSER data as it is given, with the white-space it ends in, where it
+  left that out first, so that an error of data that ends too soon is
+  at the end of the data, as in every runtime, and white-space in a
+  string or a comment the data ends in is not lost.
 - A `REAL` given as an integer of 2^127 or more is the nearest float in
   the runtime for Rust, where it was another.
 - The runtime for Python: a `SEQUENCE OF` in DER with an element of

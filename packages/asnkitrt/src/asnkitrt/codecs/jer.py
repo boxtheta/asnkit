@@ -5,11 +5,14 @@
 
 """JSON Encoding Rules (JER) codec."""
 
+import base64
 import binascii
+import copy
 import string
 import datetime
 import json
 import math
+import re
 import time
 import typing
 
@@ -24,6 +27,7 @@ from . import (
     DecodeError,
     EncodeError,
     ErrorWithLocation,
+    Item,
     compiler,
     format_bytes,
     format_or,
@@ -41,8 +45,52 @@ from .compiler import clean_bit_string_value, enum_values_as_dict
 
 
 class Type(BaseType):
+    # The name of the member of which this is the type in JER, if it is not
+    # `name`, that the JER encoding instruction NAME gives it (X.697 16).
+    json_name: str | None = None
+
     def set_size_range(self, minimum, maximum, has_extension_marker):
         pass
+
+
+# The bits of the kinds of JSON values an alternative of a CHOICE with
+# UNWRAPPED is written as, as the compiler has them in "unwrapped".
+JSON_NULL = 1
+JSON_BOOLEAN = 2
+JSON_NUMBER = 4
+JSON_STRING = 8
+JSON_ARRAY = 16
+JSON_OBJECT = 32
+
+
+def json_kind(data):
+    """The bit of the kind of JSON value `data` is."""
+
+    if data is None:
+        return JSON_NULL
+    elif isinstance(data, bool):
+        return JSON_BOOLEAN
+    elif isinstance(data, str):
+        return JSON_STRING
+    elif isinstance(data, list):
+        return JSON_ARRAY
+    elif isinstance(data, dict):
+        return JSON_OBJECT
+    else:
+        return JSON_NUMBER
+
+
+def recast(compiled, cls):
+    """A copy of the compiled type `compiled` as one of the class `cls`, a
+    subclass or the base class of its own, which tells which JER encoding
+    instruction it has: the types without any are as fast as they are.
+
+    """
+
+    recasted = cls.__new__(cls)
+    recasted.__dict__.update(compiled.__dict__)
+
+    return recasted
 
 
 def expect(data, type_, what):
@@ -146,6 +194,363 @@ def json_loads(text):
     )
 
 
+# How deep arrays and objects may be nested, as the other runtimes take.
+MAX_DEPTH = 128
+
+
+class Object(dict):
+    """A JSON object as `parse()` reads it, with the offset of the quote of
+    each name, and of the first byte of the value of each, the first of a
+    name given more than once.
+
+    """
+
+    name_at: dict
+    value_at: dict
+
+
+class TwiceObject(Twice):
+    """A JSON object as `parse()` reads it, with a name given more than
+    once, and where the first name given again is, `twice_at`.
+
+    """
+
+    name_at: dict
+    value_at: dict
+    twice_at: int
+
+
+class Array(list):
+    """A JSON array as `parse()` reads it, with the offset of the first byte
+    of each item.
+
+    """
+
+    item_at: list
+
+
+_STRING_END = re.compile(rb'["\\\x00-\x1f]')
+_DIGITS = re.compile(rb"[0-9]*")
+_HEX4 = re.compile(rb"[0-9a-fA-F]{4}")
+_ESCAPES = {
+    ord('"'): '"',
+    ord("\\"): "\\",
+    ord("/"): "/",
+    ord("b"): "\b",
+    ord("f"): "\f",
+    ord("n"): "\n",
+    ord("r"): "\r",
+    ord("t"): "\t",
+}
+
+
+class Parser:
+    """JSON, read as the runtime for Rust reads it, with where each value
+    is, in bytes, and errors where they are, in its words: what the
+    decoder reads again to tell where an error is.
+
+    """
+
+    def __init__(self, data):
+        self.data = data
+        self.at = 0
+
+    def error(self, message: str, offset: int) -> typing.NoReturn:
+        raise DecodeError(message, offset)
+
+    def skip_space(self):
+        data = self.data
+        at = self.at
+
+        while at < len(data) and data[at] in b" \t\n\r":
+            at += 1
+
+        self.at = at
+
+    def value(self, depth):
+        """The value after the white-space at `self.at`, and the offset of
+        its first byte.
+
+        """
+
+        self.skip_space()
+        data = self.data
+        at = self.at
+
+        if depth > MAX_DEPTH:
+            self.error("The JSON is nested too deeply.", at)
+
+        if at >= len(data):
+            self.error("Expected a JSON value.", at)
+
+        byte = data[at]
+
+        if byte == 0x7B:
+            return at, self.object(depth)
+        elif byte == 0x5B:
+            return at, self.array(depth)
+        elif byte == 0x22:
+            return at, self.string()
+
+        for word, value in ((b"true", True), (b"false", False), (b"null", None)):
+            if byte == word[0] and data.startswith(word, at):
+                self.at = at + len(word)
+
+                return at, value
+
+        # Not NaN, Infinity or -Infinity, which are no JSON (ECMA-404 8),
+        # and which JER writes as strings (X.697 23.2).
+        if byte == 0x2D and data.startswith(b"Infinity", at + 1):
+            self.error("Expected a JSON value.", at)
+
+        if byte == 0x2D or 0x30 <= byte <= 0x39:
+            return at, self.number()
+
+        self.error("Expected a JSON value.", at)
+
+    def digits(self):
+        """How many digits are at `self.at`, which it moves after them."""
+
+        end = typing.cast(re.Match, _DIGITS.match(self.data, self.at)).end()
+        count = end - self.at
+        self.at = end
+
+        return count
+
+    def number(self):
+        data = self.data
+        start = self.at
+
+        if data[self.at] == 0x2D:
+            self.at += 1
+
+        first = data[self.at] if self.at < len(data) else None
+
+        if first == 0x30:
+            self.at += 1
+        elif first is not None and 0x31 <= first <= 0x39:
+            self.digits()
+        else:
+            self.error("Bad JSON number.", start)
+
+        is_float = False
+
+        if data[self.at : self.at + 1] == b".":
+            self.at += 1
+            is_float = True
+
+            if self.digits() == 0:
+                self.error("Bad JSON number.", start)
+
+        if data[self.at : self.at + 1] in (b"e", b"E"):
+            self.at += 1
+            is_float = True
+
+            if data[self.at : self.at + 1] in (b"+", b"-"):
+                self.at += 1
+
+            if self.digits() == 0:
+                self.error("Bad JSON number.", start)
+
+        text = data[start : self.at].decode("ascii")
+
+        if is_float:
+            return json_float(text)
+
+        if len(text.lstrip("-")) > MAX_DIGITS:
+            self.error("A JSON integer with too many digits.", start)
+
+        return int(text)
+
+    def hex4(self):
+        match = _HEX4.match(self.data, self.at)
+
+        if match is None:
+            self.error("Bad \\u escape in a JSON string.", self.at)
+
+        self.at += 4
+
+        return int(match.group(), 16)
+
+    def string(self):
+        data = self.data
+        # After the quote.
+        self.at += 1
+        parts = []
+
+        while True:
+            match = _STRING_END.search(data, self.at)
+
+            if match is None:
+                self.error("A JSON string is not ended.", len(data))
+
+            end = match.start()
+            parts.append(data[self.at : end].decode("utf-8"))
+            self.at = end
+            byte = data[end]
+
+            if byte == 0x22:
+                self.at += 1
+
+                return "".join(parts)
+            elif byte == 0x5C:
+                self.at += 1
+
+                if self.at >= len(data):
+                    self.error("A JSON string is not ended.", self.at)
+
+                escape = data[self.at]
+                self.at += 1
+
+                if escape in _ESCAPES:
+                    parts.append(_ESCAPES[escape])
+                elif escape == 0x75:
+                    # At the backslash of the escape.
+                    escape_at = self.at - 2
+                    code = self.hex4()
+
+                    if 0xD800 <= code < 0xDC00:
+                        # A pair.
+                        if not data.startswith(b"\\u", self.at):
+                            self.error("A lone surrogate in a JSON string.", escape_at)
+
+                        self.at += 2
+                        second = self.hex4()
+
+                        if not 0xDC00 <= second < 0xE000:
+                            self.error("A lone surrogate in a JSON string.", escape_at)
+
+                        code = 0x10000 + ((code - 0xD800) << 10) + (second - 0xDC00)
+                    elif 0xDC00 <= code < 0xE000:
+                        self.error("A lone surrogate in a JSON string.", escape_at)
+
+                    parts.append(chr(code))
+                else:
+                    self.error("Bad escape in a JSON string.", self.at - 1)
+            else:
+                self.error("A control character in a JSON string.", end)
+
+    def array(self, depth):
+        data = self.data
+        self.at += 1
+        items = Array()
+        items.item_at = []
+        self.skip_space()
+
+        if data[self.at : self.at + 1] == b"]":
+            self.at += 1
+
+            return items
+
+        while True:
+            at, item = self.value(depth + 1)
+            items.append(item)
+            items.item_at.append(at)
+            self.skip_space()
+            byte = data[self.at : self.at + 1]
+
+            if byte == b",":
+                self.at += 1
+            elif byte == b"]":
+                self.at += 1
+
+                return items
+            else:
+                self.error("Expected , or ] in a JSON array.", self.at)
+
+    def object(self, depth):
+        data = self.data
+        self.at += 1
+        pairs = []
+        name_at = {}
+        value_at = {}
+        twice = None
+        self.skip_space()
+
+        if data[self.at : self.at + 1] != b"}":
+            while True:
+                self.skip_space()
+
+                if data[self.at : self.at + 1] != b'"':
+                    self.error("Expected a name in a JSON object.", self.at)
+
+                at = self.at
+                name = self.string()
+                self.skip_space()
+
+                if data[self.at : self.at + 1] != b":":
+                    self.error("Expected : in a JSON object.", self.at)
+
+                self.at += 1
+                value_offset, value = self.value(depth + 1)
+                pairs.append((name, value))
+
+                # The first name given again is where it is given again.
+                if name not in name_at:
+                    name_at[name] = at
+                    value_at[name] = value_offset
+                elif twice is None:
+                    twice = (name, at)
+
+                self.skip_space()
+                byte = data[self.at : self.at + 1]
+
+                if byte == b",":
+                    self.at += 1
+                elif byte == b"}":
+                    break
+                else:
+                    self.error("Expected , or } in a JSON object.", self.at)
+
+        self.at += 1
+        members: typing.Any
+
+        if twice is None:
+            members = Object(pairs)
+        else:
+            members = TwiceObject(pairs)
+            members.name, members.twice_at = twice
+
+        members.name_at = name_at
+        members.value_at = value_at
+
+        return members
+
+
+def parse(data):
+    """The JSON of `data`, UTF-8 and nothing after the value, with where
+    each value is, and the offset of the first byte of the value.
+
+    """
+
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise DecodeError("Expected UTF-8.", error.start) from None
+
+    parser = Parser(bytes(data))
+    value = parser.value(0)
+    parser.skip_space()
+
+    if parser.at != len(parser.data):
+        parser.error("Data after the JSON value.", parser.at)
+
+    return value
+
+
+def at_value(error, data, key):
+    """Gives `error` the offset of the value `key` of `data`, a member of an
+    object or an item of an array that `parse()` read, if it has none yet.
+
+    """
+
+    if isinstance(error, DecodeError) and error.offset is None:
+        offsets = getattr(data, "value_at", None)
+
+        if offsets is not None:
+            error.offset = offsets.get(key)
+
+
 class Member(BaseType):
     """A member of an object that is not one of its type, as a location
     of an error, which tells its name.
@@ -156,13 +561,27 @@ class Member(BaseType):
         super().__init__(name, "member")
 
 
-def member_error(message, name):
-    """A `DecodeError` at the member `name` of an object."""
+def member_error(message, name, offset=None):
+    """A `DecodeError` at the member `name` of an object, which is at
+    `offset`, if it is known.
 
-    error = DecodeError(message)
+    """
+
+    error = DecodeError(message, offset)
     error.add_location(Member(name))
 
     return error
+
+
+def name_at(data, name):
+    """The offset of the quote of the name `name` in the object `data`, if
+    `parse()` read it.
+
+    """
+
+    offsets = getattr(data, "name_at", None)
+
+    return None if offsets is None else offsets.get(name)
 
 
 def members_of(data):
@@ -174,7 +593,11 @@ def members_of(data):
     expect(data, dict, "object")
 
     if isinstance(data, Twice):
-        raise member_error("The name is given more than once in the object.", data.name)
+        raise member_error(
+            "The name is given more than once in the object.",
+            data.name,
+            getattr(data, "twice_at", None),
+        )
 
     return data
 
@@ -183,6 +606,15 @@ TOO_LARGE_FOR_REAL = "The number is too large for a REAL, a float of 64 bits her
 
 # A REAL given as an integer that a float of 64 bits does not hold.
 INTEGER_TOO_LARGE_FOR_REAL = "The integer is too large for a REAL."
+
+# A value of an alternative of a CHOICE with UNWRAPPED that is written as a
+# kind of JSON value the alternative is not, as a REAL that is a number
+# only is of minus zero, an infinity or NaN.
+NOT_OF_ALTERNATIVE = (
+    "The value is written as a kind of JSON value its alternative of the "
+    "UNWRAPPED CHOICE is not, as the constraints of the alternative leave it "
+    "out (X.697 19.2.2)."
+)
 
 
 def additions_flattened(descriptors):
@@ -227,15 +659,29 @@ def addition_units(descriptors):
     return units
 
 
+def unwrap(compiled):
+    """The type a recursive reference is to, or `compiled` itself."""
+
+    while isinstance(compiled, Recursive):
+        compiled = compiled._inner
+
+    return compiled
+
+
 def may_be_null(member):
     """Whether a value of the type of `member` is null, as one of a NULL
-    and an open type is, and so null is not that it is not there (X.697
-    27.3.4).
+    and an open type is, and one of a CHOICE with UNWRAPPED that is
+    extensible or has an alternative written as null may be, and so null
+    is not that it is not there (X.697 27.3.4).
 
     """
 
-    while isinstance(member, Recursive):
-        member = member._inner
+    member = unwrap(member)
+
+    if isinstance(member, UnwrappedChoice):
+        return member.has_extension_marker or any(
+            kinds & JSON_NULL for kinds in member.kinds
+        )
 
     return isinstance(member, (Null, Any))
 
@@ -264,10 +710,15 @@ class StringType(Type):
 
 
 class MembersType(Type):
+    # Whether it is an EXTERNAL, which is not a SEQUENCE in JER.
+    external = False
+
     def __init__(self, name, members, type_name, has_extension_marker=False):
         super(MembersType, self).__init__(name, type_name)
         self.members = members
-        self.names = {member.name for member in members}
+        # Each member and its name in JER (X.697 27.3.2).
+        self.fields = [(member, member.json_name or member.name) for member in members]
+        self.names = {key for _, key in self.fields}
         self.has_extension_marker = has_extension_marker
         self.lenient = False
         # The indexes of the members of each addition.
@@ -277,7 +728,7 @@ class MembersType(Type):
         values = {}
         missing = missing_members(self.members, self.units, data)
 
-        for member, taken in zip(self.members, missing):
+        for (member, key), taken in zip(self.fields, missing):
             name = member.name
 
             if name in data:
@@ -299,7 +750,7 @@ class MembersType(Type):
                     )
                 )
 
-            values[name] = value
+            values[key] = value
 
         return values
 
@@ -314,34 +765,39 @@ class MembersType(Type):
         if not self.has_extension_marker and not self.lenient:
             for name in data:
                 if name not in self.names:
-                    raise member_error("The type has no member of this name.", name)
+                    raise member_error(
+                        "The type has no member of this name.",
+                        name,
+                        name_at(data, name),
+                    )
 
         values: dict[str, typing.Any] = {}
         # An OPTIONAL or DEFAULT member that is not there may be given as
         # null, if its type has no value that is null (X.697 27.3.4).
         present = {
             member.name
-            for member in self.members
-            if member.name in data
+            for member, key in self.fields
+            if key in data
             and not (
-                data[member.name] is None
+                data[key] is None
                 and (member.optional or member.has_default())
                 and not may_be_null(member)
             )
         }
         missing = missing_members(self.members, self.units, present)
 
-        for member, taken in zip(self.members, missing):
+        for (member, key), taken in zip(self.fields, missing):
             name = member.name
 
             if name in present:
                 try:
                     if isinstance(member, AnyDefinedBy):
-                        value = member.decode(data[name], values)
+                        value = member.decode(data[key], values)
                     else:
-                        value = member.decode(data[name])
+                        value = member.decode(data[key])
                 except ErrorWithLocation as e:
                     # Add member location
+                    at_value(e, data, key)
                     e.add_location(member)
                     raise e
                 values[name] = value
@@ -453,7 +909,10 @@ class Null(Type):
         return data
 
     def decode(self, data):
-        return expect(data, type(None), "null")
+        if data is not None:
+            raise DecodeError("Expected JSON null.")
+
+        return data
 
 
 class BitString(Type):
@@ -498,7 +957,9 @@ class BitString(Type):
                 for name in members_of(data):
                     if name not in ("value", "length"):
                         raise member_error(
-                            "A BIT STRING has no member of this name.", name
+                            "A BIT STRING has no member of this name.",
+                            name,
+                            name_at(data, name),
                         )
 
             if (
@@ -532,6 +993,30 @@ class OctetString(Type):
         return unhexlify(expect(data, str, "string"))
 
 
+class Base64OctetString(OctetString):
+    """An OCTET STRING with BASE64 (X.697 15, 25.2)."""
+
+    def encode(self, data):
+        # The alphabet of RFC 4648 4, and = to make the length a multiple
+        # of 4, in one line however long (X.697 25.2, RFC 2045 6.8).
+        return base64.b64encode(data).decode("ascii")
+
+    def decode(self, data):
+        # As the encoder writes it, and nothing else: no other character,
+        # as a line break, and the bits past the bytes 0.
+        text = expect(data, str, "string")
+
+        try:
+            value = base64.b64decode(text, validate=True)
+        except ValueError:
+            raise DecodeError("Expected base64.") from None
+
+        if base64.b64encode(value).decode("ascii") != text:
+            raise DecodeError("Expected base64.")
+
+        return value
+
+
 class ObjectIdentifier(Type):
     def __init__(self, name):
         super(ObjectIdentifier, self).__init__(name, "OBJECT IDENTIFIER")
@@ -560,7 +1045,6 @@ class Enumerated(Type):
         # Written as the name, also with numeric values (X.697 22).
         self.numeric = numeric
         self.numbers = enum_values_as_dict(values)
-        self.names = {name: number for number, name in self.numbers.items()}
 
         if numeric:
             self.values = {k: k for k in self.numbers}
@@ -568,13 +1052,32 @@ class Enumerated(Type):
             self.values = {v: v for v in self.numbers.values()}
 
         self.has_extension_marker = EXTENSION_MARKER in values
+        self.set_texts(None)
+
+    def set_texts(self, texts):
+        """Makes each item written as what TEXT makes it, in `texts`, in
+        the order the items are defined in, or as its name if there is
+        none (X.697 22.2).
+
+        """
+
+        # The value of each item, its number or its name, and the text it is
+        # written as, the first item of a text in `read`.
+        self.written: dict[typing.Any, str] = {}
+        self.read: dict[str, typing.Any] = {}
+
+        for index, (number, name) in enumerate(self.numbers.items()):
+            value = number if self.numeric else name
+            text = name if texts is None or index >= len(texts) else texts[index]
+            self.written[value] = text
+            self.read.setdefault(text, value)
 
     def format_values(self):
         return format_or(sorted(list(self.values)))
 
     def encode(self, data):
         try:
-            value = self.values[data]
+            return self.written[data]
         except KeyError:
             raise EncodeError(
                 "Expected enumeration value {}, but got '{}'.".format(
@@ -582,14 +1085,12 @@ class Enumerated(Type):
                 )
             )
 
-        return self.numbers[value] if self.numeric else value
-
     def decode(self, data):
         # A string, also of an item of a later version (X.697 22).
         expect(data, str, "string")
 
-        if data in self.names:
-            return self.names[data] if self.numeric else data
+        if data in self.read:
+            return self.read[data]
         elif self.has_extension_marker:
             return None
         else:
@@ -599,6 +1100,123 @@ class Enumerated(Type):
 class Sequence(MembersType):
     def __init__(self, name, members, has_extension_marker=False):
         super(Sequence, self).__init__(name, members, "SEQUENCE", has_extension_marker)
+
+
+class ArraySequence(Sequence):
+    """A SEQUENCE with ARRAY: an array of the root members in the order
+    they are defined in, and then of the additions (X.697 14, 27.2).
+
+    """
+
+    # The indexes in `members` of the members in the order of the array,
+    # and how many are root members.
+    order: list
+    roots: int
+
+    def set_order(self):
+        additions = [index for unit in self.units for index in unit]
+        self.order = [
+            index for index in range(len(self.members)) if index not in additions
+        ] + additions
+        self.roots = len(self.members) - len(additions)
+
+    def encode(self, data):
+        # A member that is not there is null, but those after the last one
+        # that is.
+        if not isinstance(data, dict):
+            raise EncodeError("Expected data of type dict.")
+
+        missing = missing_members(self.members, self.units, data)
+        values: list[typing.Any] = []
+        nulls = 0
+
+        for index in self.order:
+            member = self.members[index]
+            name = member.name
+
+            if name in data:
+                values.extend([None] * nulls)
+                nulls = 0
+
+                try:
+                    if isinstance(member, AnyDefinedBy):
+                        values.append(member.encode(data[name], data))
+                    else:
+                        values.append(member.encode(data[name]))
+                except ErrorWithLocation as e:
+                    e.add_location(member)
+                    raise e
+            elif missing[index] != "error":
+                nulls += 1
+            else:
+                raise EncodeError("A member is not found in the SEQUENCE or SET.")
+
+        return values
+
+    def decode(self, data):
+        # A member that may be absent is so if it is null, as its type has
+        # no value that is (X.697 14.2), or if the array ends before it.
+        # One that is not there in a type with an extension marker is of a
+        # later version, and left out (X.680 6, 7.1), as it is if the
+        # decoder is told to be lenient.
+        expect(data, list, "array")
+        offsets = getattr(data, "item_at", None)
+        count = len(self.order)
+
+        if count < len(data) and not self.has_extension_marker and not self.lenient:
+            raise DecodeError(
+                "The type has no member at this place in the array.",
+                None if offsets is None else offsets[count],
+            )
+
+        # The place in the array of each member that is there.
+        places = {}
+
+        for place, index in enumerate(self.order[: len(data)]):
+            member = self.members[index]
+            mandatory = (
+                place < self.roots and not member.optional and not member.has_default()
+            )
+
+            # A root member that must be there is its value, also null.
+            if data[place] is None and not mandatory and not may_be_null(member):
+                continue
+
+            places[index] = place
+
+        missing = missing_members(
+            self.members, self.units, {self.members[index].name for index in places}
+        )
+        values: dict[str, typing.Any] = {}
+
+        for index in self.order:
+            member = self.members[index]
+            name = member.name
+
+            if index in places:
+                place = places[index]
+
+                try:
+                    if isinstance(member, AnyDefinedBy):
+                        values[name] = member.decode(data[place], values)
+                    else:
+                        values[name] = member.decode(data[place])
+                except ErrorWithLocation as e:
+                    if (
+                        isinstance(e, DecodeError)
+                        and e.offset is None
+                        and offsets is not None
+                    ):
+                        e.offset = offsets[place]
+
+                    e.add_location(member)
+                    raise e
+            elif missing[index] == "default":
+                values[name] = member.get_default()
+            elif missing[index] == "error":
+                raise member_error("A member is not found in the array.", name)
+
+        return values
 
 
 class CharacterString(Sequence):
@@ -623,7 +1241,14 @@ class SequenceOf(Type):
         return in_items(self.element_type.encode, data)
 
     def decode(self, data):
-        return in_items(self.element_type.decode, expect(data, list, "array"))
+        expect(data, list, "array")
+        offsets = getattr(data, "item_at", None)
+
+        return in_items(
+            self.element_type.decode,
+            data,
+            None if offsets is None else offsets.__getitem__,
+        )
 
     def __repr__(self):
         return "SequenceOf({}, {})".format(self.name, self.element_type)
@@ -643,17 +1268,122 @@ class SetOf(Type):
         return in_items(self.element_type.encode, data)
 
     def decode(self, data):
-        return in_items(self.element_type.decode, expect(data, list, "array"))
+        expect(data, list, "array")
+        offsets = getattr(data, "item_at", None)
+
+        return in_items(
+            self.element_type.decode,
+            data,
+            None if offsets is None else offsets.__getitem__,
+        )
 
     def __repr__(self):
         return "SetOf({}, {})".format(self.name, self.element_type)
 
 
+class ObjectSetOf(SetOf):
+    """A SET OF with OBJECT: an object with a member for each item, named
+    by the first member of the item, of which the value is the second
+    (X.697 17, 30.3).
+
+    """
+
+    def pair(self, error):
+        """The members of the items, the name and the value, which the
+        compiler checks it has (X.697 17.2).
+
+        """
+
+        element = unwrap(self.element_type)
+
+        if not isinstance(element, Sequence) or len(element.members) != 2:
+            raise error("The items of an OBJECT are not pairs.")
+
+        return element.members
+
+    def encode(self, data):
+        # Two items of the same name are an error, as the decoder rejects
+        # such an object.
+        key, value = self.pair(EncodeError)
+        values = {}
+
+        for index, item in enumerate(data):
+            try:
+                name = self.encode_part(key, item)
+
+                if name in values:
+                    raise EncodeError(
+                        "The name is given by more than one item of the SET OF."
+                    )
+
+                values[name] = self.encode_part(value, item)
+            except ErrorWithLocation as e:
+                e.add_location(Item(index))
+                raise e
+
+        return values
+
+    @staticmethod
+    def encode_part(member, item):
+        if not isinstance(item, dict):
+            raise EncodeError("Expected data of type dict.")
+
+        if member.name not in item:
+            raise EncodeError("A member is not found in the SEQUENCE or SET.")
+
+        try:
+            return member.encode(item[member.name])
+        except ErrorWithLocation as e:
+            e.add_location(member)
+            raise e
+
+    def decode(self, data):
+        members_of(data)
+        key, value = self.pair(DecodeError)
+        items = []
+
+        for index, (name, item) in enumerate(data.items()):
+            try:
+                try:
+                    decoded_key = key.decode(name)
+                except ErrorWithLocation as e:
+                    # At the name.
+                    if isinstance(e, DecodeError) and e.offset is None:
+                        e.offset = name_at(data, name)
+
+                    e.add_location(key)
+                    raise e
+
+                try:
+                    decoded_value = value.decode(item)
+                except ErrorWithLocation as e:
+                    at_value(e, data, name)
+                    e.add_location(value)
+                    raise e
+            except ErrorWithLocation as e:
+                e.add_location(Item(index))
+                raise e
+
+            items.append({key.name: decoded_key, value.name: decoded_value})
+
+        return items
+
+
 class Choice(Type):
+    lenient = False
+
     def __init__(self, name, members, has_extension_marker):
         super(Choice, self).__init__(name, "CHOICE")
         self.members = members
-        self.name_to_member = {member.name: member for member in self.members}
+        # Each alternative and its name in JER, by its name, and each
+        # alternative by its name in JER (X.697 31.3.2).
+        self.name_to_member = {
+            member.name: (member, member.json_name or member.name)
+            for member in self.members
+        }
+        self.key_to_member = {
+            key: member for member, key in self.name_to_member.values()
+        }
         self.has_extension_marker = has_extension_marker
 
     def format_names(self):
@@ -661,13 +1391,13 @@ class Choice(Type):
 
     def encode(self, data):
         try:
-            member = self.name_to_member[data[0]]
+            member, key = self.name_to_member[data[0]]
         except KeyError:
             raise EncodeError(
                 "Expected choice {}, but got '{}'.".format(self.format_names(), data[0])
             )
         try:
-            return {member.name: member.encode(data[1])}
+            return {key: member.encode(data[1])}
         except ErrorWithLocation as e:
             # Add member location
             e.add_location(member)
@@ -681,19 +1411,20 @@ class Choice(Type):
         if len(data) > 1:
             raise DecodeError("Expected one alternative of the CHOICE, not more.")
 
-        name, value = next(iter(data.items()))
+        key, value = next(iter(data.items()))
 
-        if name in self.name_to_member:
-            member = self.name_to_member[name]
+        if key in self.key_to_member:
+            member = self.key_to_member[key]
         elif self.has_extension_marker:
             # An alternative of a later version (X.680 6, 7.2).
             return (None, None)
         else:
             raise DecodeError("Expected a name of an alternative of the CHOICE.")
         try:
-            return (name, member.decode(value))
+            return (member.name, member.decode(value))
         except ErrorWithLocation as e:
             # Add member location
+            at_value(e, data, key)
             e.add_location(member)
             raise e
 
@@ -701,6 +1432,114 @@ class Choice(Type):
         return "Choice({}, [{}])".format(
             self.name, ", ".join([repr(member) for member in self.members])
         )
+
+
+class UnwrappedChoice(Choice):
+    """A CHOICE with UNWRAPPED: the value of its alternative alone (X.697
+    19, 31.2).
+
+    """
+
+    # The kinds of JSON values each alternative is written as, in the order
+    # they are defined in, as bits, and by the name of the alternative.
+    kinds: list
+    kinds_by_name: dict
+
+    def encode(self, data):
+        try:
+            member, _ = self.name_to_member[data[0]]
+        except (KeyError, TypeError):
+            raise EncodeError("Expected a name of an alternative of the CHOICE.")
+
+        try:
+            encoded = member.encode(data[1])
+
+            # As a kind of JSON value the alternative is written as, which
+            # a decoder takes as it.
+            if not self.kinds_by_name.get(member.name, -1) & json_kind(encoded):
+                raise EncodeError(NOT_OF_ALTERNATIVE)
+
+            return encoded
+        except ErrorWithLocation as e:
+            e.add_location(member)
+            raise e
+
+    def decode(self, data):
+        # The alternative written as the kind of JSON value it is, which is
+        # one only, but of an object, which may be several SEQUENCEs and
+        # SETs, each of which has a member the others do not (X.697 19.2.2,
+        # 19.2.3, 31.2): the one of which the object has all the members
+        # that must be there, and no other. A decoder told to be lenient
+        # takes one with other members too, as it would, if it is the only
+        # one. One that is none of them, of a type with an extension marker,
+        # is an alternative of a later version, which decodes to nothing.
+        kind = json_kind(data)
+        candidates = [
+            member for member, kinds in zip(self.members, self.kinds) if kinds & kind
+        ]
+
+        if len(candidates) == 1:
+            chosen = candidates[0]
+        elif not candidates:
+            chosen = None
+        else:
+            members_of(data)
+            chosen = self.fitting(candidates, data, True)
+
+            if chosen is None and self.lenient:
+                chosen = self.fitting(candidates, data, False)
+
+        if chosen is not None:
+            try:
+                return (chosen.name, chosen.decode(data))
+            except ErrorWithLocation as e:
+                e.add_location(chosen)
+                raise e
+        elif self.has_extension_marker:
+            # An alternative of a later version (X.680 6, 7.2).
+            return (None, None)
+        elif kind == JSON_OBJECT and candidates:
+            raise DecodeError("Expected the members of an alternative of the CHOICE.")
+        else:
+            raise DecodeError(
+                "Expected a JSON value that an alternative of the CHOICE is written as."
+            )
+
+    @staticmethod
+    def fitting(candidates, data, strict):
+        """The one of `candidates` that is a SEQUENCE or a SET of which the
+        object `data` has all the members that must be there, and, if
+        `strict`, no other, if only one is.
+
+        """
+
+        fitting = None
+
+        for candidate in candidates:
+            inner = unwrap(candidate)
+
+            if (
+                not isinstance(inner, (Sequence, Set))
+                or isinstance(inner, CharacterString)
+                or inner.external
+            ):
+                continue
+
+            if not all(
+                member.optional or member.has_default() or key in data
+                for member, key in inner.fields
+            ):
+                continue
+
+            if strict and not all(key in inner.names for key in data):
+                continue
+
+            if fitting is not None:
+                return None
+
+            fitting = candidate
+
+        return fitting
 
 
 class UTF8String(StringType):
@@ -891,8 +1730,13 @@ class Recursive(compiler.Recursive, Type):
         self.type_name = type_name
         self.module_name = module_name
         self._inner: typing.Any = None
+        self.jer: dict | None = None
 
     def set_inner_type(self, inner):
+        # With the JER encoding instructions of its own, if it has any.
+        if self.jer is not None:
+            inner = with_jer(inner, self.jer)
+
         self._inner = inner
 
     def encode(self, data):
@@ -920,10 +1764,38 @@ class CompiledType(compiler.CompiledType):
 
     @reports_decode_errors
     def decode(self, data):
+        # Read as fast as it can be, and if there is an error, again, with
+        # where each value is, to tell where it is.
         try:
             return self._type.decode(json_loads(data.decode("utf-8")))
+        except NotImplementedError:
+            raise
+        except Exception:
+            pass
+
+        return self.decode_telling_where(data)
+
+    def decode_telling_where(self, data):
+        """`decode()` of `data` as the runtime for Rust reads it, with an
+        error where it is, in bytes of `data`.
+
+        """
+
+        try:
+            at, value = parse(data)
+
+            try:
+                return self._type.decode(value)
+            except DecodeError as e:
+                if e.offset is None:
+                    e.offset = at
+
+                raise
         except ErrorWithLocation as e:
             # Add member location
+            if isinstance(e, DecodeError):
+                e.offset_in_message = False
+
             e.add_location(self._type)
             raise e
 
@@ -1038,6 +1910,7 @@ class Compiler(compiler.Compiler):
                 self.external_type_descriptor()["members"], module_name
             )
             compiled = Sequence(name, members)
+            compiled.external = True
         elif type_name == "CHARACTER STRING":
             # Its associated type (X.680 44.5).
             members, _ = self.compile_members(
@@ -1056,13 +1929,77 @@ class Compiler(compiler.Compiler):
                     compiled, type_descriptor, module_name
                 )
 
-        if self._lenient and isinstance(compiled, MembersType):
+        if self._lenient and isinstance(compiled, (MembersType, Choice)):
             compiled.lenient = True
 
         if isinstance(compiled, MembersType) and type_name in ("SEQUENCE", "SET"):
             compiled.units = addition_units(type_descriptor["members"])
 
+        # A type with JER encoding instructions has those alone, and a
+        # reference without them those of the type it refers to, which its
+        # compiled type is (X.697 9.9, 13).
+        jer = type_descriptor.get("jer")
+
+        if jer is not None:
+            compiled = with_jer(compiled, jer)
+
         return compiled
+
+    def compile_member(self, member, module_name):
+        compiled_member = super().compile_member(member, module_name)
+        # The name NAME gives it, which is only that of a member, and never
+        # of the type it refers to (X.697 16).
+        json_name = member.get("jer", {}).get("name")
+
+        if json_name is not None:
+            compiled_member = self.copy(compiled_member)
+            compiled_member.json_name = json_name
+
+        return compiled_member
+
+
+def with_jer(compiled, jer):
+    """A copy of the compiled type `compiled` with the JER encoding
+    instructions `jer`, as the compiler has them in "jer" of a type, and
+    no other, but NAME, which is that of a member. A recursive reference
+    has them once the type it refers to is compiled.
+
+    """
+
+    if isinstance(compiled, Recursive):
+        compiled.jer = jer
+
+        return compiled
+
+    if isinstance(compiled, Choice):
+        if jer.get("unwrapped") is not None:
+            compiled = recast(compiled, UnwrappedChoice)
+            compiled.kinds = list(jer["unwrapped"])
+            compiled.kinds_by_name = {
+                member.name: kinds
+                for member, kinds in zip(compiled.members, compiled.kinds)
+            }
+        else:
+            compiled = recast(compiled, Choice)
+    elif isinstance(compiled, SetOf):
+        compiled = recast(compiled, ObjectSetOf if jer.get("object") else SetOf)
+    elif type(compiled) in (Sequence, ArraySequence) and not compiled.external:
+        if jer.get("array"):
+            compiled = recast(compiled, ArraySequence)
+            compiled.set_order()
+        else:
+            compiled = recast(compiled, Sequence)
+    elif isinstance(compiled, OctetString):
+        compiled = recast(
+            compiled, Base64OctetString if jer.get("base64") else OctetString
+        )
+    else:
+        compiled = copy.copy(compiled)
+
+        if isinstance(compiled, Enumerated):
+            compiled.set_texts(jer.get("text"))
+
+    return compiled
 
 
 class JERCodec(Codec):

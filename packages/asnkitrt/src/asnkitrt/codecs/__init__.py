@@ -140,9 +140,10 @@ class Item(BaseType):
         super().__init__("[{}]".format(index), "item")
 
 
-def in_items(code: Any, items: Any) -> List[Any]:
+def in_items(code: Any, items: Any, at: Any = None) -> List[Any]:
     """`code` of each of `items`, with the index of the one an error is
-    of in its location.
+    of in its location, and if `at` is given, the offset `at(index)` of
+    that item as the offset of a `DecodeError` that has none yet.
 
     """
 
@@ -152,6 +153,9 @@ def in_items(code: Any, items: Any) -> List[Any]:
         try:
             done.append(code(item))
         except ErrorWithLocation as e:
+            if at is not None and isinstance(e, DecodeError) and e.offset is None:
+                e.offset = at(index)
+
             e.add_location(Item(index))
             raise e
 
@@ -238,7 +242,23 @@ class NamedNumbersMixin(object):
 class DecodeError(ErrorWithLocation, _DecodeError):
     """
     General ASN.1 decode error with error location in the message.
+
+    `offset` is where in the data the error is: in bits for PER and UPER,
+    and in bytes for the other codecs. For JER and XER, it is in bytes of
+    the UTF-8 of the text, where the runtimes for Rust and the JVM have it
+    too: of JER, where the JSON is found not to be JSON, the quote of the
+    name of a member that the type does not have or that is given twice,
+    the object a member is not found in, and else the first byte of the
+    value that is wrong; of XER, the `<` of the start tag of the element
+    that is wrong or that a member is not found in, where what XER does
+    not have begins, and the first thing XML does not allow in what is
+    not XML. In both, at the end of the data if it ends too soon.
+
     """
+
+    # Whether `str()` tells the offset, which that of an error of JER and
+    # XER does not, as the other runtimes have their messages.
+    offset_in_message = True
 
     def __init__(
         self,
@@ -260,7 +280,7 @@ class DecodeError(ErrorWithLocation, _DecodeError):
             _str = "{}: {}".format(self.location_str, self.message)
         else:
             _str = self.message
-        if self.offset is not None:
+        if self.offset is not None and self.offset_in_message:
             _str += self.get_offset_message()
         return _str
 

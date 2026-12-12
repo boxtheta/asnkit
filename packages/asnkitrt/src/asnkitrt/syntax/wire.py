@@ -177,6 +177,10 @@ KIND_NUMBERS = {
     "ContentsConstraint": 65,
     "UserDefinedConstraint": 66,
     "UnsupportedConstraint": 67,
+    "JerInstructions": 68,
+    "JerInstruction": 69,
+    "JerTextChange": 70,
+    "JerTargetedInstruction": 71,
 }
 
 KIND_NAMES = {number: name for name, number in KIND_NUMBERS.items()}
@@ -216,6 +220,8 @@ COMPACT_FIELD_NAMES = {
         "constraints",
         "single_values",
         "real_values",
+        "encoding_prefixes",
+        "jer",
     ],
     "ReferencedType": [
         "name",
@@ -232,6 +238,8 @@ COMPACT_FIELD_NAMES = {
         "constraints",
         "single_values",
         "real_values",
+        "encoding_prefixes",
+        "jer",
     ],
     "IntegerType": [
         "named_numbers",
@@ -248,6 +256,8 @@ COMPACT_FIELD_NAMES = {
         "constraints",
         "single_values",
         "real_values",
+        "encoding_prefixes",
+        "jer",
     ],
     "BitStringType": [
         "named_bits",
@@ -264,6 +274,8 @@ COMPACT_FIELD_NAMES = {
         "constraints",
         "single_values",
         "real_values",
+        "encoding_prefixes",
+        "jer",
     ],
     "EnumeratedType": [
         "values",
@@ -280,6 +292,8 @@ COMPACT_FIELD_NAMES = {
         "constraints",
         "single_values",
         "real_values",
+        "encoding_prefixes",
+        "jer",
     ],
     "SequenceType": [
         "members",
@@ -296,6 +310,8 @@ COMPACT_FIELD_NAMES = {
         "constraints",
         "single_values",
         "real_values",
+        "encoding_prefixes",
+        "jer",
     ],
     "SetType": [
         "members",
@@ -312,6 +328,8 @@ COMPACT_FIELD_NAMES = {
         "constraints",
         "single_values",
         "real_values",
+        "encoding_prefixes",
+        "jer",
     ],
     "ChoiceType": [
         "members",
@@ -328,6 +346,8 @@ COMPACT_FIELD_NAMES = {
         "constraints",
         "single_values",
         "real_values",
+        "encoding_prefixes",
+        "jer",
     ],
     "SequenceOfType": [
         "element",
@@ -345,6 +365,8 @@ COMPACT_FIELD_NAMES = {
         "constraints",
         "single_values",
         "real_values",
+        "encoding_prefixes",
+        "jer",
     ],
     "SetOfType": [
         "element",
@@ -362,6 +384,8 @@ COMPACT_FIELD_NAMES = {
         "constraints",
         "single_values",
         "real_values",
+        "encoding_prefixes",
+        "jer",
     ],
     "Min": [],
     "Max": [],
@@ -413,6 +437,8 @@ COMPACT_FIELD_NAMES = {
         "constraints",
         "single_values",
         "real_values",
+        "encoding_prefixes",
+        "jer",
     ],
     "AnyDefinedByChoice": ["value", "type"],
     "ComponentsOf": ["type_name"],
@@ -447,6 +473,8 @@ COMPACT_FIELD_NAMES = {
         "object_sets",
         "location",
         "pragmas",
+        "encoding_default",
+        "encoding_control",
     ],
     "Import": ["module", "symbols"],
     "ValueAssignment": ["name", "type", "value", "location", "pragmas"],
@@ -489,6 +517,17 @@ COMPACT_FIELD_NAMES = {
     "ContentsConstraint": ["type", "encoded_by"],
     "UserDefinedConstraint": [],
     "UnsupportedConstraint": [],
+    "JerInstructions": ["unwrapped", "object", "array", "base64", "name", "text"],
+    "JerInstruction": [
+        "instruction",
+        "negated",
+        "name",
+        "keyword",
+        "changes",
+        "location",
+    ],
+    "JerTextChange": ["identifier", "text", "keyword"],
+    "JerTargetedInstruction": ["instruction", "targets", "imports_from"],
 }
 
 

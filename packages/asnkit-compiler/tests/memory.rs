@@ -74,10 +74,11 @@ fn a_wide_specification_is_held_once() {
     assert!(per_member <= 4_400, "{per_member} bytes a member");
 
     // A member of the syntax tree, which every type of members has many of:
-    // 664 bytes until the single values of a string (24 more), and the
-    // values of a REAL (8 more, as they are boxed).
+    // 664 bytes until the single values of a string (24 more), the values
+    // of a REAL (8 more, as they are boxed), and the JER encoding
+    // instructions (8 more, boxed too).
     assert!(
-        std::mem::size_of::<asnkit_compiler::ast::Member>() <= 696,
+        std::mem::size_of::<asnkit_compiler::ast::Member>() <= 704,
         "{}",
         std::mem::size_of::<asnkit_compiler::ast::Member>()
     );

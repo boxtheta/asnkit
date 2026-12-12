@@ -6,7 +6,7 @@ writing them without this package, in C, Rust or anything else.
 
 > **Note:** This document, with its code blocks, is licensed under the Apache License 2.0. See `LICENSE-COMPILER` in the root of the repository.
 
-> **Note:** This describes version 2.2 of `.asni` and version 1.2 of `.asnst`. [Not yet specified](#not-yet-specified) lists what is missing.
+> **Note:** This describes versions 2.2 and 3.0 of `.asni` and version 1.3 of `.asnst`. [Not yet specified](#not-yet-specified) lists what is missing.
 
 ## The two files
 
@@ -48,14 +48,14 @@ whose `format` is `asnst`.
 
 ## Layout
 
-This is the layout of a version 2.2 `.asni` file. All numbers of more
-than one byte have the most significant byte first.
+This is the layout of a version 2.2 or 3.0 `.asni` file. All numbers of
+more than one byte have the most significant byte first.
 
 | Offset | Bytes | What |
 |---|---|---|
 | 0 | 4 | `ASNI` in ASCII. |
-| 4 | 1 | Major version, currently 2. |
-| 5 | 1 | Minor version, currently 2: the lowest one that has all the file holds (see [Versions](#versions)). |
+| 4 | 1 | Major version, 2, or 3 if the file has [JER encoding instructions](#jer-encoding-instructions). |
+| 5 | 1 | Minor version, currently 2 of version 2 and 0 of version 3: the lowest one that has all the file holds (see [Versions](#versions)). |
 | 6 | 4 | The [CRC-32](#crc-32) of every byte from offset 10 to the end. |
 | 10 | variable | The [metadata](#metadata), as one CBOR map. |
 | after metadata | variable | The [nodes](#nodes), as one CBOR item. |
@@ -120,7 +120,8 @@ needs nothing but something that reads CBOR to read it. The map has:
 
 - `format` — The text string `asnst`.
 
-- `version` — A list of the major and the minor version, currently `[1, 2]`.
+- `version` — A list of the major and the minor version, `[1, 2]`, or
+  `[1, 3]` if the tree has encoding instructions.
 - `metadata` — The [metadata](#metadata).
 
 - `tree` — The [nodes](#nodes), in [the readable form](#the-readable-form).
@@ -286,7 +287,8 @@ default has it after `=`.
 all `null` by default: `tag`, `size`, `restricted_to`,
 `permitted_alphabet`, `with_components`, `with_component`,
 `table`, `parameters`, `actual_parameters`, `module_name`,
-`constraints`, `single_values` and `real_values`.
+`constraints`, `single_values`, `real_values`, `encoding_prefixes`
+and `jer`.
 
 *constraint fields* stands for `size`, `restricted_to`,
 `permitted_alphabet`, `with_components`, `with_component`,
@@ -337,7 +339,7 @@ all `null` by default: `tag`, `size`, `restricted_to`,
 | 39 | ObjectClassAssignment | name, fields, syntax = null, location = null, pragmas = null, parameters = null |
 | 40 | ObjectClassField | name, type, location = null, pragmas = null, class_name = null, optional = false, unique = false, default = null |
 | 41 | SyntaxTree | modules |
-| 42 | Module | name, tags = null, extensibility_implied = false, imports = [], types = [], values = [], objects = [], object_classes = [], object_sets = [], location = null, pragmas = null |
+| 42 | Module | name, tags = null, extensibility_implied = false, imports = [], types = [], values = [], objects = [], object_classes = [], object_sets = [], location = null, pragmas = null, encoding_default = null, encoding_control = null |
 | 43 | Import | module, symbols |
 | 44 | ValueAssignment | name, type, value, location = null, pragmas = null |
 | 45 | ObjectAssignment | name, class_name, object, location = null, pragmas = null, parameters = null, actual_parameters = null |
@@ -363,6 +365,10 @@ all `null` by default: `tag`, `size`, `restricted_to`,
 | 65 | ContentsConstraint | type = null, encoded_by = null |
 | 66 | UserDefinedConstraint | -- |
 | 67 | UnsupportedConstraint | -- |
+| 68 | JerInstructions | unwrapped = null, object = false, array = false, base64 = false, name = null, text = null |
+| 69 | JerInstruction | instruction, negated = false, name = null, keyword = null, changes = null, location = null |
+| 70 | JerTextChange | identifier = null, text = null, keyword = null |
+| 71 | JerTargetedInstruction | instruction, targets = [], imports_from = [] |
 
 <!-- kinds-end -->
 
@@ -425,6 +431,11 @@ file with a field of another type than told here.
 - `real_values` (version 2.2) is a list of numbers, special values,
   `Range` nodes, an `UnsupportedValue` and an `ExtensionMarker`. See
   [Values of a REAL](#values-of-a-real).
+
+- `jer` (version 3.0) is a `JerInstructions` node: `unwrapped` a list of
+  integers, `object`, `array` and `base64` booleans, `name` a text
+  string and `text` a list of text strings. See [JER encoding
+  instructions](#jer-encoding-instructions).
 
 - `table` is a `TableConstraint`, with the name of the object set as a
   text string in `object_set` and a list of text strings in
@@ -595,9 +606,10 @@ A value, as the default of a member or a bound of a range, is one of:
 
 ## Compiled specifications
 
-An `.asni` file only has the kinds of nodes numbered 1 to 40, and of
-those `ComponentsOf`, `location`, `pragmas`, `parameters`,
-`actual_parameters` and `constraints`, and `class_name`, `optional`,
+An `.asni` file only has the kinds of nodes numbered 1 to 40 and 68
+(`JerInstructions`), and of those `ComponentsOf`, `location`, `pragmas`,
+`parameters`, `actual_parameters`, `constraints` and
+`encoding_prefixes`, and `class_name`, `optional`,
 `unique` and `default` of an `ObjectClassField`, are never found in
 one. Unlike in a syntax
 tree:
@@ -1503,8 +1515,8 @@ JER writes a value in one form of those X.697 allows:
   `REAL` that is decoded is always a float, so JSON `40` read as a
   `REAL` is written again as `40.0`. Minus zero, the infinities and NaN
   are the strings `"-0"`, `"-INF"`, `"INF"` and `"NaN"` (X.697 23.2). A
-  `REAL` is never written as the `base10Value` of X.697 23.4, which is
-  only with an encoding instruction, and a decoder does not read one.
+  `REAL` is never written as the `base10Value` object of X.697 23.4,
+  as a runtime holds it as a float, and a decoder does not read one.
 
 - An `OCTET STRING` as a string of hexadecimal digits in upper case. A
   `BIT STRING` with a size of one value as the digits of the bytes of
@@ -1561,6 +1573,145 @@ on. Hexadecimal digits are those only, and a `BIT STRING` has as many
 bytes as its length takes. A JSON integer has 4300 digits at most, and
 an error of an item of a `SEQUENCE OF` or a `SET OF` tells its index,
 as `L[1]`.
+
+#### JER encoding instructions
+
+The JER encoding instructions of X.697 are read and applied, and those
+of no other encoding reference (see
+[Known limitations](https://github.com/boxtheta/asnkit#known-limitations)). The compiler
+reads them as X.697 9 to 13 tell, in a syntax tree as they are written:
+
+- In a prefix of a type, as `[JER:UNWRAPPED]`, or as `[UNWRAPPED]` in a
+  module of `JER INSTRUCTIONS`, where a tag is then written with `TAG:`
+  (X.680 31.2.2, 31.3), as `encoding_prefixes` of the type, a list of
+  `JerInstruction` nodes in the order they are written. A prefix of an
+  actual parameter or of the type of a field of a class is an error.
+- In the `ENCODING-CONTROL JER` section of a module, at most one, after
+  its assignments (X.680 54), as `encoding_control` of the `Module`, a
+  list of `JerTargetedInstruction` nodes. `targets` is a list of `ALL`,
+  `CHOICE`, `ENUMERATED`, `OCTET STRING`, `SEQUENCE` and `SET OF`, and
+  `imports_from` of the names of modules of `ALL IMPORTS FROM` (X.697
+  12). `encoding_default` of the `Module` is `JER` in a module of `JER
+  INSTRUCTIONS`.
+
+A `JerInstruction` has the keyword of its `instruction`, `negated` for
+`NOT`, the new name of `NAME AS` in `name`, a text in quotes, or in
+`keyword`, as `UPPERCAMELCASED`, and the `changes` of `TEXT`, each a
+`JerTextChange` of an `identifier`, or of none for `ALL`, with a `text`
+or a `keyword`. A new name or text given as a reference to a value is an
+error.
+
+The instructions assigned to a type are those of the targets of the
+encoding control section of its module (`ALL` for the types of its
+assignments, the others for every type of that kind written in the
+module), then those of `ALL IMPORTS FROM` for a reference to a type
+imported from that module, then those of its prefixes, the one nearest
+the type first (X.697 13.1). Each replaces one of its category before
+it, and one with `NOT` takes it away (13.2, 13.3). A reference has those
+of the type it refers to, but `NAME`, before its own (9.9). The final
+instructions are checked as X.697 14 to 19 tell, with what X.680 and
+X.697 7.2 make of the JER-visible constraints, and an error tells the
+type, the instruction and the clause.
+
+A compiled specification has the final instructions of a type in its
+`jer`, all of them, where they are not those of the type it refers to:
+a reference with no `jer` has those of the type it refers to, and
+`[68]` is none. `NAME` is only in the `jer` of the type of a member.
+
+- `unwrapped`, of a `CHOICE`, is for each alternative, in the order they
+  are defined in, the kinds of JSON values it is written as, as the sum
+  of 1 for null, 2 for a boolean, 4 for a number, 8 for a string, 16 for
+  an array and 32 for an object. At most one alternative has each but
+  32, and those of 32 are all a `SEQUENCE` or a `SET` with no extension
+  marker, told apart by their members that must be there (X.697 19.2).
+  A `REAL` is 4, as a runtime never writes the `base10Value` object of
+  X.697 23.4, and 8 too unless its JER-visible constraints leave out
+  minus zero, the infinities and NaN (X.697 7.2, 23.2): single values of
+  plus zero, a `WITH COMPONENTS` with single values or value ranges of
+  its base, which leaves out the zeros and the special values (X.680
+  21.5 NOTE 2), and their unions and intersections, as `REAL (0 | WITH
+  COMPONENTS {..., base (10)})`. A value range of a `REAL` is not
+  JER-visible (X.697 7.2.2 m), as `REAL (0<..<PLUS-INFINITY)`, nor what
+  follows `EXCEPT` (7.2.6) nor a constraint with an extension marker
+  (7.2.2 g), and `REAL (MINUS-INFINITY<..<PLUS-INFINITY)` has minus zero
+  anyway, which is greater than every negative number (X.680 51.4.2
+  NOTE). A `BIT STRING` is 8 if its size has one value, and else 32.
+- `object`, of a `SET OF` of a `SEQUENCE` of two members (X.697 17.2).
+- `array`, of a `SEQUENCE` (X.697 14.2).
+- `base64`, of an `OCTET STRING` (X.697 15.2).
+- `name`, the name of the member in JSON (X.697 16), with the keyword
+  applied: `CAPITALIZED` and `UNCAPITALIZED` change the first letter,
+  `UPPERCASED` and `LOWERCASED` every letter, and `UPPERCAMELCASED` and
+  `LOWERCAMELCASED` leave out each `-` and write the letter after it in
+  upper case, and the first letter in upper or lower case (16.1.5).
+- `text`, of an `ENUMERATED`, the text of each item, in the order they
+  are defined in, the root and then the additions (X.697 18).
+
+JER writes and reads them so, in every runtime alike:
+
+- A `CHOICE` with `unwrapped` is the value of its alternative alone
+  (X.697 31.2). A decoder takes the alternative of the kind of JSON
+  value given, and of an object the one of which the object has every
+  member that must be there and no other; a decoder told to be lenient
+  then takes the only one of which the object has every member that
+  must be there. A value that is of no alternative is one of a later
+  version of a `CHOICE` with an extension marker, which decodes to
+  nothing, as a `CHOICE` written with its name does, and an error of
+  one with none. An encoder refuses a value of an alternative that it
+  would write as a kind of JSON value that is not of those `unwrapped`
+  has of the alternative, which a decoder would take as another or as
+  none: minus zero, an infinity or NaN of a `REAL` that is a number
+  only, and a number of one that is a string only. An `OPTIONAL` member
+  of such a `CHOICE`, if it has an extension marker or an alternative
+  written as null, may not be given as null for not being there (X.697
+  27.3.4).
+- A `SET OF` with `object` is an object of a member for each item, named
+  by the JER of its first member, a string, and of the JER of its second
+  (X.697 30.3). An item of a name given by another before it is an error
+  of encoding, and a name given twice of decoding, as in any object.
+- A `SEQUENCE` with `array` is an array of its members in the order they
+  are defined in, the root and then the additions, `null` for one that
+  is not there, and which ends at the last that is (X.697 27.2). A
+  decoder takes `null` for a member that is not there, as of an object,
+  an array that ends before the last members for those not being there,
+  and leaves out what is after the members of a type with an extension
+  marker, or of any type when it is told to be lenient: else that is an
+  error.
+- A member with `name` is named so in JSON, in an object of a `SEQUENCE`
+  or a `SET` and of a `CHOICE`, and not by its identifier.
+- An `ENUMERATED` with `text` is the text of its item, and not its name.
+- An `OCTET STRING` with `base64` is a string of base64 (X.697 25.2),
+  with `=` and no line breaks, as RFC 4648 4 writes it. A decoder
+  rejects anything else, as a character of another alphabet, a length
+  that is not a multiple of 4 or bits past the bytes that are not 0.
+
+The JSON Schema of `asnkitcc schema` describes the same: an `anyOf` of
+the alternatives of a `CHOICE` with `unwrapped`, with values of none of
+them if it has an extension marker; an object with `propertyNames` and
+`additionalProperties` of a `SET OF` with `object`; an array with
+`prefixItems` of a `SEQUENCE` with `array`, which has no more items if
+it has no extension marker; the names of `name`, the texts of `text`;
+and a pattern and `"contentEncoding": "base64"` of an `OCTET STRING`
+with `base64`, of which the size is told by the length of the base64,
+the same for up to 3 sizes, as a warning tells. The XML Schema and the
+DTD, of XER, have none of the instructions of JER.
+
+As a value of any JSON:
+
+```asn1
+JsonValue ::= [JER:UNWRAPPED] CHOICE {
+    null     NULL,
+    boolean  BOOLEAN,
+    number   REAL (0 | WITH COMPONENTS {..., base (10)}),
+    string   UTF8String,
+    array    SEQUENCE OF JsonValue,
+    object   [JER:OBJECT] SET OF SEQUENCE { key UTF8String, value JsonValue }
+}
+```
+
+`tests/files/jer_instructions.asn` has types with each instruction,
+and `tests/files/jer_instructions.json` what a decoder makes of JSON
+given as them and what it rejects, worked out of X.697.
 
 ### XER
 
@@ -1766,6 +1917,17 @@ that has all it holds.
   still 1.2, as a syntax tree never has them. It added `real_values`
   to the types too, the [values of a REAL](#values-of-a-real), which
   a reader of 2.0 or 2.1 ignores as well.
+
+- 3.0 added `jer` to the types, the [JER encoding
+  instructions](#jer-encoding-instructions), and the kind 68,
+  `JerInstructions`. It is a major version, as a reader that ignored
+  them would write and read other JSON: a file is of version 3.0 only
+  if a type has `jer`, and else of version 2, as before. The readers of
+  this release read both, and those of 2.0.0-rc91 and before reject
+  3.0. The `.asnst` file is 1.3 if its tree has `encoding_prefixes`,
+  `encoding_default` or `encoding_control`, and else 1.2: the kinds 69
+  to 71 are only found in them, and a reader of 1.2, which ignores keys
+  it does not know of, reads the tree without its instructions.
 
 The major version is incremented on any other change, as a new kind
 of node, a field that is removed or a field that changes meaning. A

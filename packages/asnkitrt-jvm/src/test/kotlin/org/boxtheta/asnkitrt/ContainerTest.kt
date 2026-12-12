@@ -56,7 +56,9 @@ class ContainerTest {
         assertEquals(AsniException.Reason.NOT_ASNI, reason("ASNX".toByteArray() + plain.copyOfRange(4, plain.size)))
         // Version 1, and one to come.
         assertEquals(AsniException.Reason.UNSUPPORTED_VERSION, reason(plain.copyOf().also { it[4] = 1 }))
-        assertEquals(AsniException.Reason.UNSUPPORTED_VERSION, reason(plain.copyOf().also { it[4] = 3 }))
+        assertEquals(AsniException.Reason.UNSUPPORTED_VERSION, reason(plain.copyOf().also { it[4] = 4 }))
+        // Version 3, of the JER encoding instructions, is read.
+        assertEquals(3, Asni.readHeader(plain.copyOf().also { it[4] = 3 }).majorVersion)
         // Cut short, or with a byte added, with the CRC-32 as it was.
         assertEquals(AsniException.Reason.BAD_CHECKSUM, reason(plain.copyOf(plain.size - 1)))
         assertEquals(AsniException.Reason.BAD_CHECKSUM, reason(plain + byteArrayOf(0)))

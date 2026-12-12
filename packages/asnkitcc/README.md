@@ -58,7 +58,9 @@ of a `SEQUENCE` in their order, and the bounds of sizes and ranges that
 are not extensible and permitted alphabets, except in a DTD. The JSON
 Schema lets a type with an extension marker have what a later version
 adds; the XML Schema and the DTD have what the specification has
-only.
+only. The JSON Schema describes the JSON that the JER encoding
+instructions of the types make, as `UNWRAPPED` and `ARRAY`; the XML
+Schema and the DTD are of XER, which they do not change.
 
 ```text
 $ asnkitcc schema --format json-schema -t Question foo.asn > question.schema.json
@@ -136,6 +138,16 @@ the values have, and tells that it has not the numbers. An `.asni` file
 of a version before 2.2 has no values of a `REAL`, which the schemas
 then do not tell, and tell; compile it again.
 
+An `OPTIONAL` or `DEFAULT` member may be given as `null` for not being
+there, as the decoders read it (X.697 27.3.4), and the JSON Schema
+permits `null` for it too, though no runtime writes it: `BOOLEAN
+OPTIONAL` is `"type": ["boolean", "null"]`, and a member of a named
+type, of an `ENUMERATED` or of single values is an `anyOf` of its
+schema and `{"type": "null"}`, as `null` is one more of the `anyOf` of
+a `CHOICE`. A member of a `NULL` is not, as `null` is then its value,
+and the member is there. XER has nothing of the kind: a member that is
+not there has no element.
+
 The JSON Schema has the default of each member that has one as its JER,
 the annotation `"default"`: `INTEGER DEFAULT 7` is `"default": 7`,
 `SEQUENCE OF Frame DEFAULT {}` is `"default": []`. It is a value of the
@@ -149,10 +161,11 @@ there and empty, where XER leaves out a member of its default.
 An addition that is not `OPTIONAL` or `DEFAULT` must be there only in a
 value that has it, an addition of its group or one after it (X.680
 25.13, 25.15): the JSON Schema requires it then with
-`dependentRequired`, and the XML Schema and the DTD have each addition,
-with those after it, in a sequence that may be left out. An `xs:all`
-has elements only, and so the XML Schema lets such an addition of a
-`SET` be left out in any value.
+`dependentRequired`, or with `dependentSchemas` where the addition that
+has it may be `null`, which is not having it, and the XML Schema and
+the DTD have each addition, with those after it, in a sequence that may
+be left out. An `xs:all` has elements only, and so the XML Schema lets
+such an addition of a `SET` be left out in any value.
 
 `compile` and `generate` print warnings on standard error, of what is
 valid ASN.1 but likely to cause trouble, as types that refer to

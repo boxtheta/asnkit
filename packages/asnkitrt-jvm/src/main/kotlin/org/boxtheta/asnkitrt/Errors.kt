@@ -100,11 +100,30 @@ public sealed class ValueException(internal val what: String) : AsnkitException(
 public class EncodeException internal constructor(what: String) : ValueException(what)
 
 /**
- * Data that can not be decoded, and the [offset] it was found at: in bytes
- * for BER and DER, and 0 for JER and XER, of which the text is read whole
- * first.
+ * Data that can not be decoded, and the [offset] it was found at, in bytes
+ * of the data: for JER and XER, of its UTF-8, which is the same as the
+ * runtimes for Rust and Python give. Of JER, it is the quote of the name of
+ * a member that the type does not have or that is given twice, the `{` of
+ * the object a member is not found in, the first byte of any other value
+ * that is wrong, and where JSON that is not JSON is found not to be; of
+ * XER, the `<` of the start tag of an element that the type does not have,
+ * that is given twice or out of order, of the element a member is not
+ * found in and of the element of any other value that is wrong, where what
+ * XER does not have begins, and the first thing XML does not allow in XML
+ * that is not XML. Either is at the end of the data if it ends too soon,
+ * and at the first byte that is not UTF-8 if it is not UTF-8.
  */
 public class DecodeException internal constructor(what: String, public val offset: Int) : ValueException(what)
+
+/** The same error, at the offset `offset`, in the same place in the value. */
+internal fun DecodeException.at(offset: Int): DecodeException {
+    val moved = DecodeException(what, offset)
+
+    location.asReversed().forEach { moved.within(it) }
+    moved.stackTrace = stackTrace
+
+    return moved
+}
 
 /** A value that does not fulfil the constraints of its type. */
 public class ConstraintsException internal constructor(what: String) : ValueException(what)

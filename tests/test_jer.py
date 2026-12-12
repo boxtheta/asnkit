@@ -1003,7 +1003,10 @@ class JerDecodingTest(unittest.TestCase):
                     )
 
     def test_errors(self):
-        """Each error tells where it is and what is wrong."""
+        """Each error tells where it is, in the value and in the data, and
+        what is wrong.
+
+        """
 
         specs = {False: load_jer_decoding(), True: load_jer_decoding(lenient=True)}
 
@@ -1016,6 +1019,7 @@ class JerDecodingTest(unittest.TestCase):
 
                 self.assertEqual(cm.exception.location_str, case["location"])
                 self.assertEqual(cm.exception.message, case["message"])
+                self.assertEqual(cm.exception.offset, case["offset"])
                 self.assertEqual(
                     str(cm.exception), case["location"] + ": " + case["message"]
                 )
@@ -1079,6 +1083,464 @@ class JerDecodingTest(unittest.TestCase):
         )
         self.assertEqual(spec.decode("R", b'{"r":40}'), {"r": 40.0})
         self.assertIsInstance(spec.decode("R", b'{"r":40}')["r"], float)
+
+
+class JerOffsetsTest(unittest.TestCase):
+    """The offset of an error, in bytes of the UTF-8 of the data, as the
+    runtimes for Rust and the JVM have it.
+
+    """
+
+    def decode_error(self, spec, name, data):
+        with self.assertRaises(asnkitrt.DecodeError) as cm:
+            spec.decode(name, data)
+
+        return cm.exception
+
+    def test_a_member_the_type_does_not_have(self):
+        error = self.decode_error(load_jer_decoding(), "S", b'{"a":1,"zzz":2}')
+
+        self.assertEqual(error.offset, 7)
+        self.assertEqual(str(error), "S.zzz: The type has no member of this name.")
+
+    def test_an_offset_is_in_bytes(self):
+        spec = load_jer_decoding()
+        text = '{"\u00e9":"\u00fc", "a":"x"}'
+        data = text.encode("utf-8")
+
+        for given in [data, bytearray(data)]:
+            with self.subTest(given=type(given)):
+                error = self.decode_error(spec, "SX", given)
+
+                self.assertEqual(error.offset, data.index(b'"x"'))
+                self.assertEqual(error.offset, len(text.encode("utf-8")) - 4)
+                self.assertNotEqual(error.offset, text.index('"x"'))
+
+    def test_data_that_is_not_utf8(self):
+        spec = load_jer_decoding()
+
+        for data, offset in [
+            (b'{"a":\xff}', 5),
+            (b'{"a":"\xc3"}', 6),
+            (b'{"\xc3\xa9":"\xed\xa0\x80"}', 7),
+            (b'{"a":"\xe2\x82', 6),
+        ]:
+            with self.subTest(data=data):
+                error = self.decode_error(spec, "S", data)
+
+                self.assertEqual(str(error), "S: Expected UTF-8.")
+                self.assertEqual(error.offset, offset)
+
+    def test_an_error_late_in_large_data(self):
+        spec = load_jer_decoding()
+        items = ",".join(str(number) for number in range(10000))
+        data = "[{}, true]".format(items).encode("utf-8")
+        error = self.decode_error(spec, "L", data)
+
+        self.assertEqual(str(error), "L[10000]: Expected a JSON integer.")
+        self.assertEqual(error.offset, data.index(b"true"))
+
+    def test_lenient_decoding(self):
+        spec = load_jer_decoding(lenient=True)
+
+        self.assertEqual(spec.decode("S", b'{"a":1,"zzz":2}'), {"a": 1})
+
+        error = self.decode_error(spec, "S", b'{"zzz":[1, {}], "a":true}')
+
+        self.assertEqual(str(error), "S.a: Expected a JSON integer.")
+        self.assertEqual(error.offset, 20)
+
+    def test_errors_of_json(self):
+        """An error is where the JSON is found not to be JSON, and at the
+        end of the data if it ends too soon, as the runtime for Rust tells.
+
+        """
+
+        from asnkitrt.codecs import jer
+
+        for text, message, offset in [
+            ("", "Expected a JSON value.", 0),
+            ('{"p":1,', "Expected a name in a JSON object.", 7),
+            ('{"p":1', "Expected , or } in a JSON object.", 6),
+            ('{"p" 1}', "Expected : in a JSON object.", 5),
+            ("[1 2]", "Expected , or ] in a JSON array.", 3),
+            ('{"\u00e9":x}', "Expected a JSON value.", 6),
+            ('"abc', "A JSON string is not ended.", 4),
+            ('"a\\', "A JSON string is not ended.", 3),
+            ('"a\\qb"', "Bad escape in a JSON string.", 3),
+            ('"a\\u12x4"', "Bad \\u escape in a JSON string.", 4),
+            ('"a\\ud800b"', "A lone surrogate in a JSON string.", 2),
+            ('"a\\ud800\\u0041"', "A lone surrogate in a JSON string.", 2),
+            ('"a\\udc00"', "A lone surrogate in a JSON string.", 2),
+            ('"a\x01"', "A control character in a JSON string.", 2),
+            ("[1,-x]", "Bad JSON number.", 3),
+            ("1.e5", "Bad JSON number.", 0),
+            ("NaN", "Expected a JSON value.", 0),
+            ("[-Infinity]", "Expected a JSON value.", 1),
+            ("{} x", "Data after the JSON value.", 3),
+            ("[" * 129 + " [", "The JSON is nested too deeply.", 130),
+        ]:
+            with self.subTest(text=text):
+                with self.assertRaises(asnkitrt.DecodeError) as cm:
+                    jer.parse(text.encode("utf-8"))
+
+                self.assertEqual(cm.exception.message, message)
+                self.assertEqual(cm.exception.offset, offset)
+
+        self.assertEqual(
+            jer.parse(b' {"a" : [1, "\\ud83d\\ude00", {"b": null}], "c": -0.5e1}'),
+            (1, {"a": [1, "\U0001f600", {"b": None}], "c": -5.0}),
+        )
+
+    def test_the_first_name_given_twice(self):
+        """The first name, in the order they are given in, that is given
+        before.
+
+        """
+
+        spec = load_jer_decoding()
+
+        for count in [3, 40]:
+            text = "{" + "".join('"m{}":0,'.format(index) for index in range(count))
+            text += '"m2":0,"m1":0}'
+            error = self.decode_error(spec, "S", text.encode("utf-8"))
+
+            self.assertEqual(
+                str(error), "S.m2: The name is given more than once in the object."
+            )
+            self.assertEqual(error.offset, text.rindex('"m2"'))
+
+
+def load_jer_instructions(lenient=False):
+    return asnkitrt.runtime.load(
+        read_file("jer_instructions.asni"), "jer", lenient=lenient
+    )
+
+
+class JerInstructionsTest(unittest.TestCase):
+    """What a decoder makes of JSON given as the types of
+    tests/files/jer_instructions.asn, which have the JER encoding
+    instructions of X.697, what it rejects, and what an encoder rejects,
+    as tests/files/jer_instructions.json says, worked out of X.697.
+
+    """
+
+    maxDiff = None
+    CASES = json.loads(read_file("jer_instructions.json"))
+
+    def test_the_file_is_what_the_compiler_makes(self):
+        compiled = asnkitrt.syntax.from_asni(
+            fixtures.compile_files_to_asni("tests/files/jer_instructions.asn")
+        )
+        data = read_file("jer_instructions.asni")
+
+        self.assertEqual(asnkitrt.syntax.from_asni(data).modules, compiled.modules)
+        # Of version 3.0, as it has JER encoding instructions.
+        self.assertEqual(data[4:6], b"\x03\x00")
+
+    def test_decodes(self):
+        specs = {
+            False: load_jer_instructions(),
+            True: load_jer_instructions(lenient=True),
+        }
+
+        for case in self.CASES["decodes"]:
+            with self.subTest(type=case["type"], jer=case["jer"]):
+                spec = specs[case.get("lenient", False)]
+                decoded = spec.decode(case["type"], case["jer"].encode("utf-8"))
+
+                self.assertEqual(to_json(decoded), case["value"])
+                self.assertEqual(from_json(case["value"]), decoded)
+
+                if "reencoded" in case:
+                    self.assertEqual(
+                        spec.encode(case["type"], decoded),
+                        case["reencoded"].encode("utf-8"),
+                    )
+
+    def test_errors(self):
+        """Each error tells where it is, in the value and in the data, and
+        what is wrong.
+
+        """
+
+        specs = {
+            False: load_jer_instructions(),
+            True: load_jer_instructions(lenient=True),
+        }
+
+        for case in self.CASES["errors"]:
+            with self.subTest(type=case["type"], jer=case["jer"]):
+                spec = specs[case.get("lenient", False)]
+
+                with self.assertRaises(asnkitrt.DecodeError) as cm:
+                    spec.decode(case["type"], case["jer"].encode("utf-8"))
+
+                self.assertEqual(cm.exception.location_str, case["location"])
+                self.assertEqual(cm.exception.message, case["message"])
+                self.assertEqual(cm.exception.offset, case["offset"])
+                self.assertEqual(
+                    str(cm.exception), case["location"] + ": " + case["message"]
+                )
+
+    def test_encode_errors(self):
+        """A value JER does not write is an error where it is. The types of
+        the values are not checked first, as the type checker would reject
+        the alternative of a later version before the codec does.
+
+        """
+
+        spec = load_jer_instructions()
+
+        for case in self.CASES["encode_errors"]:
+            with self.subTest(type=case["type"], value=case["value"]):
+                with self.assertRaises(asnkitrt.EncodeError) as cm:
+                    spec.encode(
+                        case["type"], from_json(case["value"]), check_types=False
+                    )
+
+                self.assertEqual(cm.exception.location_str, case["location"])
+                self.assertEqual(cm.exception.message, case["message"])
+
+    def test_only_jer_refuses_a_special_value_of_a_real_that_is_a_number_only(self):
+        """JER writes minus zero, the infinities and NaN of a REAL as strings
+        (X.697 23.2), which a decoder takes as the alternative of a CHOICE
+        with UNWRAPPED written as a string, and so refuses them of a REAL
+        that its JER-visible constraints make a number only, alone, through
+        a reference to its type and nested. The other codecs have no such
+        clash, and write the same values.
+
+        """
+
+        values = [
+            ("JsonValue", ("number", -0.0), "JsonValue.number"),
+            ("Measure", ("number", float("-inf")), "Measure.number"),
+            (
+                "JsonValue",
+                ("array", [("number", 1.5), ("number", float("inf"))]),
+                "JsonValue.array[1].number",
+            ),
+        ]
+        spec = load_jer_instructions()
+
+        for name, value, location in values:
+            with self.subTest(name=name, value=value):
+                with self.assertRaises(asnkitrt.EncodeError) as cm:
+                    spec.encode(name, value)
+
+                self.assertEqual(cm.exception.location_str, location)
+                self.assertIn("UNWRAPPED CHOICE is not", cm.exception.message)
+
+        for codec in ["ber", "der", "oer", "per", "uper", "xer"]:
+            other = asnkitrt.runtime.load(read_file("jer_instructions.asni"), codec)
+
+            for name, value, _ in values:
+                # Of XER, an item of a SEQUENCE OF a CHOICE that refers to
+                # itself is not written alike by the runtimes for Python
+                # and Rust, which is not of JER: it is left out here.
+                if codec == "xer" and value[0] == "array":
+                    continue
+
+                with self.subTest(codec=codec, name=name, value=value):
+                    decoded = other.decode(name, other.encode(name, value))
+
+                    # With the sign of a zero.
+                    self.assertEqual(to_json(decoded), to_json(value))
+
+        # GSER, which is encoded only, has no minus zero, as before.
+        gser = asnkitrt.runtime.load(read_file("jer_instructions.asni"), "gser")
+
+        self.assertEqual(
+            gser.encode("Measure", ("number", float("-inf"))),
+            b"measure Measure ::= number : MINUS-INFINITY",
+        )
+        self.assertEqual(
+            gser.encode("JsonValue", ("number", -0.0)),
+            b"jsonvalue JsonValue ::= number : 0",
+        )
+
+    def test_lenient(self):
+        """Told to be lenient, the decoder takes an alternative of a CHOICE
+        with UNWRAPPED of which the object has other members too, if it is
+        the only one of which it has all those that must be there, and
+        leaves out what is after the members of an array.
+
+        """
+
+        strict = load_jer_instructions()
+        lenient = load_jer_instructions(lenient=True)
+
+        self.assertEqual(
+            strict.decode("Shape", b'{"radius":1,"width":2}'), (None, None)
+        )
+        self.assertEqual(
+            lenient.decode("Shape", b'{"radius":1,"width":2}'),
+            ("circle", {"radius": 1}),
+        )
+
+        with self.assertRaises(asnkitrt.DecodeError) as cm:
+            strict.decode("Figure", b'{"radius":1,"extra":2}')
+
+        self.assertEqual(
+            str(cm.exception),
+            "Figure: Expected the members of an alternative of the CHOICE.",
+        )
+        self.assertEqual(
+            lenient.decode("Figure", b'{"radius":1,"extra":2}'),
+            ("circle", {"radius": 1}),
+        )
+        self.assertEqual(
+            lenient.decode("Pair", b"[null,true,3]"), {"a": None, "b": True}
+        )
+
+        with self.assertRaises(asnkitrt.DecodeError) as cm:
+            strict.decode("Pair", b"[null,true,3]")
+
+        self.assertEqual(cm.exception.offset, 11)
+
+    def test_json_value(self):
+        """Any JSON value, as a CHOICE with UNWRAPPED of which a SET OF
+        pairs with OBJECT is an object, written as plain JSON, from values
+        given in Python.
+
+        """
+
+        spec = load_jer_instructions()
+
+        def number(value):
+            return ("number", value)
+
+        # A number is given as a float, as a REAL is, and is written with
+        # a fraction: the runtime for the web, which the vectors recorded
+        # of this test are held to, has no integer that is not a float.
+        for value, encoded in [
+            (("null", None), b"null"),
+            (("boolean", False), b"false"),
+            (number(1.5), b"1.5"),
+            (number(-2.0), b"-2.0"),
+            (("string", "a\u00e9"), b'"a\\u00e9"'),
+            (("array", []), b"[]"),
+            (("object", []), b"{}"),
+            (
+                ("array", [number(1.0), ("string", "x"), ("null", None)]),
+                b'[1.0,"x",null]',
+            ),
+            (
+                (
+                    "object",
+                    [
+                        {"key": "a", "value": ("boolean", True)},
+                        {
+                            "key": "b",
+                            "value": (
+                                "object",
+                                [{"key": "c", "value": ("array", [number(0.25)])}],
+                            ),
+                        },
+                    ],
+                ),
+                b'{"a":true,"b":{"c":[0.25]}}',
+            ),
+        ]:
+            with self.subTest(value=value):
+                self.assertEqual(spec.encode("JsonValue", value), encoded)
+                self.assertEqual(spec.decode("JsonValue", encoded), value)
+
+        # A number with no fraction is decoded as a float too.
+        self.assertEqual(spec.decode("JsonValue", b"-2"), number(-2.0))
+        self.assertEqual(
+            spec.decode("JsonValue", b'[1,"x",null]'),
+            ("array", [number(1.0), ("string", "x"), ("null", None)]),
+        )
+
+        self.assertEqual(
+            spec.decode("JsonValue", b'{"k":[true,{"n":null}]}'),
+            (
+                "object",
+                [
+                    {
+                        "key": "k",
+                        "value": (
+                            "array",
+                            [
+                                ("boolean", True),
+                                ("object", [{"key": "n", "value": ("null", None)}]),
+                            ],
+                        ),
+                    }
+                ],
+            ),
+        )
+
+        # Indented too.
+        self.assertEqual(
+            spec.encode(
+                "JsonValue",
+                ("object", [{"key": "a", "value": ("array", [number(1.0)])}]),
+                indent=2,
+            ),
+            b'{\n  "a": [\n    1.0\n  ]\n}',
+        )
+
+        # An object has each name once.
+        with self.assertRaises(asnkitrt.EncodeError) as cm:
+            spec.encode(
+                "JsonValue",
+                (
+                    "object",
+                    [
+                        {"key": "a", "value": ("null", None)},
+                        {"key": "a", "value": ("null", None)},
+                    ],
+                ),
+            )
+
+        self.assertEqual(
+            str(cm.exception),
+            "JsonValue.object[1]: The name is given by more than one item of the SET OF.",
+        )
+
+        # Where an error is, in an object in an array.
+        with self.assertRaises(asnkitrt.DecodeError) as cm:
+            spec.decode("JsonValue", b'[1, {"a": NaN}]')
+
+        self.assertEqual(cm.exception.offset, 10)
+
+    def test_a_reference_has_the_instructions_of_its_type(self):
+        """A reference without instructions of its own has those of the
+        type it refers to, and one with them those alone, as NOT UNWRAPPED
+        and NOT TEXT leave none. NAME is that of a member only.
+
+        """
+
+        spec = load_jer_instructions()
+        value = ("circle", {"radius": 2})
+
+        self.assertEqual(spec.encode("Shape", value), b'{"radius":2}')
+        self.assertEqual(spec.encode("Wrapped", value), b'{"circle":{"radius":2}}')
+        self.assertEqual(
+            spec.encode("Holder", {"shape": value}), b'{"shape":{"radius":2}}'
+        )
+        self.assertEqual(spec.encode("Color", "red"), b'"Rouge"')
+        self.assertEqual(spec.encode("Untexted", "red"), b'"red"')
+        self.assertEqual(spec.encode("Data", b"\x00\xff"), b'"AP8="')
+        self.assertEqual(
+            spec.encode("Bytes", {"hex": b"\x0a", "base64": b"\x0a"}),
+            b'{"hex":"0A","base64":"Cg=="}',
+        )
+
+    def test_numeric_enums(self):
+        """TEXT is what an item is written as, given as its number too."""
+
+        spec = asnkitrt.runtime.load(
+            read_file("jer_instructions.asni"), "jer", numeric_enums=True
+        )
+
+        self.assertEqual(spec.encode("Color", 1), b'"LightGreen"')
+        self.assertEqual(spec.decode("Color", b'"DarkBlue"'), 2)
+        self.assertEqual(
+            spec.decode("Keyed", b'{"Rouge":true}'), [{"key": 0, "value": True}]
+        )
 
 
 if __name__ == "__main__":

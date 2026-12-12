@@ -378,6 +378,45 @@ class RustConvertTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b'\n  "id": 42', result.stdout)
 
+    def test_text_is_decoded_as_it_is_given(self) -> None:
+        """JER, XER and GSER data is decoded with the white-space it ends in,
+        as a file ends in a new line, which each allows after the value, so
+        that an error of data that ends too soon is at the end of the data,
+        as the runtime for Python tells it."""
+
+        for codec in ["jer", "xer"]:
+            encoded = self.encoded(codec)
+
+            for data in [encoded[:-1], encoded[:-1] + b"\n", encoded[:5] + b" \n\n"]:
+                with self.subTest(codec=codec, data=data):
+                    with self.assertRaises(asnkitrt.DecodeError) as cm:
+                        self.specifications[codec].decode("M", data)
+
+                    result = self.convert(
+                        "-t", "M", "--from", codec, "--to", "der", self.asn, data=data
+                    )
+
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(
+                        f"(at byte {cm.exception.offset})".encode(), result.stderr
+                    )
+                    self.assertEqual(cm.exception.offset, len(data))
+
+        gser = asnkitrt.load(self.asni_data(), "gser").encode("M", CONVERT_VALUE)
+
+        for codec, data in [
+            ("jer", self.encoded("jer") + b"\n \r\n\t"),
+            ("xer", self.encoded("xer") + b"\r\n\n"),
+            ("gser", gser + b"\n\n"),
+        ]:
+            with self.subTest(codec=codec, data=data):
+                result = self.convert(
+                    "-t", "M", "--from", codec, "--to", "der", self.asn, data=data
+                )
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, self.encoded("der"))
+
     def test_errors(self) -> None:
         for arguments, message in [
             (["--from", "der", "--to", "jer"], b"needs --type"),

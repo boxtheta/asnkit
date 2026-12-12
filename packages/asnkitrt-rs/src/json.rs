@@ -29,32 +29,53 @@ pub(crate) enum Json {
         large: bool,
     },
     Str(String),
-    Array(Vec<Json>),
+    /// The items, each with the offset of its first byte.
+    Array(Vec<(usize, Json)>),
     /// In the order they are given in, with a name given twice as often
     /// as it is given: `twice()` tells.
-    Object(Vec<(String, Json)>),
+    Object(Vec<Member>),
+}
+
+/// A member of an object, and where its name and its value are.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Member {
+    pub name: String,
+    /// The offset of the quote the name begins with.
+    pub name_at: usize,
+    /// The offset of the first byte of the value.
+    pub at: usize,
+    pub value: Json,
 }
 
 impl Json {
-    pub fn get(&self, name: &str) -> Option<&Json> {
+    /// The member `name` of an object, the first if it is given twice.
+    pub fn member(&self, name: &str) -> Option<&Member> {
         match self {
-            Json::Object(members) => members
-                .iter()
-                .find(|(candidate, _)| candidate == name)
-                .map(|(_, value)| value),
+            Json::Object(members) => members.iter().find(|member| member.name == name),
             _ => None,
         }
     }
 
-    /// A name given more than once in an object, if there is one.
-    pub fn twice(members: &[(String, Json)]) -> Option<&str> {
-        let mut names: Vec<&str> = members.iter().map(|(name, _)| name.as_str()).collect();
+    /// The first member of an object, in the order they are given in,
+    /// whose name one before it has, if there is one.
+    pub fn twice(members: &[Member]) -> Option<&Member> {
+        // Few members are compared with those before them, and many
+        // looked up in a set, so that it takes no time with the square of
+        // their number.
+        if members.len() <= 16 {
+            return members.iter().enumerate().find_map(|(index, member)| {
+                members[..index]
+                    .iter()
+                    .any(|before| before.name == member.name)
+                    .then_some(member)
+            });
+        }
 
-        names.sort_unstable();
-        names
-            .windows(2)
-            .find(|pair| pair[0] == pair[1])
-            .map(|pair| pair[0])
+        let mut seen = alloc::collections::BTreeSet::new();
+
+        members
+            .iter()
+            .find(|member| !seen.insert(member.name.as_str()))
     }
 }
 
@@ -84,14 +105,18 @@ impl Parser<'_> {
         }
     }
 
-    fn value(&mut self, depth: usize) -> Result<Json> {
-        if depth > MAX_DEPTH {
-            return error("The JSON is nested too deeply.", self.at);
-        }
-
+    /// The value after the white-space at `self.at`, and the offset of
+    /// its first byte.
+    fn value(&mut self, depth: usize) -> Result<(usize, Json)> {
         self.skip_space();
 
-        match self.bytes.get(self.at) {
+        let at = self.at;
+
+        if depth > MAX_DEPTH {
+            return error("The JSON is nested too deeply.", at);
+        }
+
+        let value = match self.bytes.get(self.at) {
             None => error("Expected a JSON value.", self.at),
             Some(b'{') => self.object(depth),
             Some(b'[') => self.array(depth),
@@ -106,7 +131,9 @@ impl Parser<'_> {
             }
             Some(b'-' | b'0'..=b'9') => self.number(),
             Some(_) => error("Expected a JSON value.", self.at),
-        }
+        }?;
+
+        Ok((at, value))
     }
 
     fn number(&mut self) -> Result<Json> {
@@ -215,7 +242,7 @@ impl Parser<'_> {
                 .map(|length| self.at + length);
 
             let Some(end) = run else {
-                return error("A JSON string is not ended.", self.at);
+                return error("A JSON string is not ended.", self.bytes.len());
             };
 
             text.push_str(core::str::from_utf8(&self.bytes[self.at..end]).unwrap_or(""));
@@ -246,17 +273,19 @@ impl Parser<'_> {
                         b'r' => text.push('\r'),
                         b't' => text.push('\t'),
                         b'u' => {
+                            // At the backslash of the escape.
+                            let escape = self.at - 2;
                             let first = self.hex4()?;
                             let code = if (0xd800..0xdc00).contains(&first) {
                                 // A pair.
                                 if !self.literal("\\u") {
-                                    return error("A lone surrogate in a JSON string.", self.at);
+                                    return error("A lone surrogate in a JSON string.", escape);
                                 }
 
                                 let second = self.hex4()?;
 
                                 if !(0xdc00..0xe000).contains(&second) {
-                                    return error("A lone surrogate in a JSON string.", self.at);
+                                    return error("A lone surrogate in a JSON string.", escape);
                                 }
 
                                 0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00)
@@ -267,7 +296,7 @@ impl Parser<'_> {
                             match char::from_u32(code) {
                                 Some(c) => text.push(c),
                                 None => {
-                                    return error("A lone surrogate in a JSON string.", self.at);
+                                    return error("A lone surrogate in a JSON string.", escape);
                                 }
                             }
                         }
@@ -311,7 +340,7 @@ impl Parser<'_> {
     fn object(&mut self, depth: usize) -> Result<Json> {
         self.at += 1;
 
-        let mut members: Vec<(String, Json)> = Vec::new();
+        let mut members: Vec<Member> = Vec::new();
 
         self.skip_space();
 
@@ -328,6 +357,7 @@ impl Parser<'_> {
                 return error("Expected a name in a JSON object.", self.at);
             }
 
+            let name_at = self.at;
             let name = self.string()?;
 
             self.skip_space();
@@ -338,9 +368,14 @@ impl Parser<'_> {
 
             self.at += 1;
 
-            let value = self.value(depth + 1)?;
+            let (at, value) = self.value(depth + 1)?;
 
-            members.push((name, value));
+            members.push(Member {
+                name,
+                name_at,
+                at,
+                value,
+            });
 
             self.skip_space();
 
@@ -357,8 +392,9 @@ impl Parser<'_> {
     }
 }
 
-/// Reads the JSON in `text`, and nothing after it.
-pub(crate) fn parse(text: &str) -> Result<Json> {
+/// Reads the JSON in `text`, and nothing after it, and tells the offset
+/// of the first byte of its value.
+pub(crate) fn parse(text: &str) -> Result<(usize, Json)> {
     let mut parser = Parser {
         bytes: text.as_bytes(),
         at: 0,
@@ -471,30 +507,46 @@ pub(crate) fn write_string(out: &mut String, text: &str) {
 mod tests {
     use super::*;
 
+    /// The value of `text`, without where it is.
+    fn value(text: &str) -> Result<Json> {
+        parse(text).map(|(_, value)| value)
+    }
+
     #[test]
     fn reads_json() {
-        assert_eq!(parse(" null ").unwrap(), Json::Null);
-        assert_eq!(parse("true").unwrap(), Json::Bool(true));
-        assert_eq!(parse("-0").unwrap(), Json::Int(Value::Integer(0)));
-        assert_eq!(parse("1.5e1").unwrap(), Json::Float(15.0));
+        assert_eq!(parse(" null ").unwrap(), (1, Json::Null));
+        assert_eq!(value("true").unwrap(), Json::Bool(true));
+        assert_eq!(value("-0").unwrap(), Json::Int(Value::Integer(0)));
+        assert_eq!(value("1.5e1").unwrap(), Json::Float(15.0));
         assert_eq!(
-            parse("\"a\\u00e9\\ud83d\\ude00\\n\"").unwrap(),
+            value("\"a\\u00e9\\ud83d\\ude00\\n\"").unwrap(),
             Json::Str(String::from("aé😀\n"))
         );
-        let object = parse("{\"a\":[1,{\"b\":null}],\"a\":2,\"c\":\"\"}").unwrap();
+        let object = value("{\"a\":[1, {\"b\":null}],\"a\" : 2,\"c\":\"\"}").unwrap();
+        let member = |name: &str, name_at, at, value| Member {
+            name: String::from(name),
+            name_at,
+            at,
+            value,
+        };
 
         assert_eq!(
             object,
             Json::Object(alloc::vec![
-                (
-                    String::from("a"),
+                member(
+                    "a",
+                    1,
+                    5,
                     Json::Array(alloc::vec![
-                        Json::Int(Value::Integer(1)),
-                        Json::Object(alloc::vec![(String::from("b"), Json::Null)]),
+                        (6, Json::Int(Value::Integer(1))),
+                        (
+                            9,
+                            Json::Object(alloc::vec![member("b", 10, 14, Json::Null)])
+                        ),
                     ])
                 ),
-                (String::from("a"), Json::Int(Value::Integer(2))),
-                (String::from("c"), Json::Str(String::new())),
+                member("a", 21, 27, Json::Int(Value::Integer(2))),
+                member("c", 29, 33, Json::Str(String::new())),
             ])
         );
 
@@ -502,14 +554,14 @@ mod tests {
             panic!("{object:?}");
         };
 
-        assert_eq!(Json::twice(members), Some("a"));
+        assert_eq!(Json::twice(members).map(|member| member.name_at), Some(21));
         assert_eq!(Json::twice(&members[1..]), None);
-        assert_eq!(parse("1e400").unwrap(), Json::Unheld { large: true });
-        assert_eq!(parse("-1e400").unwrap(), Json::Unheld { large: true });
-        assert_eq!(parse("1e-400").unwrap(), Json::Unheld { large: false });
-        assert_eq!(parse("-0.0e-400").unwrap(), Json::Float(-0.0));
-        assert_eq!(parse("0e400").unwrap(), Json::Float(0.0));
-        assert_eq!(parse("5e-324").unwrap(), Json::Float(5e-324));
+        assert_eq!(value("1e400").unwrap(), Json::Unheld { large: true });
+        assert_eq!(value("-1e400").unwrap(), Json::Unheld { large: true });
+        assert_eq!(value("1e-400").unwrap(), Json::Unheld { large: false });
+        assert_eq!(value("-0.0e-400").unwrap(), Json::Float(-0.0));
+        assert_eq!(value("0e400").unwrap(), Json::Float(0.0));
+        assert_eq!(value("5e-324").unwrap(), Json::Float(5e-324));
 
         for bad in [
             "",
@@ -537,6 +589,75 @@ mod tests {
         }
 
         assert!(parse(&"[".repeat(MAX_DEPTH + 2)).is_err());
+    }
+
+    /// The first name given twice, in the order of the members, of few
+    /// members and of many.
+    #[test]
+    fn tells_the_first_name_given_twice() {
+        for count in [3, 40] {
+            let mut text = String::from("{");
+
+            for index in 0..count {
+                text.push_str(&alloc::format!("\"m{index}\":0,"));
+            }
+
+            text.push_str("\"m2\":0,\"m1\":0}");
+
+            let Json::Object(members) = value(&text).unwrap() else {
+                panic!("{text}");
+            };
+            let twice = Json::twice(&members).unwrap();
+
+            assert_eq!(
+                (twice.name.as_str(), twice.name_at),
+                ("m2", text.rfind("\"m2\"").unwrap())
+            );
+            assert_eq!(Json::twice(&members[..count]), None);
+        }
+    }
+
+    /// An error is where the JSON is found not to be JSON, and at the end
+    /// of the data if it ends too soon.
+    #[test]
+    fn errors_tell_where_they_are() {
+        for (text, what, offset) in [
+            ("", "Expected a JSON value.", 0),
+            ("{\"p\":1,", "Expected a name in a JSON object.", 7),
+            ("{\"p\":1", "Expected , or } in a JSON object.", 6),
+            ("{\"p\" 1}", "Expected : in a JSON object.", 5),
+            ("[1 2]", "Expected , or ] in a JSON array.", 3),
+            ("{\"é\":x}", "Expected a JSON value.", 6),
+            ("\"abc", "A JSON string is not ended.", 4),
+            ("\"a\\", "A JSON string is not ended.", 3),
+            ("\"a\\qb\"", "Bad escape in a JSON string.", 3),
+            ("\"a\\u12x4\"", "Bad \\u escape in a JSON string.", 4),
+            ("\"a\\ud800b\"", "A lone surrogate in a JSON string.", 2),
+            (
+                "\"a\\ud800\\u0041\"",
+                "A lone surrogate in a JSON string.",
+                2,
+            ),
+            ("\"a\\udc00\"", "A lone surrogate in a JSON string.", 2),
+            ("\"a\u{1}\"", "A control character in a JSON string.", 2),
+            ("[1,-x]", "Bad JSON number.", 3),
+            ("1.e5", "Bad JSON number.", 0),
+            ("NaN", "Expected a JSON value.", 0),
+            ("[-Infinity]", "Expected a JSON value.", 1),
+            ("{} x", "Data after the JSON value.", 3),
+        ] {
+            assert_eq!(parse(text), Err(Error::decode(what, offset)), "{text:?}");
+        }
+
+        let deep = alloc::format!("{} [", "[".repeat(MAX_DEPTH + 1));
+
+        assert_eq!(
+            parse(&deep),
+            Err(Error::decode(
+                "The JSON is nested too deeply.",
+                MAX_DEPTH + 2
+            ))
+        );
     }
 
     #[test]

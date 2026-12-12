@@ -15,6 +15,7 @@ are skipped.
 
 import gzip
 import json
+import math
 import os
 import subprocess
 import tempfile
@@ -495,6 +496,94 @@ class SchemaTest(unittest.TestCase):
             )
         )
 
+    def test_a_real_that_is_a_number_only(self) -> None:
+        """A REAL of which the JER-visible constraints leave out minus zero,
+        the infinities and NaN is a number only beside a string in a CHOICE
+        that is UNWRAPPED (X.697 7.2, 19.2.2): the JSON Schema has it as a
+        number only, and the decoders of the Rust and the Python runtimes
+        give those strings to the string, the number -0 being plus zero
+        (X.697 23.3)."""
+
+        import asnkitrt
+
+        assert BINARY is not None
+
+        specials = ["-0", "INF", "-INF", "NaN"]
+
+        for constraint in [
+            "(0)",
+            "(0 | WITH COMPONENTS {..., base (10)})",
+            "(WITH COMPONENTS {..., base (2)})",
+            "(0 | WITH COMPONENTS {..., base (2..10)})",
+            "(0 | WITH COMPONENTS {..., base (10..MAX)})",
+            "(0 | WITH COMPONENTS {..., base (ten)})",
+            "(WITH COMPONENTS {..., base (10)} ^ (0..1))",
+            "(INCLUDES Number)",
+            "Number",
+        ]:
+            with self.subTest(constraint=constraint):
+                type_ = constraint if constraint == "Number" else f"REAL {constraint}"
+                text = (
+                    "E DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+                    "ten INTEGER ::= 10\n"
+                    "Number ::= REAL (0 | WITH COMPONENTS {..., base (10)})\n"
+                    f"T ::= [JER:UNWRAPPED] CHOICE {{ number {type_}, text UTF8String }}\n"
+                    "END\n"
+                )
+
+                with open(self.compiled_schema(text, "json-schema", "-t", "T")) as fin:
+                    document = json.load(fin)
+
+                jsonschema.Draft202012Validator.check_schema(document)
+
+                number, string = document["$defs"]["T"]["anyOf"]
+                # With the definitions, of which it may be a reference.
+                number = dict(document, **number)
+
+                self.assertEqual(string, {"type": "string"})
+
+                for value in specials:
+                    self.assertFalse(
+                        jsonschema.Draft202012Validator(number).is_valid(value), value
+                    )
+
+                self.assertTrue(
+                    any(
+                        jsonschema.Draft202012Validator(number).is_valid(value)
+                        for value in [0, 0.5]
+                    )
+                )
+
+                source = os.path.join(self.directory.name, "spec.asn")
+                asni = os.path.join(self.directory.name, "spec.asni")
+
+                subprocess.run(
+                    [BINARY, "compile", "--quiet", "-o", asni, source],
+                    check=True,
+                    capture_output=True,
+                )
+
+                with open(asni, "rb") as fin:
+                    python = asnkitrt.load_asni(fin.read(), "jer")
+
+                for value in specials:
+                    encoded = json.dumps(value).encode()
+
+                    self.assertEqual(python.decode("T", encoded), ("text", value))
+                    self.assertEqual(
+                        self.convert(text, "T", value, "xer"),
+                        f"<T><text>{value}</text></T>\n".encode(),
+                    )
+
+                name, zero = python.decode("T", b"-0")
+
+                self.assertEqual((name, zero), ("number", 0.0))
+                self.assertEqual(math.copysign(1.0, zero), 1.0)
+                self.assertEqual(
+                    self.convert(text, "T", -0.0, "xer"),
+                    b"<T><number>0</number></T>\n",
+                )
+
     def test_defaults_are_values_of_their_members(self) -> None:
         """The default of a member is in the JSON Schema as its JER, an
         annotation that is a value of the schema of the member, and that
@@ -675,6 +764,220 @@ class SchemaTest(unittest.TestCase):
             b"<Forest><Node><leaf>1</leaf></Node></Forest>",
         ]:
             self.assertFalse(xsd.validate(etree.fromstring(wrong)), wrong)
+
+    def test_null_for_a_member_that_is_not_there(self) -> None:
+        """An OPTIONAL or DEFAULT member may be given as null for not being
+        there, unless its type has a value that is null, a NULL or an open
+        type (X.697 27.3.4): the JSON Schema takes what the decoders of
+        the Rust and the Python runtimes take, and refuses what they
+        refuse."""
+
+        import asnkitrt
+
+        assert BINARY is not None
+
+        text = (
+            "Absent DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+            "Colour ::= ENUMERATED { red, green }\n"
+            "Nothing ::= NULL\n"
+            "Shape ::= CHOICE { circle INTEGER, square BOOLEAN }\n"
+            "S ::= SEQUENCE {\n"
+            "    p INTEGER,\n"
+            "    q BOOLEAN OPTIONAL,\n"
+            "    r INTEGER (0..7 | 10) OPTIONAL,\n"
+            "    t Colour DEFAULT green,\n"
+            "    v NULL OPTIONAL,\n"
+            "    w Nothing DEFAULT NULL,\n"
+            "    x Shape OPTIONAL,\n"
+            "    z REAL OPTIONAL,\n"
+            "    o SEQUENCE { i INTEGER } OPTIONAL,\n"
+            "    l SEQUENCE OF INTEGER DEFAULT {}\n"
+            "}\n"
+            "P ::= SET { left INTEGER, right BOOLEAN OPTIONAL }\n"
+            "T ::= SEQUENCE { a INTEGER, ...,\n"
+            "    [[ b INTEGER, c BOOLEAN OPTIONAL ]], d NULL OPTIONAL, e INTEGER OPTIONAL }\n"
+            "END\n"
+        )
+
+        with open(self.compiled_schema(text, "json-schema")) as fin:
+            document = json.load(fin)
+
+        # Compiled here and not as a fixture of tests/fixtures, as this
+        # test is skipped where the fixtures are made again.
+        source = os.path.join(self.directory.name, "spec.asn")
+        asni = os.path.join(self.directory.name, "spec.asni")
+        subprocess.run(
+            [BINARY, "compile", "-o", asni, source], check=True, capture_output=True
+        )
+        python = asnkitrt.load_asni_file(asni, "jer")
+        values: list[tuple[str, Any, bool]] = [
+            ("S", {"p": 1, "q": None}, True),
+            ("S", {"p": None}, False),
+            ("S", {"p": 1, "r": None, "t": None, "x": None, "z": None}, True),
+            ("S", {"p": 1, "o": None, "l": None}, True),
+            ("S", {"p": 1, "o": {"i": None}}, False),
+            ("S", {"p": 1, "v": None, "w": None}, True),
+            ("P", {"left": 1, "right": None}, True),
+            ("P", {"left": None}, False),
+            # An addition given as null is not there, and needs none
+            # before it, but one of a NULL is there.
+            ("T", {"a": 1, "c": None, "e": None}, True),
+            ("T", {"a": 1, "c": True}, False),
+            ("T", {"a": 1, "e": 1}, False),
+            ("T", {"a": 1, "d": None}, False),
+            ("T", {"a": 1, "b": None}, False),
+            ("T", {"a": 1, "b": 2, "c": None, "d": None, "e": None}, True),
+        ]
+
+        for name, value, valid in values:
+            encoded = json.dumps(value).encode()
+            schema: dict[str, Any] = dict(document, **{"$ref": f"#/$defs/{name}"})
+
+            self.assertEqual(
+                jsonschema.Draft202012Validator(schema).is_valid(value),
+                valid,
+                f"{name} {encoded.decode()}",
+            )
+
+            rust = subprocess.run(
+                [BINARY, "convert", "--quiet", "-t", name, "--from", "jer"]
+                + ["--to", "jer", source],
+                input=encoded,
+                capture_output=True,
+            )
+
+            self.assertEqual(rust.returncode == 0, valid, f"{name} {encoded.decode()}")
+
+            if valid:
+                python.decode(name, encoded)
+            else:
+                with self.assertRaises(asnkitrt.DecodeError):
+                    python.decode(name, encoded)
+
+    def test_jer_encoding_instructions(self) -> None:
+        """The JSON Schema of types with JER encoding instructions takes
+        what the decoders of the Rust and the Python runtimes take of
+        tests/files/jer_instructions.json, and refuses what they refuse,
+        but for a name given twice in an object, which a JSON Schema does
+        not see, and what a decoder takes only when it is lenient. The XML
+        Schema and the DTD are of XER, which has no JER encoding
+        instructions (X.697 9.1): they do not change."""
+
+        import asnkitrt
+
+        assert BINARY is not None
+
+        files = os.path.join(HERE, "files")
+        source = os.path.join(files, "jer_instructions.asni")
+        output = os.path.join(self.directory.name, "schema.json")
+
+        subprocess.run(
+            [BINARY, "schema", "--quiet", "--format", "json-schema", "-o", output]
+            + [source],
+            check=True,
+            capture_output=True,
+        )
+
+        with open(output) as fin:
+            document = json.load(fin)
+
+        jsonschema.Draft202012Validator.check_schema(document)
+
+        with open(os.path.join(files, "jer_instructions.json")) as fin:
+            cases = json.load(fin)
+
+        def valid(name: str, value: Any) -> bool:
+            schema: dict[str, Any] = dict(document, **{"$ref": f"#/$defs/{name}"})
+
+            return bool(jsonschema.Draft202012Validator(schema).is_valid(value))
+
+        for case in cases["decodes"]:
+            if not case.get("lenient"):
+                self.assertTrue(valid(case["type"], json.loads(case["jer"])), case)
+
+        for case in cases["errors"]:
+            if (
+                not case.get("lenient")
+                and case["message"] != "The name is given more than once in the object."
+            ):
+                self.assertFalse(valid(case["type"], json.loads(case["jer"])), case)
+
+        # Documents of the shape of any JSON value, and others, each taken
+        # or refused by the schema and the decoders alike, and written
+        # again, which a value of an alternative of a later version is not.
+        with open(source, "rb") as fin:
+            python = asnkitrt.load_asni(fin.read(), "jer")
+
+        values: list[tuple[str, Any, bool]] = [
+            ("JsonValue", {"a": [1, "b", None, {"c": False}], "d": {}}, True),
+            ("JsonValue", [[[]], -1.5e300, ""], True),
+            ("Holder", {"maybe": {"x": None}, "shape": "s", "data": "AA=="}, True),
+            ("Holder", {"maybe": None, "color": None}, True),
+            ("Holder", {"data": "AB=="}, False),
+            ("Holder", {"data": "00"}, False),
+            ("Point", [1, 2, None, None, "later"], True),
+            ("Point", ["1", 2], False),
+            ("Pair", [None, None], True),
+            ("Pair", [], False),
+            ("Person", {"givenName": "A", "surname": None}, True),
+            ("Person", {"givenName": "A", "family-name": "B"}, False),
+            ("Keyed", {"Rouge": True, "DarkBlue": False}, True),
+            ("Level", "HIGH", True),
+            ("Level", "high", False),
+            ("Figure", {"circle": {"radius": 1}}, False),
+            ("Shape", {"width": 1, "height": "2"}, False),
+            ("Figure", {"side": 1}, True),
+            ("Figure", [], False),
+            ("UsesImported", {"imported": {"number": 1}}, False),
+            ("Imported", {"number": 1}, True),
+            ("Imported", 1, False),
+        ]
+
+        for name, value, ok in values:
+            encoded = json.dumps(value).encode()
+
+            self.assertEqual(valid(name, value), ok, f"{name} {encoded.decode()}")
+
+            rust = subprocess.run(
+                [BINARY, "convert", "--quiet", "-t", name, "--from", "jer"]
+                + ["--to", "jer", source],
+                input=encoded,
+                capture_output=True,
+            )
+
+            self.assertEqual(rust.returncode == 0, ok, f"{name} {encoded.decode()}")
+
+            if ok:
+                python.decode(name, encoded)
+            else:
+                with self.assertRaises(asnkitrt.DecodeError):
+                    python.decode(name, encoded)
+
+        # The schemas of XER have the identifiers, and no instruction of
+        # JER. A DTD has one declaration of each name, which <value> of
+        # Attributes and of JsonValue are not of the same: it is of some of
+        # the types.
+        some = ["-t", "Person", "-t", "Choice", "-t", "Color"]
+
+        for form, types in [("xsd", []), ("dtd", some)]:
+            output = os.path.join(self.directory.name, f"schema.{form}")
+
+            subprocess.run(
+                [BINARY, "schema", "--quiet", "--format", form, "-o", output]
+                + types
+                + [source],
+                check=True,
+                capture_output=True,
+            )
+
+            with open(output) as fin:
+                text = fin.read()
+
+            for name in ["given-name", "family-name", "first-one", "light-green"]:
+                self.assertIn(name, text, form)
+
+            for name in ["givenName", "surname", "First-one", "LightGreen", "Rouge"]:
+                self.assertNotIn(name, text, form)
 
 
 if __name__ == "__main__":

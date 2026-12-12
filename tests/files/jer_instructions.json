@@ -1,0 +1,1033 @@
+{
+ "comment": [
+  "JSON given to a JER decoder as types of tests/files/jer_instructions.asn, compiled to",
+  "tests/files/jer_instructions.asni, which have JER encoding instructions (X.697): what it",
+  "decodes to, and what JER writes of that value again, in 'decodes', what is an error, in",
+  "'errors', and values that are an error to encode, in 'encode_errors', worked out by hand of",
+  "X.697 and X.680, as 'why' tells, and not taken from a runtime. The cases are as those of",
+  "tests/files/jer_decoding.json, of which the comment tells how they are written.",
+  "Licensed under the Apache License 2.0, see LICENSE-COMPILER."
+ ],
+ "decodes": [
+  {
+   "type": "JsonValue",
+   "jer": "{\"name\":\"x\",\"list\":[1,true,null,\"s\"],\"nested\":{}}",
+   "value": {
+    "$choice": [
+     "object",
+     [
+      {
+       "key": "name",
+       "value": {
+        "$choice": [
+         "string",
+         "x"
+        ]
+       }
+      },
+      {
+       "key": "list",
+       "value": {
+        "$choice": [
+         "array",
+         [
+          {
+           "$choice": [
+            "number",
+            1.0
+           ]
+          },
+          {
+           "$choice": [
+            "boolean",
+            true
+           ]
+          },
+          {
+           "$choice": [
+            "null",
+            null
+           ]
+          },
+          {
+           "$choice": [
+            "string",
+            "s"
+           ]
+          }
+         ]
+        ]
+       }
+      },
+      {
+       "key": "nested",
+       "value": {
+        "$choice": [
+         "object",
+         []
+        ]
+       }
+      }
+     ]
+    ]
+   },
+   "reencoded": "{\"name\":\"x\",\"list\":[1.0,true,null,\"s\"],\"nested\":{}}",
+   "why": "A CHOICE with UNWRAPPED is the value of its alternative alone (X.697 31.2), the one written as the kind of JSON value it is (19.2.2), and a SET OF with OBJECT an object of a member for each item (30.3). A REAL decoded is a float, written with a fraction."
+  },
+  {
+   "type": "JsonValue",
+   "jer": "\"text\"",
+   "value": {
+    "$choice": [
+     "string",
+     "text"
+    ]
+   },
+   "reencoded": "\"text\"",
+   "why": "A string is the alternative written as one (X.697 19.2.2, 31.2)."
+  },
+  {
+   "type": "JsonValue",
+   "jer": "null",
+   "value": {
+    "$choice": [
+     "null",
+     null
+    ]
+   },
+   "reencoded": "null",
+   "why": "null is the NULL alternative (X.697 19.2.2, 31.2)."
+  },
+  {
+   "type": "JsonValue",
+   "jer": "0",
+   "value": {
+    "$choice": [
+     "number",
+     0.0
+    ]
+   },
+   "reencoded": "0.0",
+   "why": "A number is the REAL alternative, which its JER-visible constraints make a number only (X.697 7.2, 23)."
+  },
+  {
+   "type": "JsonValue",
+   "jer": "[]",
+   "value": {
+    "$choice": [
+     "array",
+     []
+    ]
+   },
+   "reencoded": "[]",
+   "why": "An array is the SEQUENCE OF alternative."
+  },
+  {
+   "type": "Attributes",
+   "jer": "{\"a\":1,\"b\":-2}",
+   "value": [
+    {
+     "name": "a",
+     "value": 1
+    },
+    {
+     "name": "b",
+     "value": -2
+    }
+   ],
+   "reencoded": "{\"a\":1,\"b\":-2}",
+   "why": "Each member of the object is an item, its name the first member of the item and its value the second (X.697 30.3)."
+  },
+  {
+   "type": "Attributes",
+   "jer": "{}",
+   "value": [],
+   "reencoded": "{}",
+   "why": "An object of no member is a SET OF of no item (X.697 30.3)."
+  },
+  {
+   "type": "Keyed",
+   "jer": "{\"Rouge\":true,\"LightGreen\":false,\"DarkBlue\":true}",
+   "value": [
+    {
+     "key": "red",
+     "value": true
+    },
+    {
+     "key": "light-green",
+     "value": false
+    },
+    {
+     "key": "dark-blue",
+     "value": true
+    }
+   ],
+   "reencoded": "{\"Rouge\":true,\"LightGreen\":false,\"DarkBlue\":true}",
+   "why": "The name of a member is the JER of the first member of the item, which for an ENUMERATED with TEXT is its text (X.697 30.3.2 a NOTE, 22.2)."
+  },
+  {
+   "type": "Keyed",
+   "jer": "{\"Purple\":true}",
+   "value": [
+    {
+     "key": null,
+     "value": true
+    }
+   ],
+   "why": "A name that is no text of an ENUMERATED with an extension marker is an item of a later version, which decodes to nothing (X.680 6, 7.2)."
+  },
+  {
+   "type": "Shape",
+   "jer": "{\"radius\":2}",
+   "value": {
+    "$choice": [
+     "circle",
+     {
+      "radius": 2
+     }
+    ]
+   },
+   "reencoded": "{\"radius\":2}",
+   "why": "Of the objects, the alternative of which the object has all the members that must be there, and no other (X.697 19.2.3, 31.2)."
+  },
+  {
+   "type": "Shape",
+   "jer": "{\"width\":1,\"height\":2}",
+   "value": {
+    "$choice": [
+     "rectangle",
+     {
+      "width": 1,
+      "height": 2
+     }
+    ]
+   },
+   "reencoded": "{\"width\":1,\"height\":2}",
+   "why": "The members that must be there tell the alternative (X.697 19.2.3)."
+  },
+  {
+   "type": "Shape",
+   "jer": "{\"width\":1,\"height\":2,\"label\":\"x\"}",
+   "value": {
+    "$choice": [
+     "rectangle",
+     {
+      "width": 1,
+      "height": 2,
+      "label": "x"
+     }
+    ]
+   },
+   "reencoded": "{\"width\":1,\"height\":2,\"label\":\"x\"}",
+   "why": "An OPTIONAL member may be there too."
+  },
+  {
+   "type": "Shape",
+   "jer": "\"tag\"",
+   "value": {
+    "$choice": [
+     "label",
+     "tag"
+    ]
+   },
+   "reencoded": "\"tag\"",
+   "why": "A string is the alternative written as a string."
+  },
+  {
+   "type": "Shape",
+   "jer": "true",
+   "value": {
+    "$choice": [
+     "",
+     null
+    ]
+   },
+   "why": "A value no alternative is written as, of a CHOICE with an extension marker, is an alternative of a later version, which decodes to nothing (X.680 6, 7.2)."
+  },
+  {
+   "type": "Shape",
+   "jer": "{\"radius\":1,\"width\":2}",
+   "value": {
+    "$choice": [
+     "",
+     null
+    ]
+   },
+   "why": "An object that is no alternative, of a CHOICE with an extension marker, is an alternative of a later version (X.680 6, 7.2)."
+  },
+  {
+   "type": "Shape",
+   "jer": "{\"radius\":1,\"width\":2}",
+   "value": {
+    "$choice": [
+     "circle",
+     {
+      "radius": 1
+     }
+    ]
+   },
+   "reencoded": "{\"radius\":1}",
+   "lenient": true,
+   "why": "A decoder told to be lenient takes the only alternative of which the object has the members that must be there, with other members too, which it leaves out, as of a SEQUENCE."
+  },
+  {
+   "type": "Figure",
+   "jer": "{\"side\":3}",
+   "value": {
+    "$choice": [
+     "square",
+     {
+      "side": 3
+     }
+    ]
+   },
+   "reencoded": "{\"side\":3}",
+   "why": "The members that must be there tell the alternative (X.697 19.2.3)."
+  },
+  {
+   "type": "Figure",
+   "jer": "{\"radius\":1,\"extra\":2}",
+   "value": {
+    "$choice": [
+     "circle",
+     {
+      "radius": 1
+     }
+    ]
+   },
+   "reencoded": "{\"radius\":1}",
+   "lenient": true,
+   "why": "A decoder told to be lenient takes the only alternative of which the object has the members that must be there."
+  },
+  {
+   "type": "Wrapped",
+   "jer": "{\"circle\":{\"radius\":2}}",
+   "value": {
+    "$choice": [
+     "circle",
+     {
+      "radius": 2
+     }
+    ]
+   },
+   "reencoded": "{\"circle\":{\"radius\":2}}",
+   "why": "NOT UNWRAPPED takes UNWRAPPED away (X.697 13.2): the CHOICE is an object with the name of the alternative (31.3), whose own value is still unwrapped."
+  },
+  {
+   "type": "Point",
+   "jer": "[1,2]",
+   "value": {
+    "x": 1,
+    "y": 2
+   },
+   "reencoded": "[1,2]",
+   "why": "A SEQUENCE with ARRAY is an array of its members in order (X.697 27.2), which may end before those that are not there (27.2.2)."
+  },
+  {
+   "type": "Point",
+   "jer": "[1,2,3]",
+   "value": {
+    "x": 1,
+    "y": 2,
+    "z": 3
+   },
+   "reencoded": "[1,2,3]",
+   "why": "An OPTIONAL member that is there is its value."
+  },
+  {
+   "type": "Point",
+   "jer": "[1,2,null,4]",
+   "value": {
+    "x": 1,
+    "y": 2,
+    "t": 4
+   },
+   "reencoded": "[1,2,null,4]",
+   "why": "A member that is not there, before one that is, is null (X.697 27.2.1)."
+  },
+  {
+   "type": "Point",
+   "jer": "[1,2,null]",
+   "value": {
+    "x": 1,
+    "y": 2
+   },
+   "reencoded": "[1,2]",
+   "why": "A null last is a member that is not there, which the encoder leaves out (X.697 27.2.2)."
+  },
+  {
+   "type": "Point",
+   "jer": "[1,2,3,4,5]",
+   "value": {
+    "x": 1,
+    "y": 2,
+    "z": 3,
+    "t": 4
+   },
+   "reencoded": "[1,2,3,4]",
+   "why": "What is after the members of a type with an extension marker is of a later version, and left out (X.680 6, 7.1)."
+  },
+  {
+   "type": "Pair",
+   "jer": "[null]",
+   "value": {
+    "a": null,
+    "b": true
+   },
+   "reencoded": "[null,true]",
+   "why": "A DEFAULT member not there is its default, which the encoder writes as it is given it; null is the value of the NULL member that must be there."
+  },
+  {
+   "type": "Pair",
+   "jer": "[null,null]",
+   "value": {
+    "a": null,
+    "b": true
+   },
+   "reencoded": "[null,true]",
+   "why": "A DEFAULT member given as null is not there (X.697 27.2.1), and so its default."
+  },
+  {
+   "type": "Pair",
+   "jer": "[null,false]",
+   "value": {
+    "a": null,
+    "b": false
+   },
+   "reencoded": "[null,false]",
+   "why": "A DEFAULT member that is there is its value."
+  },
+  {
+   "type": "Pair",
+   "jer": "[null,true,3]",
+   "value": {
+    "a": null,
+    "b": true
+   },
+   "reencoded": "[null,true]",
+   "lenient": true,
+   "why": "A decoder told to be lenient leaves out what is after the members, as BER does."
+  },
+  {
+   "type": "Person",
+   "jer": "{\"givenName\":\"Ann\",\"surname\":\"Lee\",\"AGE\":30}",
+   "value": {
+    "given-name": "Ann",
+    "family-name": "Lee",
+    "age": 30
+   },
+   "reencoded": "{\"givenName\":\"Ann\",\"surname\":\"Lee\",\"AGE\":30}",
+   "why": "NAME gives a member its name in JSON: a string, or the identifier in lower camel case or in upper case (X.697 16.1.5, 27.3.2 a)."
+  },
+  {
+   "type": "Person",
+   "jer": "{\"givenName\":\"Ann\",\"AGE\":null}",
+   "value": {
+    "given-name": "Ann"
+   },
+   "reencoded": "{\"givenName\":\"Ann\"}",
+   "why": "An OPTIONAL member given as null under its name is not there (X.697 27.3.4)."
+  },
+  {
+   "type": "Choice",
+   "jer": "{\"First-one\":1}",
+   "value": {
+    "$choice": [
+     "first-one",
+     1
+    ]
+   },
+   "reencoded": "{\"First-one\":1}",
+   "why": "NAME gives an alternative its name in JSON, its identifier with the first letter in upper case only (X.697 16.1.5.1, 31.3.2 a)."
+  },
+  {
+   "type": "Color",
+   "jer": "\"Rouge\"",
+   "value": "red",
+   "reencoded": "\"Rouge\"",
+   "why": "TEXT gives an item the text it is written as (X.697 18.1.4, 22.2)."
+  },
+  {
+   "type": "Color",
+   "jer": "\"LightGreen\"",
+   "value": "light-green",
+   "reencoded": "\"LightGreen\"",
+   "why": "ALL AS UPPERCAMELCASED gives the others their identifiers in upper camel case (X.697 16.1.5.3, 18.1.5)."
+  },
+  {
+   "type": "Color",
+   "jer": "\"DarkBlue\"",
+   "value": "dark-blue",
+   "reencoded": "\"DarkBlue\"",
+   "why": "So is an addition."
+  },
+  {
+   "type": "Color",
+   "jer": "\"red\"",
+   "value": null,
+   "why": "The identifier of an item with TEXT is not its text: of an ENUMERATED with an extension marker it is an item of a later version, which decodes to nothing (X.680 6, 7.2)."
+  },
+  {
+   "type": "Level",
+   "jer": "\"LOW\"",
+   "value": "low",
+   "reencoded": "\"LOW\"",
+   "why": "ALL AS UPPERCASED (X.697 16.1.5.2, 18.1.5)."
+  },
+  {
+   "type": "Untexted",
+   "jer": "\"light-green\"",
+   "value": "light-green",
+   "reencoded": "\"light-green\"",
+   "why": "NOT TEXT takes TEXT away (X.697 13.2): the items are their identifiers (22.2)."
+  },
+  {
+   "type": "Data",
+   "jer": "\"AQIDBAX/7oiqzA==\"",
+   "value": {
+    "$bytes": "0102030405ffee88aacc"
+   },
+   "reencoded": "\"AQIDBAX/7oiqzA==\"",
+   "why": "BASE64 writes an OCTET STRING in base64 (X.697 25.2), as the example of X.697 Annex B."
+  },
+  {
+   "type": "Data",
+   "jer": "\"\"",
+   "value": {
+    "$bytes": ""
+   },
+   "reencoded": "\"\"",
+   "why": "No byte is no character."
+  },
+  {
+   "type": "Data",
+   "jer": "\"AA==\"",
+   "value": {
+    "$bytes": "00"
+   },
+   "reencoded": "\"AA==\"",
+   "why": "One byte is two characters and two =."
+  },
+  {
+   "type": "Holder",
+   "jer": "{\"maybe\":null}",
+   "value": {
+    "maybe": {
+     "$choice": [
+      "null",
+      null
+     ]
+    }
+   },
+   "reencoded": "{\"maybe\":null}",
+   "why": "null is a value of a CHOICE with UNWRAPPED that has an alternative written as null, and so not a member that is not there (X.697 27.3.4)."
+  },
+  {
+   "type": "Holder",
+   "jer": "{\"shape\":null}",
+   "value": {
+    "shape": {
+     "$choice": [
+      "",
+      null
+     ]
+    }
+   },
+   "why": "Nor of an extensible CHOICE with UNWRAPPED (X.697 27.3.4), of which null, which no alternative is written as, is one of a later version."
+  },
+  {
+   "type": "Holder",
+   "jer": "{\"data\":null,\"color\":null}",
+   "value": {},
+   "reencoded": "{}",
+   "why": "Of the others it is a member that is not there (X.697 27.3.4)."
+  },
+  {
+   "type": "UsesImported",
+   "jer": "{\"imported\":5}",
+   "value": {
+    "imported": {
+     "$choice": [
+      "number",
+      5
+     ]
+    }
+   },
+   "reencoded": "{\"imported\":5}",
+   "why": "UNWRAPPED is assigned to the type imported from JerInstructionsImported (X.697 12.4), which is so in this module."
+  },
+  {
+   "type": "UsesImported",
+   "jer": "{\"imported\":\"x\"}",
+   "value": {
+    "imported": {
+     "$choice": [
+      "text",
+      "x"
+     ]
+    }
+   },
+   "reencoded": "{\"imported\":\"x\"}",
+   "why": "The string alternative."
+  },
+  {
+   "type": "Imported",
+   "jer": "{\"text\":\"x\"}",
+   "value": {
+    "$choice": [
+     "text",
+     "x"
+    ]
+   },
+   "reencoded": "{\"text\":\"x\"}",
+   "why": "The imported type is not UNWRAPPED in the module it is defined in (X.697 12.4.4)."
+  },
+  {
+   "type": "Tagged",
+   "jer": "true",
+   "value": {
+    "$choice": [
+     "b",
+     true
+    ]
+   },
+   "reencoded": "true",
+   "why": "In a module of JER INSTRUCTIONS, an instruction with no encoding reference is of JER (X.680 31.3.4); UNWRAPPED is assigned to every CHOICE of the module (X.697 12.3)."
+  },
+  {
+   "type": "Tagged",
+   "jer": "7",
+   "value": {
+    "$choice": [
+     "a",
+     7
+    ]
+   },
+   "reencoded": "7",
+   "why": "The tag [TAG: 1] is a tag, which JER does not write."
+  },
+  {
+   "type": "Kept",
+   "jer": "{\"a\":1}",
+   "value": {
+    "$choice": [
+     "a",
+     1
+    ]
+   },
+   "reencoded": "{\"a\":1}",
+   "why": "NOT UNWRAPPED of the prefix is assigned after UNWRAPPED of the encoding control section (X.697 13.1.3, 13.1.4), and takes it away."
+  },
+  {
+   "type": "Bytes",
+   "jer": "{\"hex\":\"0AFF\",\"base64\":\"Cv8=\"}",
+   "value": {
+    "hex": {
+     "$bytes": "0aff"
+    },
+    "base64": {
+     "$bytes": "0aff"
+    }
+   },
+   "reencoded": "{\"hex\":\"0AFF\",\"base64\":\"Cv8=\"}",
+   "why": "BASE64 is assigned to every OCTET STRING of the module, but where NOT BASE64 takes it away."
+  },
+  {
+   "type": "Measure",
+   "jer": "\"-0\"",
+   "value": {
+    "$choice": [
+     "special",
+     {
+      "$float": "-0.0"
+     }
+    ]
+   },
+   "reencoded": "\"-0\"",
+   "why": "Minus zero is the string \"-0\" (X.697 23.2), which is the alternative written as a string, the REAL of special values (19.2.2, 31.2), and not the REAL that is a number only."
+  },
+  {
+   "type": "Measure",
+   "jer": "\"-INF\"",
+   "value": {
+    "$choice": [
+     "special",
+     {
+      "$float": "-inf"
+     }
+    ]
+   },
+   "reencoded": "\"-INF\"",
+   "why": "The same of MINUS-INFINITY."
+  },
+  {
+   "type": "Measure",
+   "jer": "-0",
+   "value": {
+    "$choice": [
+     "number",
+     0.0
+    ]
+   },
+   "reencoded": "0.0",
+   "why": "A number is the REAL that is a number only, through the reference to its type, and the number -0 is plus zero (X.697 23.1.1, 23.3)."
+  },
+  {
+   "type": "Measure",
+   "jer": "true",
+   "value": {
+    "$choice": [
+     "flag",
+     true
+    ]
+   },
+   "reencoded": "true",
+   "why": "A boolean is the BOOLEAN alternative."
+  }
+ ],
+ "errors": [
+  {
+   "type": "UsesImported",
+   "jer": "{\"imported\":true}",
+   "location": "UsesImported.imported",
+   "message": "Expected a JSON value that an alternative of the CHOICE is written as.",
+   "offset": 12,
+   "why": "No alternative of the CHOICE, which has no extension marker, is written as a boolean (X.697 19.2.2, 31.2)."
+  },
+  {
+   "type": "Figure",
+   "jer": "{\"radius\":1,\"side\":2}",
+   "location": "Figure",
+   "message": "Expected the members of an alternative of the CHOICE.",
+   "offset": 0,
+   "why": "An object of the members of two alternatives is neither (X.697 19.2.3)."
+  },
+  {
+   "type": "Figure",
+   "jer": "{\"radius\":1,\"side\":2}",
+   "lenient": true,
+   "location": "Figure",
+   "message": "Expected the members of an alternative of the CHOICE.",
+   "offset": 0,
+   "why": "Nor when the decoder is lenient, as it has the members that must be there of both."
+  },
+  {
+   "type": "Figure",
+   "jer": "{\"diameter\":1}",
+   "location": "Figure",
+   "message": "Expected the members of an alternative of the CHOICE.",
+   "offset": 0,
+   "why": "An object with the members of no alternative."
+  },
+  {
+   "type": "Shape",
+   "jer": "{\"radius\":\"x\"}",
+   "location": "Shape.circle.radius",
+   "message": "Expected a JSON integer.",
+   "offset": 10,
+   "why": "What is wrong in the alternative is told in it."
+  },
+  {
+   "type": "Point",
+   "jer": "[1]",
+   "location": "Point.y",
+   "message": "A member is not found in the array.",
+   "offset": 0,
+   "why": "A member that must be there is in the array (X.697 27.2), where the array is."
+  },
+  {
+   "type": "Pair",
+   "jer": "[null,true,3]",
+   "location": "Pair",
+   "message": "The type has no member at this place in the array.",
+   "offset": 11,
+   "why": "An array of more elements than the members of a type with no extension marker (X.697 27.2)."
+  },
+  {
+   "type": "Pair",
+   "jer": "{\"a\":null}",
+   "location": "Pair",
+   "message": "Expected a JSON array.",
+   "offset": 0,
+   "why": "A SEQUENCE with ARRAY is an array (X.697 27.2)."
+  },
+  {
+   "type": "Pair",
+   "jer": "[1]",
+   "location": "Pair.a",
+   "message": "Expected JSON null.",
+   "offset": 1,
+   "why": "A member that must be there given in the array is its value."
+  },
+  {
+   "type": "Person",
+   "jer": "{\"given-name\":\"x\"}",
+   "location": "Person.given-name",
+   "message": "The type has no member of this name.",
+   "offset": 1,
+   "why": "A member with NAME is named so in JSON, and not by its identifier (X.697 27.3.2 a)."
+  },
+  {
+   "type": "Choice",
+   "jer": "{\"first-one\":1}",
+   "location": "Choice",
+   "message": "Expected a name of an alternative of the CHOICE.",
+   "offset": 0,
+   "why": "An alternative with NAME is named so in JSON (X.697 31.3.2 a)."
+  },
+  {
+   "type": "Level",
+   "jer": "\"low\"",
+   "location": "Level",
+   "message": "Expected an enumeration value.",
+   "offset": 0,
+   "why": "The identifier of an item with TEXT is not its text (X.697 22.2)."
+  },
+  {
+   "type": "Data",
+   "jer": "\"AQ=\"",
+   "location": "Data",
+   "message": "Expected base64.",
+   "offset": 0,
+   "why": "Base64 has a multiple of 4 characters (RFC 2045 6.8)."
+  },
+  {
+   "type": "Data",
+   "jer": "\"AR==\"",
+   "location": "Data",
+   "message": "Expected base64.",
+   "offset": 0,
+   "why": "The bits past the bytes are 0, as the encoder writes them."
+  },
+  {
+   "type": "Data",
+   "jer": "\"01 02\"",
+   "location": "Data",
+   "message": "Expected base64.",
+   "offset": 0,
+   "why": "A space is no character of base64."
+  },
+  {
+   "type": "Attributes",
+   "jer": "{\"a\":\"x\"}",
+   "location": "Attributes[0].value",
+   "message": "Expected a JSON integer.",
+   "offset": 5,
+   "why": "The value of a member is the second member of the item (X.697 30.3.2 b)."
+  },
+  {
+   "type": "Attributes",
+   "jer": "[]",
+   "location": "Attributes",
+   "message": "Expected a JSON object.",
+   "offset": 0,
+   "why": "A SET OF with OBJECT is an object (X.697 30.3)."
+  },
+  {
+   "type": "Attributes",
+   "jer": "{\"a\":1,\"a\":2}",
+   "location": "Attributes.a",
+   "message": "The name is given more than once in the object.",
+   "offset": 7,
+   "why": "An object has each name once, lenient or not."
+  },
+  {
+   "type": "Keyed",
+   "jer": "{\"Rouge\":1}",
+   "location": "Keyed[0].value",
+   "message": "Expected a JSON boolean.",
+   "offset": 9,
+   "why": "The value of the member is of the type of the second member."
+  },
+  {
+   "type": "Kept",
+   "jer": "true",
+   "location": "Kept",
+   "message": "Expected a JSON object.",
+   "offset": 0,
+   "why": "A CHOICE without UNWRAPPED is an object (X.697 31.3)."
+  },
+  {
+   "type": "Measure",
+   "jer": "\"x\"",
+   "location": "Measure.special",
+   "message": "Expected a JSON number or INF, -INF, NaN or -0.",
+   "offset": 0,
+   "why": "A string is the REAL of special values, of which it is none (X.697 23.2)."
+  }
+ ],
+ "encode_errors": [
+  {
+   "type": "Attributes",
+   "value": [
+    {
+     "name": "a",
+     "value": 1
+    },
+    {
+     "name": "a",
+     "value": 2
+    }
+   ],
+   "location": "Attributes[1]",
+   "message": "The name is given by more than one item of the SET OF.",
+   "why": "An object has each name once: the encoder does not write one that the decoder rejects."
+  },
+  {
+   "type": "Shape",
+   "value": {
+    "$choice": [
+     "",
+     null
+    ]
+   },
+   "location": "Shape",
+   "message": "Expected a name of an alternative of the CHOICE.",
+   "why": "An alternative of a later version, which has no value here, is not written."
+  },
+  {
+   "type": "Point",
+   "value": {
+    "x": 1
+   },
+   "location": "Point",
+   "message": "A member is not found in the SEQUENCE or SET.",
+   "why": "A member that must be there is in the value."
+  },
+  {
+   "type": "JsonValue",
+   "value": {
+    "$choice": [
+     "number",
+     {
+      "$float": "-0.0"
+     }
+    ]
+   },
+   "location": "JsonValue.number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "Minus zero is written as the string \"-0\" (X.697 23.2), which a decoder takes as the alternative written as a string: the JER-visible constraints of the REAL leave it out (7.2, 19.2.2)."
+  },
+  {
+   "type": "JsonValue",
+   "value": {
+    "$choice": [
+     "number",
+     {
+      "$float": "inf"
+     }
+    ]
+   },
+   "location": "JsonValue.number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "The same of PLUS-INFINITY, written as \"INF\"."
+  },
+  {
+   "type": "JsonValue",
+   "value": {
+    "$choice": [
+     "number",
+     {
+      "$float": "-inf"
+     }
+    ]
+   },
+   "location": "JsonValue.number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "The same of MINUS-INFINITY, written as \"-INF\"."
+  },
+  {
+   "type": "JsonValue",
+   "value": {
+    "$choice": [
+     "number",
+     {
+      "$float": "nan"
+     }
+    ]
+   },
+   "location": "JsonValue.number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "The same of NOT-A-NUMBER, written as \"NaN\"."
+  },
+  {
+   "type": "JsonValue",
+   "value": {
+    "$choice": [
+     "array",
+     [
+      {
+       "$choice": [
+        "number",
+        1.5
+       ]
+      },
+      {
+       "$choice": [
+        "number",
+        {
+         "$float": "-0.0"
+        }
+       ]
+      }
+     ]
+    ]
+   },
+   "location": "JsonValue.array[1].number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "The same in an item of the SEQUENCE OF alternative, a JsonValue of its own."
+  },
+  {
+   "type": "Holder",
+   "value": {
+    "maybe": {
+     "$choice": [
+      "object",
+      [
+       {
+        "key": "k",
+        "value": {
+         "$choice": [
+          "number",
+          {
+           "$float": "nan"
+          }
+         ]
+        }
+       }
+      ]
+     ]
+    }
+   },
+   "location": "Holder.maybe.object[0].value.number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "The same in a member of the object alternative."
+  },
+  {
+   "type": "Measure",
+   "value": {
+    "$choice": [
+     "number",
+     {
+      "$float": "-0.0"
+     }
+    ]
+   },
+   "location": "Measure.number",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "The same of a REAL that is a number only through a reference to its type, of which a decoder would take the string as the REAL of special values."
+  },
+  {
+   "type": "Measure",
+   "value": {
+    "$choice": [
+     "special",
+     1.5
+    ]
+   },
+   "location": "Measure.special",
+   "message": "The value is written as a kind of JSON value its alternative of the UNWRAPPED CHOICE is not, as the constraints of the alternative leave it out (X.697 19.2.2).",
+   "why": "A REAL that its JER-visible constraints make a string only, of its special values, is not written as a number (X.697 7.2.1 b), which a decoder takes as the other REAL."
+  }
+ ]
+}

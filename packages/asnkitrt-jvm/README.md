@@ -5,8 +5,10 @@ the other languages of the JVM. It loads the `.asni` files produced by
 `asnkitcc` and uses them to encode and decode ASN.1. It contains no
 parser, and needs Java 17 or later.
 
-The codecs are BER, DER, JER and XER. It can also check values against
-their constraints. The other codecs of the runtime for Rust (OER, PER,
+The codecs are BER, DER, JER and XER. JER applies the JER encoding
+instructions of the specification (X.697: `UNWRAPPED`, `OBJECT`,
+`ARRAY`, `NAME`, `TEXT` and `BASE64`), of `.asni` 3.0. It can also
+check values against their constraints. The other codecs of the runtime for Rust (OER, PER,
 UPER and GSER) are not done yet.
 
 ```kotlin
@@ -82,7 +84,13 @@ It is not on Maven Central yet.
   a float holds, lenient or not.
 - **Errors** tell where in the value they are: an `EncodeException`,
   a `DecodeException` or a `ConstraintsException` has a `location`, and
-  its message is as `Question.question: Expected data of type str.`.
+  its message is as `Question.question: Expected data of type str.`. A
+  `DecodeException` tells where in the data it is too, as its `offset`,
+  in bytes, also of the UTF-8 of JER and XER: the member or element that
+  is wrong, or where JSON or XML that is not JSON or XML is found not to
+  be, with the same message and offset as the runtimes for Rust and
+  Python give, as `S: The XML ends before the document element is
+  closed.` at the end of `<S><a>1</a`.
 - **Indented**: `encodeIndented` writes JER and XER with spaces for each
   level, as the runtime for Python does.
 - **Thread-safe**: a `Specification` does not change after it is loaded.
@@ -91,7 +99,8 @@ It is not on Maven Central yet.
 
 [Jackson](https://github.com/FasterXML/jackson)
 (`jackson-dataformat-cbor`, with `jackson-core`) reads the CBOR of the
-`.asni` files and the JSON of JER. The reader checks each CBOR item
+`.asni` files; the JSON of JER is read by a parser of the runtime's own,
+which tells where each value is. The reader checks each CBOR item
 against what `docs/file_formats.md` allows, as Jackson takes more: no
 indefinite lengths, no byte strings but those of bignums, no other
 tags, no simple values but `false`, `true` and `null`, and only text as
@@ -123,8 +132,8 @@ inner type constraint with one is checked.
 
 The decoders of JER and XER refuse a `data-value-descriptor` of a
 `CHARACTER STRING`. The decoder of JER does not read the `base10Value`
-of a `REAL` that X.697 23.4 allows with an encoding instruction, which
-the runtimes do not have, and reads JSON integers of up to 4300 digits.
+object of a `REAL` (X.697 23.4), which no runtime writes, as it holds a
+`REAL` as a float, and reads JSON integers of up to 4300 digits.
 
 Other known limits, each of which a decoder takes in and none of which
 makes a wrong value of one that is right:

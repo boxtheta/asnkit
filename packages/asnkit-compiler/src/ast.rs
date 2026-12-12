@@ -478,6 +478,197 @@ impl NamedNumber {
     }
 }
 
+/// The categories of the JER encoding instructions, each of which a type
+/// has one of at most (X.697 9.1, 9.7, 9.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JerCategory {
+    Array,
+    Base64,
+    Name,
+    Object,
+    Text,
+    Unwrapped,
+}
+
+impl JerCategory {
+    /// The keyword the instruction is written with.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            JerCategory::Array => "ARRAY",
+            JerCategory::Base64 => "BASE64",
+            JerCategory::Name => "NAME",
+            JerCategory::Object => "OBJECT",
+            JerCategory::Text => "TEXT",
+            JerCategory::Unwrapped => "UNWRAPPED",
+        }
+    }
+}
+
+/// What NAME and TEXT make a name or a text of: a string, or a keyword
+/// that tells how the case of the identifier is changed, as `UPPERCASED`
+/// (X.697 16.1.1, 18.1.1).
+#[derive(Debug, Clone, PartialEq)]
+pub enum NewName {
+    Text(String),
+    Keyword(String),
+}
+
+impl NewName {
+    fn fields(&self) -> [(&'static str, Option<Json>); 2] {
+        match self {
+            NewName::Text(value) => [("text", text(value)), ("keyword", None)],
+            NewName::Keyword(keyword) => [("text", None), ("keyword", text(keyword))],
+        }
+    }
+}
+
+/// An item of the list of a TEXT instruction: an identifier of an item of
+/// the enumeration, or `ALL` if there is none, and what it is written as
+/// (X.697 18.1.1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextChange {
+    pub identifier: Option<String>,
+    pub to: NewName,
+}
+
+/// A JER encoding instruction, as written (X.697 9.1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct JerInstruction {
+    pub category: JerCategory,
+    /// If it is a negating instruction, `NOT ...` (X.697 13.2).
+    pub negated: bool,
+    /// The new name of `NAME AS`.
+    pub name: Option<NewName>,
+    /// The list of `TEXT`.
+    pub changes: Vec<TextChange>,
+    pub location: Option<Location>,
+}
+
+impl JerInstruction {
+    pub fn to_tree(&self) -> Json {
+        let [(_, name_text), (_, name_keyword)] = match &self.name {
+            Some(name) => name.fields(),
+            None => [("text", None), ("keyword", None)],
+        };
+
+        node(
+            "JerInstruction",
+            vec![
+                ("instruction", text(self.category.keyword())),
+                ("negated", Some(Json::Bool(self.negated))),
+                ("name", name_text),
+                ("keyword", name_keyword),
+                (
+                    "changes",
+                    match self.changes.is_empty() {
+                        true => None,
+                        false => list(&self.changes, |change| {
+                            let mut fields = vec![("identifier", opt_text(&change.identifier))];
+
+                            fields.extend(change.to.fields());
+                            node("JerTextChange", fields)
+                        }),
+                    },
+                ),
+                ("location", location(&self.location)),
+            ],
+        )
+    }
+}
+
+/// What a targeted JER encoding instruction is assigned to (X.697 12).
+#[derive(Debug, Clone, PartialEq)]
+pub enum JerTarget {
+    /// `ALL`: the types of the type assignments of the module (12.2).
+    All,
+    /// A built-in type, as `SET OF`: all of them written in the module
+    /// (12.3).
+    Builtin(String),
+    /// `ALL IMPORTS FROM` a module: the types imported from it (12.4).
+    ImportsFrom(String),
+}
+
+/// An instruction of a JER encoding control section and its targets
+/// (X.697 11.1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetedInstruction {
+    pub instruction: JerInstruction,
+    pub targets: Vec<JerTarget>,
+}
+
+impl TargetedInstruction {
+    pub fn to_tree(&self) -> Json {
+        let names = |imports: bool| -> Vec<String> {
+            self.targets
+                .iter()
+                .filter_map(|target| match (target, imports) {
+                    (JerTarget::All, false) => Some("ALL".to_string()),
+                    (JerTarget::Builtin(name), false) => Some(name.clone()),
+                    (JerTarget::ImportsFrom(module), true) => Some(module.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        node(
+            "JerTargetedInstruction",
+            vec![
+                ("instruction", Some(self.instruction.to_tree())),
+                (
+                    "targets",
+                    list(&names(false), |name| Json::String(name.clone())),
+                ),
+                (
+                    "imports_from",
+                    list(&names(true), |name| Json::String(name.clone())),
+                ),
+            ],
+        )
+    }
+}
+
+/// The final JER encoding instructions of a type, as a compiled
+/// specification has them (X.697 6.6, 13).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct JerFinal {
+    /// UNWRAPPED, with the kinds of JSON values each alternative is
+    /// written as, in the order of the members, as bits: 1 null, 2 a
+    /// boolean, 4 a number, 8 a string, 16 an array, 32 an object.
+    pub unwrapped: Option<Vec<u8>>,
+    pub object: bool,
+    pub array: bool,
+    pub base64: bool,
+    /// The name of the member of the type, of NAME.
+    pub name: Option<String>,
+    /// What each item of the enumeration is written as, in their order,
+    /// of TEXT.
+    pub text: Option<Vec<String>>,
+}
+
+impl JerFinal {
+    pub fn to_tree(&self) -> Json {
+        node(
+            "JerInstructions",
+            vec![
+                (
+                    "unwrapped",
+                    self.unwrapped
+                        .as_ref()
+                        .and_then(|kinds| list(kinds, |kind| Json::from(*kind))),
+                ),
+                ("object", Some(Json::Bool(self.object))),
+                ("array", Some(Json::Bool(self.array))),
+                ("base64", Some(Json::Bool(self.base64))),
+                ("name", opt_text(&self.name)),
+                (
+                    "text",
+                    opt_list(&self.text, |value| Json::String(value.clone())),
+                ),
+            ],
+        )
+    }
+}
+
 /// The constraints any type has, and what a parameterized type is.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Common {
@@ -503,6 +694,47 @@ pub struct Common {
     /// compiled specification (version 2.2), for the schemas. Boxed, as
     /// few types have them and every type has the field.
     pub real_values: Option<Box<Vec<Value>>>,
+    /// The JER encoding instructions of the type, boxed, as few types have
+    /// them and every type has the field.
+    pub encoding: Option<Box<Encoding>>,
+}
+
+/// The JER encoding instructions of a type.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Encoding {
+    /// Those of the encoding prefixes of the type, as written, the
+    /// outermost first (X.680 31.3, X.697 10). Only in a syntax tree
+    /// (version 1.3).
+    pub prefixes: Vec<JerInstruction>,
+    /// Those assigned to the type, in the order they are (X.697 13.1): of
+    /// the imports, of the encoding control section, and of the prefixes,
+    /// the innermost first. Only while the compiler works.
+    pub(crate) assigned: Vec<JerInstruction>,
+    /// The final ones, of a compiled specification (version 3.0).
+    pub jer: Option<JerFinal>,
+}
+
+impl Common {
+    /// The JER encoding instructions of the type, made if it has none.
+    pub(crate) fn encoding_mut(&mut self) -> &mut Encoding {
+        self.encoding.get_or_insert_with(Box::default)
+    }
+
+    /// The JER encoding instructions assigned to the type.
+    pub(crate) fn jer_assigned(&self) -> &[JerInstruction] {
+        self.encoding
+            .as_ref()
+            .map(|encoding| encoding.assigned.as_slice())
+            .unwrap_or_default()
+    }
+
+    /// Drops what is left of the JER encoding instructions if it is
+    /// nothing.
+    pub(crate) fn tidy_encoding(&mut self) {
+        if self.encoding.as_deref() == Some(&Encoding::default()) {
+            self.encoding = None;
+        }
+    }
 }
 
 impl Common {
@@ -519,6 +751,13 @@ impl Common {
                 (
                     "constraints",
                     opt_list(&self.constraints, Constraint::to_tree),
+                ),
+                (
+                    "encoding_prefixes",
+                    self.encoding
+                        .as_ref()
+                        .filter(|encoding| !encoding.prefixes.is_empty())
+                        .and_then(|encoding| list(&encoding.prefixes, JerInstruction::to_tree)),
                 ),
             ];
         }
@@ -558,6 +797,13 @@ impl Common {
                 self.real_values
                     .as_ref()
                     .and_then(|values| list(values, Value::to_tree)),
+            ),
+            (
+                "jer",
+                self.encoding
+                    .as_ref()
+                    .and_then(|encoding| encoding.jer.as_ref())
+                    .map(JerFinal::to_tree),
             ),
         ]
     }
@@ -1240,6 +1486,12 @@ pub struct Module {
     pub object_sets: Vec<ObjectSetAssignment>,
     pub location: Option<Location>,
     pub pragmas: Pragmas,
+    /// The default encoding reference, `JER INSTRUCTIONS`, if it is not
+    /// TAG (X.680 13.5).
+    pub encoding_default: Option<String>,
+    /// The instructions of the JER encoding control section, in their
+    /// order (X.680 54, X.697 11).
+    pub encoding_control: Vec<TargetedInstruction>,
 }
 
 fn syntax_tree(tokens: &[SyntaxToken]) -> Json {
@@ -1344,6 +1596,14 @@ impl Module {
                 ),
                 ("location", location(&self.location)),
                 ("pragmas", pragmas(&self.pragmas)),
+                ("encoding_default", opt_text(&self.encoding_default)),
+                (
+                    "encoding_control",
+                    match self.encoding_control.is_empty() {
+                        true => None,
+                        false => list(&self.encoding_control, TargetedInstruction::to_tree),
+                    },
+                ),
             ],
         )
     }

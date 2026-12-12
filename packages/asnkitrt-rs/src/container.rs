@@ -15,7 +15,9 @@ use crate::{Error, Result};
 pub const HEADER_SIZE: usize = 10;
 
 const MAGIC: &[u8; 4] = b"ASNI";
-const MAJOR_VERSION: u8 = 2;
+/// The major versions read: 2, and 3, which is 2.2 with the JER encoding
+/// instructions of the types, which a reader of version 2 would not see.
+const MAJOR_VERSIONS: [u8; 2] = [2, 3];
 
 /// The table of CRC-32 as zlib, gzip and PNG compute it (CRC-32/ISO-HDLC:
 /// the polynomial 0x04C11DB7 reflected, starting from and ended with all
@@ -109,7 +111,7 @@ fn read_prefix(data: &[u8]) -> Result<(u8, u8)> {
         return Err(Error::NotAsni);
     }
 
-    if data[4] != MAJOR_VERSION {
+    if !MAJOR_VERSIONS.contains(&data[4]) {
         return Err(Error::UnsupportedVersion);
     }
 

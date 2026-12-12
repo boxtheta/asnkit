@@ -49,26 +49,54 @@ class TextTest {
         for (bad in listOf("0", "0g", "\u0661\u0662")) assertEquals(null, hexDecode(bad), bad)
     }
 
+    /** JSON as text, with where each value is, to compare. */
+    private fun show(json: Json): String =
+        "@${json.at}" +
+            when (json) {
+                is Json.Null -> "null"
+                is Json.Bool -> "${json.value}"
+                is Json.Integer -> "${json.value}"
+                is Json.Float -> "${json.value}f"
+                is Json.Unheld -> if (json.large) "large" else "small"
+                is Json.Str -> "'${json.value}'"
+                is Json.Array -> json.items.joinToString(",", "[", "]") { show(it) }
+                is Json.Object -> json.members.joinToString(",", "{", "}") { "${it.name}@${it.nameAt}:${show(it.value)}" }
+            }
+
     @Test
     fun readsJson() {
         fun parse(text: String) = JsonText.parse(text.toByteArray())
 
-        assertEquals(Json.Null, parse(" null "))
-        assertEquals(Json.Bool(true), parse("true"))
-        assertEquals(Json.Integer(BigInteger.ZERO), parse("-0"))
-        assertEquals(Json.Float(15.0), parse("1.5e1"))
-        assertEquals(Json.Str("a\u00e9\ud83d\ude00\n"), parse("\"a\\u00e9\\ud83d\\ude00\\n\""))
-        assertEquals(
-            Json.Object(linkedMapOf("a" to Json.Integer(BigInteger.TWO), "c" to Json.Str("")), "a"),
-            parse("{\"a\":[1,{\"b\":null}],\"a\":2,\"c\":\"\"}"),
-        )
-        assertEquals(Json.Object(linkedMapOf("a" to Json.Null)), parse("{\"a\":null}"))
-        assertEquals(Json.Unheld(true), parse("1e400"))
-        assertEquals(Json.Unheld(true), parse("-1e400"))
-        assertEquals(Json.Unheld(false), parse("1e-400"))
-        assertEquals(Json.Float(-0.0), parse("-0.0e-400"))
-        assertEquals(Json.Float(0.0), parse("0e400"))
-        assertEquals(Json.Float(4.9e-324), parse("5e-324"))
+        assertEquals("@1null", show(parse(" null ")))
+        assertEquals("@0true", show(parse("true")))
+        assertEquals("@0" + BigInteger.ZERO, show(parse("-0")))
+        assertEquals("@015.0f", show(parse("1.5e1")))
+        assertEquals("@0'a\u00e9\ud83d\ude00\n'", show(parse("\"a\\u00e9\\ud83d\\ude00\\n\"")))
+
+        val obj = parse("{\"a\":[1, {\"b\":null}],\"a\" : 2,\"c\":\"\"}")
+
+        assertEquals("@0{a@1:@5[@61,@9{b@10:@14null}],a@21:@272,c@29:@33''}", show(obj))
+        assertEquals(21, (obj as Json.Object).twice()?.nameAt)
+        assertEquals(1, obj.member("a")?.nameAt)
+        assertEquals(null, Json.Object(obj.members.drop(1), 0).twice())
+        assertEquals("@0large", show(parse("1e400")))
+        assertEquals("@0large", show(parse("-1e400")))
+        assertEquals("@0small", show(parse("1e-400")))
+        assertEquals("@0-0.0f", show(parse("-0.0e-400")))
+        assertEquals("@00.0f", show(parse("0e400")))
+        assertEquals("@04.9E-324f", show(parse("5e-324")))
+        assertEquals("@0123456789012345678901234567890", show(parse("123456789012345678901234567890")))
+        assertEquals("@0-999999999999999999", show(parse("-999999999999999999")))
+
+        // The first name given twice, in the order of the members, of few members and of many.
+        for (count in listOf(3, 40)) {
+            val text = (0 until count).joinToString("", "{") { "\"m$it\":0," } + "\"m2\":0,\"m1\":0}"
+            val many = parse(text) as Json.Object
+
+            assertEquals("m2" to text.lastIndexOf("\"m2\""), many.twice()?.let { it.name to it.nameAt })
+            assertEquals(null, Json.Object(many.members.take(count), 0).twice())
+            assertEquals(1, many.member("m0")?.nameAt)
+        }
 
         for (bad in listOf(
             "", "{", "[1,]", "{\"a\":1,}", "01", "1.", ".5", "+1", "\"\\x\"", "\"a", "nul", "[] []",
@@ -77,7 +105,61 @@ class TextTest {
             assertThrows<DecodeException>(bad) { parse(bad) }
         }
 
-        assertThrows<DecodeException> { JsonText.parse(byteArrayOf(0x22, 0xff.toByte(), 0x22)) }
+        assertEquals(1, assertThrows<DecodeException> { JsonText.parse(byteArrayOf(0x22, 0xff.toByte(), 0x22)) }.offset)
+    }
+
+    /** Where UTF-8 stops being UTF-8 is where the decoder of Java finds it to, of bytes of any sort. */
+    @Test
+    fun whereUtf8IsNotUtf8() {
+        val random = java.util.Random(38)
+        val pieces = listOf(0x41, 0x7f, 0x80, 0xbf, 0xc0, 0xc1, 0xc2, 0xdf, 0xe0, 0xa0, 0xed, 0x9f, 0xef, 0xf0, 0x90, 0xf4, 0x8f, 0xf5, 0xff)
+
+        repeat(20000) {
+            val data = ByteArray(random.nextInt(8)) { pieces[random.nextInt(pieces.size)].toByte() }
+            val decoder =
+                Charsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            val input = java.nio.ByteBuffer.wrap(data)
+            val result = decoder.decode(input, java.nio.CharBuffer.allocate(16), true)
+            val expected = if (result.isError) input.position() else -1
+
+            assertEquals(expected, invalidUtf8(data), data.toHex())
+        }
+    }
+
+    /** An error is where the JSON is found not to be JSON, and at the end of the data if it ends too soon, as in the runtime for Rust. */
+    @Test
+    fun jsonErrorsTellWhereTheyAre() {
+        for ((text, what, offset) in listOf(
+            Triple("", "Expected a JSON value.", 0),
+            Triple("{\"p\":1,", "Expected a name in a JSON object.", 7),
+            Triple("{\"p\":1", "Expected , or } in a JSON object.", 6),
+            Triple("{\"p\" 1}", "Expected : in a JSON object.", 5),
+            Triple("[1 2]", "Expected , or ] in a JSON array.", 3),
+            Triple("{\"\u00e9\":x}", "Expected a JSON value.", 6),
+            Triple("\"abc", "A JSON string is not ended.", 4),
+            Triple("\"a\\", "A JSON string is not ended.", 3),
+            Triple("\"a\\qb\"", "Bad escape in a JSON string.", 3),
+            Triple("\"a\\u12x4\"", "Bad \\u escape in a JSON string.", 4),
+            Triple("\"a\\ud800b\"", "A lone surrogate in a JSON string.", 2),
+            Triple("\"a\\ud800\\u0041\"", "A lone surrogate in a JSON string.", 2),
+            Triple("\"a\\udc00\"", "A lone surrogate in a JSON string.", 2),
+            Triple("\"a\u0001\"", "A control character in a JSON string.", 2),
+            Triple("[1,-x]", "Bad JSON number.", 3),
+            Triple("1.e5", "Bad JSON number.", 0),
+            Triple("NaN", "Expected a JSON value.", 0),
+            Triple("[-Infinity]", "Expected a JSON value.", 1),
+            Triple("{} x", "Data after the JSON value.", 3),
+            Triple("[".repeat(129) + " [", "The JSON is nested too deeply.", 130),
+            Triple("[" + "1".repeat(4301) + "]", "A JSON integer with too many digits.", 1),
+        )) {
+            val error = assertThrows<DecodeException>(text) { JsonText.parse(text.toByteArray()) }
+
+            assertEquals(what, error.message, text)
+            assertEquals(offset, error.offset, text)
+        }
     }
 
     @Test

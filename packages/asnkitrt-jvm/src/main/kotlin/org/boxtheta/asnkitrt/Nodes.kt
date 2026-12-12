@@ -19,6 +19,7 @@ private val EXTENSION_MARKER = kindNumber("ExtensionMarker")
 private val EXTENSION_ADDITION_GROUP = kindNumber("ExtensionAdditionGroup")
 private val BUILTIN_TYPE = kindNumber("BuiltinType")
 private val REFERENCED_TYPE = kindNumber("ReferencedType")
+private val JER_INSTRUCTIONS = kindNumber("JerInstructions")
 private val INTEGER_TYPE = kindNumber("IntegerType")
 private val BIT_STRING_TYPE = kindNumber("BitStringType")
 private val ENUMERATED_TYPE = kindNumber("EnumeratedType")
@@ -630,7 +631,53 @@ internal data class Type(
      * which no runtime checks: read only to refuse a set of none.
      */
     val realValues: List<Element>? = null,
+    /** The final JER encoding instructions of the type (version 3.0). */
+    val jer: JerNode? = null,
 )
+
+/**
+ * The final JER encoding instructions of a type (X.697 13), as the compiler works them out
+ * (version 3.0). A reference without them has those of the type it refers to, but NAME.
+ */
+internal data class JerNode(
+    /**
+     * UNWRAPPED: the kinds of JSON values each alternative is written as, in the order they are
+     * defined in, as bits: 1 null, 2 a boolean, 4 a number, 8 a string, 16 an array and 32 an object.
+     */
+    val unwrapped: List<Int>?,
+    val obj: Boolean,
+    val array: Boolean,
+    val base64: Boolean,
+    /** NAME: the name of the member of which this is the type. */
+    val name: String?,
+    /** TEXT: what each item of the enumeration is written as, in the order they are defined in. */
+    val text: List<String>?,
+)
+
+private fun readJer(item: Cbor): JerNode {
+    val node = Node.of(item)
+
+    if (node.kind != JER_INSTRUCTIONS) badNodes("Expected JER encoding instructions.")
+
+    return JerNode(
+        unwrapped =
+            node.get(0)?.let { kinds ->
+                list(kinds)
+                    .map {
+                        val kind = (it as? Cbor.Integer)?.value
+
+                        if (kind == null || kind.signum() < 0 || kind >= BigInteger.valueOf(64)) badNodes("Expected the kinds of an alternative.")
+
+                        kind.toInt()
+                    }
+            },
+        obj = node.boolean(1, false),
+        array = node.boolean(2, false),
+        base64 = node.boolean(3, false),
+        name = node.optionalText(4),
+        text = node.get(5)?.let { texts -> list(texts).map { (it as? Cbor.Text)?.value ?: badNodes("Expected a text string.") } },
+    )
+}
 
 private fun readType(item: Cbor): Type {
     val node = Node.of(item)
@@ -689,6 +736,8 @@ private fun readType(item: Cbor): Type {
         // Nor is `constraints`, of a syntax tree.
         singleValues = readElements(node.get(first + 11)),
         realValues = readElements(node.get(first + 12)),
+        // `encoding_prefixes` is never in a compiled specification.
+        jer = node.get(first + 14)?.let(::readJer),
     )
 }
 

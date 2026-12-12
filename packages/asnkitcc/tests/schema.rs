@@ -138,7 +138,8 @@ fn a_json_schema_of_jer() {
         r##""Shape":{"anyOf":[{"type":"object","properties":{"circle":{"$ref":"#/$defs/Circle"}},"required":["circle"],"additionalProperties":false}"##,
         r##""propertyNames":{"not":{"enum":["circle","square"]}}"##,
         r##""radius":{"type":"integer","minimum":0,"maximum":100}"##,
-        r##""label":{"type":"string","minLength":1,"maxLength":8}"##,
+        // A member that may be left out may be null (X.697 27.3.4).
+        r##""label":{"type":["string","null"],"minLength":1,"maxLength":8}"##,
         // A member with a default may be left out.
         r##""required":["radius"],"additionalProperties":false"##,
         r##""required":["side"]"##,
@@ -553,14 +554,29 @@ fn an_addition_is_there_with_those_before_it() {
         &["--format", "json-schema", "units.asn"],
     ));
 
+    // Unless it is null, which is that it is not there (X.697 27.3.4).
+    let unless_null = |name: &str| {
+        format!(
+            r#""{name}":{{"anyOf":[{{"required":["b"]}},{{"properties":{{"{name}":{{"type":"null"}}}}}}]}}"#
+        )
+    };
+
     for wanted in [
-        r#""required":["a","c"],"dependentRequired":{"d":["b"],"e":["b"]}"#,
-        r#""required":["a"],"dependentRequired":{"e":["b"]}"#,
+        format!(
+            r#""required":["a","c"],"dependentSchemas":{{{},{}}}"#,
+            unless_null("d"),
+            unless_null("e")
+        ),
+        format!(
+            r#""required":["a"],"dependentSchemas":{{{}}}"#,
+            unless_null("e")
+        ),
     ] {
-        assert!(json.contains(wanted), "{wanted} not in {json}");
+        assert!(json.contains(&wanted), "{wanted} not in {json}");
     }
 
-    assert_eq!(json.matches("dependentRequired").count(), 2, "{json}");
+    assert_eq!(json.matches("dependentSchemas").count(), 2, "{json}");
+    assert!(!json.contains("dependentRequired"), "{json}");
 
     let xsd = compact(&schema(folder.path(), &["--format", "xsd", "units.asn"]));
 
@@ -1019,25 +1035,25 @@ fn the_defaults_of_the_members() {
     let json = compact(&text);
 
     for wanted in [
-        r##""y":{"type":"integer","default":0}"##,
-        r##""frames":{"type":"array","items":{"$ref":"#/$defs/Frame"},"default":[]}"##,
-        r##""meta":{"$ref":"#/$defs/JsonObject","default":[]}"##,
-        r##""title":{"type":"string","default":""}"##,
-        r##""multiple":{"type":"boolean","default":false}"##,
-        r##""shown":{"type":"boolean","default":true}"##,
-        r##""count":{"type":"integer","minimum":0,"maximum":100,"default":7}"##,
-        r##""colour":{"$ref":"#/$defs/Colour","default":"green"}"##,
-        r##""weight":{"$ref":"#/$defs/Positive","default":1.5}"##,
+        r##""y":{"type":["integer","null"],"default":0}"##,
+        r##""frames":{"type":["array","null"],"items":{"$ref":"#/$defs/Frame"},"default":[]}"##,
+        r##""meta":{"anyOf":[{"$ref":"#/$defs/JsonObject"},{"type":"null"}],"default":[]}"##,
+        r##""title":{"type":["string","null"],"default":""}"##,
+        r##""multiple":{"type":["boolean","null"],"default":false}"##,
+        r##""shown":{"type":["boolean","null"],"default":true}"##,
+        r##""count":{"type":["integer","null"],"minimum":0,"maximum":100,"default":7}"##,
+        r##""colour":{"anyOf":[{"$ref":"#/$defs/Colour"},{"type":"null"}],"default":"green"}"##,
+        r##""weight":{"anyOf":[{"$ref":"#/$defs/Positive"},{"type":"null"}],"default":1.5}"##,
         r##""default":"-0""##,
         r##""default":"INF""##,
         r##""nothing":{"type":"null","default":null}"##,
         r##""default":{"value":"A0","length":3}"##,
         r##""pattern":"^(?:[0-9A-Fa-f]{2}){1}$","default":"A5""##,
         r##""default":"CAFE""##,
-        r##""origin":{"$ref":"#/$defs/Point","default":{"x":1,"y":0}}"##,
-        r##""shape":{"$ref":"#/$defs/Shape","default":{"circle":3}}"##,
+        r##""origin":{"anyOf":[{"$ref":"#/$defs/Point"},{"type":"null"}],"default":{"x":1,"y":0}}"##,
+        r##""shape":{"anyOf":[{"$ref":"#/$defs/Shape"},{"type":"null"}],"default":{"circle":3}}"##,
         r##""default":[3,1,2]"##,
-        r##""unknown":{"type":"integer"}"##,
+        r##""unknown":{"type":["integer","null"]}"##,
         // A member with a default may still be left out.
         r##""required":["x"]"##,
     ] {
@@ -1060,4 +1076,112 @@ fn the_defaults_of_the_members() {
     let (text, _) = schema_and_warnings(path, &["--format", "xsd", "defaults.asn"]);
 
     assert!(!text.contains("default="), "{text}");
+}
+
+const ABSENT: &str = "Absent DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    Colour ::= ENUMERATED { red, green }
+    Nothing ::= NULL
+    Shape ::= CHOICE { circle INTEGER, square BOOLEAN }
+    S ::= SEQUENCE {
+        p INTEGER,
+        q BOOLEAN OPTIONAL,
+        r INTEGER (0..7 | 10) OPTIONAL,
+        s UTF8String (\"a\" | \"b\") OPTIONAL,
+        t Colour DEFAULT green,
+        u ENUMERATED { x, y } OPTIONAL,
+        v NULL OPTIONAL,
+        w Nothing DEFAULT NULL,
+        x Shape OPTIONAL,
+        y CHOICE { a INTEGER, b BOOLEAN } OPTIONAL,
+        z REAL OPTIONAL,
+        o SEQUENCE { i INTEGER } OPTIONAL
+    }
+    P ::= SET { left INTEGER, right BOOLEAN OPTIONAL }
+    T ::= SEQUENCE { a INTEGER, ..., [[ b INTEGER, c BOOLEAN OPTIONAL ]], d NULL, e INTEGER OPTIONAL }
+    D ::= SEQUENCE { kind INTEGER, payload ANY DEFINED BY kind OPTIONAL }
+END
+";
+
+/// An OPTIONAL or DEFAULT member may be given as null for not being
+/// there, as the decoders read it, unless its type has a value that is
+/// null, a NULL or an open type (X.697 27.3.4): its schema permits null
+/// too, and an addition given as null does not require those before it.
+/// In XER a member that is not there has no element, as it is.
+#[test]
+fn a_member_that_may_be_left_out_may_be_null() {
+    let folder = folder();
+    let path = folder.path();
+
+    fs::write(path.join("absent.asn"), ABSENT).unwrap();
+    fs::write(
+        path.join("choices.toml"),
+        "[[any_defined_by]]\ntype='Absent.D'\nmember='payload'\nchoices={'1'='INTEGER',\
+         '2'='NULL'}\n",
+    )
+    .unwrap();
+
+    let text = schema(
+        path,
+        &[
+            "--format",
+            "json-schema",
+            "--any-defined-by",
+            "choices.toml",
+            "absent.asn",
+        ],
+    );
+    let json = compact(&text);
+    let null = r#"{"type":"null"}"#;
+
+    for wanted in [
+        // A member that must be there may not.
+        r##""p":{"type":"integer"}"##.to_string(),
+        // A schema of one type is of one more, as are the bounds of each
+        // range of a union, which tell only of numbers.
+        r##""q":{"type":["boolean","null"]}"##.to_string(),
+        r##""r":{"type":["integer","null"],"anyOf":[{"minimum":0,"maximum":7},{"minimum":10,"maximum":10}]}"##.to_string(),
+        r##""o":{"type":["object","null"],"properties":{"i":{"type":"integer"}},"required":["i"],"additionalProperties":false}"##.to_string(),
+        r##""right":{"type":["boolean","null"]}"##.to_string(),
+        // An `anyOf` alone has null as one more.
+        format!(r##""y":{{"anyOf":[{{"type":"object","properties":{{"a":{{"type":"integer"}}}},"required":["a"],"additionalProperties":false}},{{"type":"object","properties":{{"b":{{"type":"boolean"}}}},"required":["b"],"additionalProperties":false}},{null}]}}"##),
+        format!(r##""z":{{"anyOf":[{{"type":"number"}},{{"enum":["-0","INF","-INF","NaN"]}},{null}]}}"##),
+        // Else it is one of them, as are values that are not null and a
+        // reference, with the default by them.
+        format!(r##""s":{{"anyOf":[{{"type":"string","enum":["a","b"]}},{null}]}}"##),
+        format!(r##""u":{{"anyOf":[{{"enum":["x","y"]}},{null}]}}"##),
+        format!(r##""t":{{"anyOf":[{{"$ref":"#/$defs/Colour"}},{null}],"default":"green"}}"##),
+        format!(r##""x":{{"anyOf":[{{"$ref":"#/$defs/Shape"}},{null}]}}"##),
+        // Null is a value of a NULL, of which a member given as null is
+        // there.
+        r##""v":{"type":"null"}"##.to_string(),
+        r##""w":{"$ref":"#/$defs/Nothing","default":null}"##.to_string(),
+        r##""d":{"type":"null"}"##.to_string(),
+        // The type of an ANY DEFINED BY is the choice, which may be a NULL.
+        r##""payload":true"##.to_string(),
+        // An addition given as null does not require those before it, but
+        // one of a NULL is there.
+        r##""dependentRequired":{"d":["b"]},"dependentSchemas":{"c":{"anyOf":[{"required":["b"]},{"properties":{"c":{"type":"null"}}}]},"e":{"anyOf":[{"required":["b","d"]},{"properties":{"e":{"type":"null"}}}]}}"##.to_string(),
+    ] {
+        assert!(json.contains(&compact(&wanted)), "{wanted} not in {text}");
+    }
+
+    // A member that is not there has no element in XER.
+    let xsd = compact(&schema(
+        path,
+        &["--format", "xsd", "-t", "S", "-t", "P", "absent.asn"],
+    ));
+
+    for wanted in [
+        r#"<xs:elementname="q"minOccurs="0">"#,
+        r#"<xs:elementname="t"type="Colour"minOccurs="0"/>"#,
+        r#"<xs:elementname="right"minOccurs="0">"#,
+    ] {
+        assert!(xsd.contains(wanted), "{wanted} not in {xsd}");
+    }
+
+    assert!(!xsd.contains("nil"), "{xsd}");
+
+    let dtd = schema(path, &["--format", "dtd", "-t", "P", "absent.asn"]);
+
+    assert!(dtd.contains("<!ELEMENT P (left, right?)>\n"), "{dtd}");
 }

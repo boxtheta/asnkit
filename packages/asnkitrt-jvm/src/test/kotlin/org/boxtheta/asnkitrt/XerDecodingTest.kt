@@ -54,6 +54,37 @@ class XerDecodingTest {
             assertEquals(location, error.path, "$case")
             assertEquals(type, (error.location.first() as Step.Name).name, "$case")
             assertEquals("$location: ${case["message"].textValue()}", error.message, "$case")
+            assertEquals(case["offset"].intValue(), error.offset, "$case")
+        }
+    }
+
+    /**
+     * The offset of an error is in bytes of the data, of which a character that is not ASCII is
+     * more than one, and UTF-8 that is not UTF-8 is an error at its first byte.
+     */
+    @Test
+    fun anOffsetIsInBytes() {
+        val strict = spec(false)
+        val lenient = spec(true)
+
+        for ((spec, data, expected) in listOf(
+            // The examples of the issue that asked for it.
+            Triple(strict, "<S><a>1</a><zzz>2</zzz></S>".toByteArray(), Triple("S.zzz", "The type has no member of this name.", 11)),
+            Triple(strict, "<S><a>1</a".toByteArray(), Triple("S", "The XML ends before the document element is closed.", 10)),
+            Triple(strict, "<S><a>\u00e9\ud83d\ude00</a></S>".toByteArray(), Triple("S.a", "Expected an integer.", 3)),
+            Triple(strict, "<S><!-- \u00e9\ud83d\ude00 --><a>x</a></S>".toByteArray(), Triple("S", "XER has no comments.", 3)),
+            Triple(lenient, "<S><!-- \u00e9\ud83d\ude00 --><a>x</a></S>".toByteArray(), Triple("S.a", "Expected an integer.", 18)),
+            Triple(lenient, "\uFEFF<S><a>x</a></S>".toByteArray(), Triple("S.a", "Expected an integer.", 6)),
+            Triple(lenient, "\uFEFF<?xml version=\"1.1\"?><S/>".toByteArray(), Triple("S", "The document is not of XML 1.0.", 3)),
+            Triple(strict, "<S><a>\u00e9</b></S>".toByteArray(), Triple("S", "The XML has an end tag that does not match its start tag.", 8)),
+            Triple(strict, "<S><a>\ud83d\ude00&nope;</a></S>".toByteArray(), Triple("S", "The XML has a reference that is not to a character.", 10)),
+            Triple(strict, "<S><a>\ufffe</a></S>".toByteArray(), Triple("S", "The XML has a character that XML does not allow.", 6)),
+            Triple(strict, byteArrayOf('<'.code.toByte(), 'S'.code.toByte(), '>'.code.toByte(), 0xc3.toByte(), 0xa9.toByte(), 0xff.toByte()), Triple("S", "Expected UTF-8.", 5)),
+        )) {
+            val error = assertThrows<DecodeException>(expected.toString()) { spec.decode("S", data) }
+
+            assertEquals("${expected.first}: ${expected.second}", error.message, expected.toString())
+            assertEquals(expected.third, error.offset, expected.toString())
         }
     }
 
