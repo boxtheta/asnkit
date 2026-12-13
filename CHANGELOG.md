@@ -219,11 +219,16 @@ scripts that worked with 1.2.0 is marked **Breaking:**.
   as the other runtimes count them, and the error is theirs, at the
   same location and offset: a `DecodeError`, `The data is nested too
   deeply.`, and an `EncodeError` or a `ConstraintsError`, `The value is
-  nested too deeply.`, and never a `RecursionError`. Loading a
-  specification with a type that refers to itself raises the recursion
-  limit of Python to 3080, if it is lower. An error in an item of a
-  `SEQUENCE OF` or a `SET OF` tells its index with BER, DER, OER, PER,
-  UPER and GSER and of the checker of constraints too, as
+  nested too deeply.`. The recursion limit of Python is left as it is:
+  a value as deep as may be, or deeper, takes up to 920 frames below
+  the call, with BER, which the default limit of 1000 holds for a call
+  made less than 80 frames deep, and a thread with a stack of 256 KiB
+  is enough. With a lower limit, a `RecursionError` is raised as it is,
+  and not said to be of the data. The checker of types leaves a value
+  nested too deeply to the encoder, which refuses it as its codec
+  counts the levels. An error in an item of a `SEQUENCE OF` or a
+  `SET OF` tells its index with BER, DER, OER, PER, UPER and GSER and
+  of the checker of constraints too, as
   `A[1]: Expected an integer between 3 and 5, but got 6.`, and one in a
   type in itself each level of it, as `T.a.a.a`, where they were left
   out.
