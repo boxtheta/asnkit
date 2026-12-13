@@ -51,10 +51,13 @@ scripts that worked with 1.2.0 is marked **Breaking:**.
   (`--plugin-opt codec=ber|der|uper`) without loading it, for embedded
   targets: it encodes into a buffer that is given, and a decoded value
   borrows the data. It does not support `REAL`, `EXTERNAL`, `CHARACTER
-  STRING`, `DATE`, `TIME-OF-DAY`, `DATE-TIME`, `DURATION` and the table
-  of an `ANY DEFINED BY` yet. It is built on `asnkitrt::wire`, new in
-  the runtime for Rust, of which the readers and writers do not
-  allocate.
+  STRING`, `DATE`, `TIME-OF-DAY`, `DATE-TIME`, `DURATION`, the table of
+  an `ANY DEFINED BY` and a `SEQUENCE OF` or `SET OF` of itself, as `T
+  ::= SEQUENCE OF T`, yet. Data nested more than 128 levels deep, as
+  the code counts them, is an error, in UPER also in an open type, and
+  open types in one another are written in a time of the square of
+  their depth. It is built on `asnkitrt::wire`, new in the runtime for
+  Rust, of which the readers and writers do not allocate.
 - GSER in the runtime for Rust, written as the runtime for Python
   writes it, and read too, with the feature `gser`, on by default, and
   so in the runtimes for WebAssembly and C and in `asnkitcc convert`.

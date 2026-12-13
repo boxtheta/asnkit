@@ -384,6 +384,9 @@ impl<'a> Generator<'a> {
                 .collect::<Vec<_>>()
                 .into_iter()
                 .try_for_each(|member| self.supported(member)),
+            Kind::SequenceOf(_) | Kind::SetOf(_) if self.is_list_of_itself(concrete) => {
+                Err("a SEQUENCE OF or SET OF of itself")
+            }
             Kind::SequenceOf(element) | Kind::SetOf(element) => self.supported(*element),
             _ => Ok(()),
         };
@@ -391,6 +394,25 @@ impl<'a> Generator<'a> {
         self.support.insert(concrete, result);
 
         result
+    }
+
+    /// If the SEQUENCE OF or SET OF `id` holds a list of itself, or of
+    /// another list that does, with no SEQUENCE, SET or CHOICE between,
+    /// as `T ::= SEQUENCE OF T` does: Rust has no type of a list of
+    /// itself but one of its own, which the plugin does not make.
+    fn is_list_of_itself(&self, id: TypeId) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut current = self.concrete(id);
+
+        while let Kind::SequenceOf(element) | Kind::SetOf(element) = self.kind(current) {
+            if !seen.insert(current) {
+                return true;
+            }
+
+            current = self.concrete(*element);
+        }
+
+        false
     }
 
     // The types.

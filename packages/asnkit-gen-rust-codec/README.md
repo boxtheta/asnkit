@@ -219,6 +219,9 @@ Options are given with `--plugin-opt KEY=VALUE`:
 - `REAL`, `EXTERNAL`, `DATE`, `TIME-OF-DAY`, `DATE-TIME` and `DURATION`.
 - The table of an `ANY DEFINED BY`: its value is any value, as an
   `ANY` is.
+- A `SEQUENCE OF` or `SET OF` of itself, with no `SEQUENCE`, `SET` or
+  `CHOICE` between, as `T ::= SEQUENCE OF T`: Rust has no type of a list
+  of itself but one of its own, which the plugin does not make yet.
 - Aligned PER and OER, JER, XER and GSER.
 - In UPER, an open type of 16384 bytes or more, and a `BIT STRING` of
   16384 bits or more without bounds, which return
@@ -235,6 +238,14 @@ Where it differs from the runtime, on purpose:
 - A `SEQUENCE` that is not extensible and has more in it than its members
   is an error in BER and DER, where the runtime skips what is after
   them.
+- Data is nested 128 levels deep at most, as the code counts them: in
+  BER and DER each constructed TLV, an explicit tag, a part of a string
+  and what is skipped of an addition too, and in UPER each `SEQUENCE`,
+  `SET` and `CHOICE`, in an open type too. The runtime counts 128 levels
+  of types below the type decoded, an explicit tag at the level of what
+  it is around, and so decodes some data that the code refuses, as a
+  string in parts 127 deep in a member, and refuses some that it
+  decodes.
 
 ## How it is tested
 

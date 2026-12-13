@@ -92,7 +92,10 @@ impl<'b> Writer<'b> {
 
     /// An open type of what `value` writes: its complete encoding, which
     /// is one byte 0 if it is empty (X.691 11.1), as an unconstrained
-    /// OCTET STRING (11.2). It is written once to count its bits.
+    /// OCTET STRING (11.2). It is written once to count its bits, and once
+    /// more only if it fits in the buffer: a writer that only counts takes
+    /// the bits it counted, so that open types in one another are written
+    /// in a time of the square of their depth, and not of 2 to its power.
     pub fn open_type(&mut self, value: impl Fn(&mut Writer<'_>) -> Result<()>) -> Result<()> {
         let mut counter = Writer::new(&mut []);
 
@@ -109,6 +112,13 @@ impl<'b> Writer<'b> {
 
         self.align();
         self.length(length);
+
+        if self.overflow || (self.bits + 8 * length).div_ceil(8) > self.buf.len() {
+            self.bits += 8 * length;
+            self.overflow = true;
+
+            return Ok(());
+        }
 
         let start = self.bits;
 
@@ -1267,11 +1277,12 @@ pub fn read_open_type<'a, T>(
     let end = r.position;
     let start = end - 8 * length;
     // The data up to the end of the open type, so that it reads no
-    // further.
+    // further, at the depth of the open type.
     let mut inner = Reader::new(&r.data[..end.div_ceil(8)], r.aligned);
 
     inner.position = start;
     inner.budget = r.budget;
+    inner.depth = r.depth;
 
     let value = read(&mut inner)?;
     let used = inner.position - start;
