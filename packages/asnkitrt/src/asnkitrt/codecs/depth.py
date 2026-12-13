@@ -7,7 +7,7 @@ have it: 128 levels below the type that is encoded or decoded, each
 SEQUENCE, SET, CHOICE, SEQUENCE OF and SET OF, and what is in them, a
 level, but a reference to a type, which is the type it refers to.
 What is deeper is an error, of the data when it is decoded and of the
-value when it is encoded, and is never a `RecursionError`.
+value when it is encoded.
 
 A type is compiled into objects that call each other, and do not tell
 each other how deep they are. Counting each level in each of them takes
@@ -36,19 +36,22 @@ addition of a later version, which BER skips, may be nested in itself,
 each as deep as the data has it. Those are levels too, below the level
 of their type, as `beyond()` tells.
 
+The recursion limit of Python is left as it is. What is too deep is
+refused before it takes more frames of Python than a value as deep as
+may be, which takes a few frames a level, and the default limit holds
+them. A `RecursionError` is then of a limit lower than that, and not of
+the data, and is raised as it is. Each call within a level runs in the
+loop of the interpreter it is called from, which takes no room on the
+stack of the thread, as the wrappers below tell.
+
 """
 
-import sys
+import inspect
 import threading
 import typing
 
 # How many levels a value may be nested, below the type encoded or decoded.
 MAX_DEPTH = 128
-
-# How many frames of Python a level may take, at most, as an explicit tag
-# of BER takes more than the others, and the frames there may be before.
-FRAMES_PER_LEVEL = 16
-FRAMES_BEFORE = 1000
 
 DATA_TOO_DEEP = "The data is nested too deeply."
 VALUE_TOO_DEEP = "The value is nested too deeply."
@@ -70,7 +73,7 @@ class TooDeep(BaseException):
 _LOCAL = threading.local()
 
 
-def _cell():
+def counter():
     """The list of the level of this thread."""
 
     try:
@@ -81,6 +84,149 @@ def _cell():
         return cell
 
 
+# The wrappers of the methods of the types that count levels. Each is
+# made for the parameters of the method it wraps, with the same names
+# and defaults, and calls the function of the method with the type it is
+# bound to, by `_wrap()`. A call with `*args` and `**kwargs` would take
+# longer, and a bound method called so would be run by Python in a loop
+# of the interpreter of its own, which takes room on the stack of the
+# thread at each level, where a function is run in the loop it is called
+# from: a value as deep as may be would then overrun a small stack.
+
+_LEVEL = """
+def wrapper(PARAMETERS):
+    cell = counter()
+    depth = cell[0]
+
+    if depth > MAX_DEPTH:
+        raise error(POSITIONAL)
+
+    cell[0] = depth + extra
+
+    try:
+        return function(node, ARGUMENTS)
+    finally:
+        cell[0] = depth
+"""
+
+_BUMP = """
+def wrapper(PARAMETERS):
+    cell = counter()
+    depth = cell[0]
+    cell[0] = depth + extra
+
+    try:
+        return function(node, ARGUMENTS)
+    finally:
+        cell[0] = depth
+"""
+
+_SKIP = """
+def wrapper(PARAMETERS):
+    cell = counter()
+    depth = cell[0]
+
+    if depth > MAX_DEPTH:
+        return None
+
+    cell[0] = depth + 1
+
+    try:
+        return function(node, ARGUMENTS)
+    finally:
+        cell[0] = depth
+"""
+
+# As `counter()`, without the call, as each value of a type that is in
+# itself takes this.
+_CUT = """
+def wrapper(PARAMETERS):
+    try:
+        cell = _LOCAL.cell
+    except AttributeError:
+        cell = _LOCAL.cell = [0]
+
+    depth = cell[0]
+
+    if depth > deepest:
+        raise TooDeep()
+
+    cell[0] = depth + entry
+
+    try:
+        return function(node, ARGUMENTS)
+    finally:
+        cell[0] = depth
+"""
+
+# The names the wrappers use, which a method wrapped in one of them with
+# a parameter of the same name is wrapped with `*args` and `**kwargs`.
+_TAKEN = {
+    "function",
+    "node",
+    "error",
+    "extra",
+    "deepest",
+    "entry",
+    "cell",
+    "depth",
+    "counter",
+    "MAX_DEPTH",
+    "TooDeep",
+    "_LOCAL",
+}
+
+# What makes a wrapper, by its body and the parameters it takes.
+_MAKERS: dict[tuple[str, str], typing.Callable[..., typing.Any]] = {}
+
+
+def _wrap(body, method, **bound):
+    """`body` made for the bound `method`, with the names of `bound`
+    bound to their values.
+
+    """
+
+    function = method.__func__
+    code = function.__code__
+    names = code.co_varnames[1 : code.co_argcount]
+    flags = code.co_flags & (inspect.CO_VARARGS | inspect.CO_VARKEYWORDS)
+
+    if (
+        flags
+        or code.co_kwonlyargcount
+        or code.co_posonlyargcount
+        or _TAKEN & set(names)
+    ):
+        parameters = "*args, **kwargs"
+        positional = "*args"
+    else:
+        parameters = positional = ", ".join(names)
+
+    key = (body, parameters)
+    maker = _MAKERS.get(key)
+
+    if maker is None:
+        source = body.replace("PARAMETERS", parameters)
+        source = source.replace("POSITIONAL", positional)
+        source = source.replace("ARGUMENTS", parameters)
+        source = "def make(function, node, {}):\n{}\n    return wrapper\n".format(
+            ", ".join(sorted(bound)),
+            "\n".join("    " + line if line else line for line in source.splitlines()),
+        )
+        made: dict[str, typing.Any] = {}
+        exec(
+            compile(source, "<asnkitrt.codecs.depth wrapper>", "exec"), globals(), made
+        )
+        maker = _MAKERS[key] = made["make"]
+
+    wrapper = maker(function, method.__self__, **bound)
+
+    if parameters != "*args, **kwargs":
+        wrapper.__defaults__ = function.__defaults__
+
+    return wrapper
+
+
 def level(method, error, extra=1):
     """`method` of a type at a level of its own, which is an `error` made
     from the arguments of the call if it is too deep, and is `extra`
@@ -88,37 +234,7 @@ def level(method, error, extra=1):
 
     """
 
-    def counted(*args, **kwargs):
-        cell = _cell()
-        depth = cell[0]
-
-        if depth > MAX_DEPTH:
-            raise error(*args)
-
-        cell[0] = depth + extra
-
-        try:
-            return method(*args, **kwargs)
-        finally:
-            cell[0] = depth
-
-    return counted
-
-
-def check(method, error):
-    """`method` of what is at the level of the type it calls, which is an
-    `error` if that is too deep, as an explicit tag of BER, of which the
-    tag is where the value is.
-
-    """
-
-    def checked(*args, **kwargs):
-        if _cell()[0] > MAX_DEPTH:
-            raise error(*args)
-
-        return method(*args, **kwargs)
-
-    return checked
+    return _wrap(_LEVEL, method, error=error, extra=extra)
 
 
 def bump(method, extra=1):
@@ -127,17 +243,7 @@ def bump(method, extra=1):
 
     """
 
-    def bumped(*args, **kwargs):
-        cell = _cell()
-        depth = cell[0]
-        cell[0] = depth + extra
-
-        try:
-            return method(*args, **kwargs)
-        finally:
-            cell[0] = depth
-
-    return bumped
+    return _wrap(_BUMP, method, extra=extra)
 
 
 def skip(method):
@@ -146,21 +252,7 @@ def skip(method):
 
     """
 
-    def skipping(*args, **kwargs):
-        cell = _cell()
-        depth = cell[0]
-
-        if depth > MAX_DEPTH:
-            return None
-
-        cell[0] = depth + 1
-
-        try:
-            return method(*args, **kwargs)
-        finally:
-            cell[0] = depth
-
-    return skipping
+    return _wrap(_SKIP, method)
 
 
 def cut(method, entry, height):
@@ -171,45 +263,24 @@ def cut(method, entry, height):
 
     """
 
-    deepest = MAX_DEPTH - height - entry
-
-    def counted(*args, **kwargs):
-        # As `_cell()`, without the call, as each value of the type that
-        # is in itself takes this.
-        try:
-            cell = _LOCAL.cell
-        except AttributeError:
-            cell = _LOCAL.cell = [0]
-
-        depth = cell[0]
-
-        if depth > deepest:
-            raise TooDeep()
-
-        cell[0] = depth + entry
-
-        try:
-            return method(*args, **kwargs)
-        finally:
-            cell[0] = depth
-
-    return counted
+    return _wrap(_CUT, method, deepest=MAX_DEPTH - height - entry, entry=entry)
 
 
-def unbumped(node, method, *args):
-    """`method` of `args`, called by `node` at the level it is called at,
-    and not at the level `bump()` makes it.
+def unbumped(node, method, argument):
+    """`method` of `argument`, called by `node` at the level it is called
+    at, and not at the level `bump()` makes it. It is given one argument,
+    and not `*args`, for what the wrappers above tell.
 
     """
 
     if not node.__dict__.get("depth_counted"):
-        return method(*args)
+        return method(argument)
 
-    cell = _cell()
+    cell = counter()
     cell[0] -= 1
 
     try:
-        return method(*args)
+        return method(argument)
     finally:
         cell[0] += 1
 
@@ -224,7 +295,7 @@ def beyond(node, levels):
 
     attributes = node.__dict__
 
-    depth = _cell()[0]
+    depth = counter()[0]
 
     if attributes.get("depth_counted"):
         return depth - 1 + levels > MAX_DEPTH
@@ -350,16 +421,6 @@ def _graph(compiled, policy):
             parents[child].append(key)
 
     return nodes, children, parents, [id(root) for root in roots]
-
-
-# Room for as many levels as may be taken, so that a value too deep is
-# one, and not a `RecursionError` before.
-_ROOM = (MAX_DEPTH + 2) * FRAMES_PER_LEVEL + FRAMES_BEFORE
-
-
-def _room():
-    if sys.getrecursionlimit() < _ROOM:
-        sys.setrecursionlimit(_ROOM)
 
 
 def _loops(keys, children):
@@ -524,9 +585,6 @@ def limit(compiled, policy, remake):
             if entry.get(child, -1) < below:
                 entry[child] = below
 
-    if counting or max(height.values(), default=0) > MAX_DEPTH // 4:
-        _room()
-
     for key in counting:
         node = nodes[key]
 
@@ -552,7 +610,6 @@ def count_each(compiled, policy):
     """
 
     nodes, _, _, _ = _graph(compiled, policy)
-    _room()
 
     for node in nodes.values():
         extra = policy.extra(node)

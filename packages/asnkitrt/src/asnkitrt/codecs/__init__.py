@@ -335,7 +335,10 @@ def reports_decode_errors(decode: Any) -> Any:
     way: what is decoded may be anything, and whoever decodes it catches
     the errors of this package.
 
-    What a codec does not support is still a `NotImplementedError`.
+    What a codec does not support is still a `NotImplementedError`, and
+    a `RecursionError` is still one: data nested too deeply is refused
+    before, as `depth` tells, and the recursion limit of Python is then
+    lower than a value within the limit takes, which is not of the data.
 
     """
 
@@ -345,12 +348,8 @@ def reports_decode_errors(decode: Any) -> Any:
             return decode(self, data)
         except depth.TooDeep:
             return getattr(depth.again(self), decode.__name__)(data)
-        except (Error, NotImplementedError):
+        except (Error, NotImplementedError, RecursionError):
             raise
-        except RecursionError:
-            raise DecodeError(
-                "The data is nested too deeply.", location=self._type
-            ) from None
         except Exception as error:
             raise DecodeError(
                 "Malformed data: {}: {}".format(type(error).__name__, error),

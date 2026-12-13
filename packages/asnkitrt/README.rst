@@ -61,8 +61,17 @@ Known limits:
   and XER, as ``1.2.03``, is taken, and kept as it is written, where the
   runtime for Rust takes it as ``1.2.3``.
 - A value is encoded and decoded 128 levels deep at most, as in the
-  runtimes for Rust and the JVM; one nested deeper is an error, and
-  never a ``RecursionError``.
+  runtimes for Rust and the JVM; one nested deeper is an error. The
+  checker of types leaves a value nested too deeply to the encoder,
+  which refuses it as its codec counts the levels. The runtime leaves
+  the recursion limit of Python as it is. A value as deep as may be,
+  or one nested deeper, takes up to 920 frames of Python below the
+  call with BER and DER, where each level of a type in itself is an
+  explicit tag around a ``SEQUENCE``, and up to 660 with the other
+  codecs, for the types the tests try. The default limit of 1000 then
+  leaves 80 frames to the caller. With less, the error is a
+  ``RecursionError``, as the limit is too low, and not an error of the
+  data or the value. A thread with a stack of 256 KiB is enough.
 
 The runtime reads version 2 ``.asni`` files. Recompile version 1 files
 from their ASN.1 sources. A file whose CRC-32 does not match is

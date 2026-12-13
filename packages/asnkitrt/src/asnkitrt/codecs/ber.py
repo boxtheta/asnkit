@@ -803,6 +803,11 @@ class StandardDecodeMixin(object):
     # Whether decode_content() is given the values of the members around
     # it, which an ANY DEFINED BY in it is defined by
     content_takes_values = False
+    # Whether the type is of the level of what it is around and too deep
+    # where its tag is, as an explicit tag is when each type counts its
+    # level (see `depth`). It is checked here, and not in a wrapper of
+    # this method, which would take a frame of Python more at each level.
+    depth_checked = False
 
     def decode(self, data, offset, values=None):
         """
@@ -812,6 +817,9 @@ class StandardDecodeMixin(object):
         :param dict values:
         :return: Tuple of (decoded_value, end_offset)
         """
+        if self.depth_checked and depth.counter()[0] > depth.MAX_DEPTH:
+            raise DecodeError(depth.DATA_TOO_DEEP, offset=offset)
+
         start_offset = offset
         offset += self.tag_len
 
@@ -2182,7 +2190,7 @@ class DepthPolicy(depth.Policy):
             node.decode = depth.level(node.decode, data_too_deep)
         elif isinstance(node, ExplicitTag):
             # The tag is where the value is.
-            node.decode = depth.check(node.decode, data_too_deep)  # type: ignore[method-assign]
+            node.depth_checked = True
 
 
 class Compiler(compiler.Compiler):
