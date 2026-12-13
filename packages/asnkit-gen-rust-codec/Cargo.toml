@@ -30,6 +30,7 @@ asnkitrt = { version = "2.0.0", path = "../asnkitrt-rs", default-features = fals
 asnkit-gen-rust = { version = "2.0.0", path = "../asnkit-gen-rust" }
 
 [dev-dependencies]
+asnkit-compiler = { path = "../asnkit-compiler" }
 asnkitrt = { path = "../asnkitrt-rs" }
 flate2 = "1"
 serde_json = { version = "1", features = ["arbitrary_precision"] }

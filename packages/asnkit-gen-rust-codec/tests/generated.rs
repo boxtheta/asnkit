@@ -194,6 +194,62 @@ fn a_character_string_is_not_supported_yet() {
     assert!(text.contains("Number"));
 }
 
+/// A SEQUENCE OF or SET OF of itself, with no SEQUENCE, SET or CHOICE
+/// between, has no type in Rust: it is an error, or is left out with what
+/// holds it, and never a stack overflow. One with a SEQUENCE or a CHOICE
+/// between is made.
+#[test]
+fn a_list_of_itself_is_not_supported_yet() {
+    let asni = asnkit_compiler::compile_to_asni(&asnkit_compiler::Input::String(
+        "Lists DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+         Itself ::= SEQUENCE OF Itself
+         Nested ::= SEQUENCE OF SET SIZE (1..4) OF Nested
+         One ::= SEQUENCE OF Other
+         Other ::= SET OF One
+         Holder ::= SEQUENCE { lists Itself }
+         Tree ::= SEQUENCE { children SEQUENCE OF Tree }
+         Json ::= CHOICE { array SEQUENCE OF Json, number INTEGER }
+         END"
+        .to_string(),
+    ))
+    .unwrap();
+
+    for codec in [Encoding::Ber, Encoding::Der, Encoding::Uper] {
+        let options = Options {
+            codec,
+            ..Options::default()
+        };
+        let error = generate(&asni, options).unwrap_err();
+
+        assert_eq!(
+            error.0,
+            "The type Lists.Itself is or holds a SEQUENCE OF or SET OF of itself, which the plugin does not support yet."
+        );
+
+        let (text, _) = generate(
+            &asni,
+            Options {
+                skip_unsupported: true,
+                ..options
+            },
+        )
+        .unwrap();
+
+        for name in ["Itself", "Nested", "One", "Other", "Holder"] {
+            assert!(
+                text.contains(&format!(
+                    "//   Lists.{name} (a SEQUENCE OF or SET OF of itself)"
+                )),
+                "{name}"
+            );
+        }
+
+        assert!(!text.contains("pub struct Holder"));
+        assert!(text.contains("pub struct Tree"));
+        assert!(text.contains("pub enum Json"));
+    }
+}
+
 fn certificates() -> Vec<(String, Vec<u8>)> {
     let mut found: Vec<_> = fs::read_dir(root().join("../asnkitrt-rs/tests/fixtures/x509"))
         .unwrap()
@@ -581,6 +637,112 @@ fn deep_data_is_an_error_and_not_a_crash() {
     }
 
     assert!(shapes_ber::Tree::decode_ber(&ber).is_err());
+}
+
+/// Open types in one another, as the additions of a type in itself are in
+/// UPER, are written in a time of the square of their depth: each was
+/// written twice, once to count its bits, and so 2 to the power of the
+/// depth times in all.
+#[test]
+fn open_types_in_one_another_are_not_written_twice_each() {
+    use wire::per::{self, BitSink};
+
+    const DEPTH: usize = 20;
+
+    fn write(w: &mut per::Writer<'_>, depth: usize, calls: &Cell<usize>) -> wire::Result<()> {
+        calls.set(calls.get() + 1);
+
+        if depth == 0 {
+            w.bit(true);
+
+            return Ok(());
+        }
+
+        w.open_type(|w| write(w, depth - 1, calls))
+    }
+
+    fn read(r: &mut per::Reader<'_>, depth: usize) -> wire::Result<bool> {
+        if depth == 0 {
+            return r.bit();
+        }
+
+        per::read_open_type(r, |r| read(r, depth - 1))
+    }
+
+    let calls = Cell::new(0);
+    let mut counter = per::Writer::new(&mut []);
+
+    write(&mut counter, DEPTH, &calls).unwrap();
+
+    let Err(wire::Error::BufferTooSmall(length)) = counter.finish() else {
+        panic!("An empty buffer is too small.");
+    };
+
+    assert_eq!(calls.get(), DEPTH + 1);
+    calls.set(0);
+
+    let mut out = vec![0; length];
+    let mut w = per::Writer::new(&mut out);
+
+    write(&mut w, DEPTH, &calls).unwrap();
+    assert_eq!(w.finish().unwrap(), length);
+    assert_eq!(calls.get(), 1 + DEPTH * (DEPTH + 3) / 2);
+    // A byte of the length of each open type, and the byte of the bit.
+    assert_eq!(length, DEPTH + 1);
+    assert!(read(&mut per::Reader::new(&out, false), DEPTH).unwrap());
+}
+
+/// A value in an open type, as an addition of a type in itself is in
+/// UPER, is as deep as the open type is, and not at the top again: data
+/// nested deeper than 128 types that count, each in an open type, is an
+/// error and not a stack overflow.
+#[test]
+fn deep_data_in_open_types_is_an_error_and_not_a_crash() {
+    use wire::per::{self, BitSink};
+
+    // What generated code reads of a type in itself, in an addition.
+    fn read(r: &mut per::Reader<'_>) -> wire::Result<()> {
+        r.enter()?;
+
+        if r.bit()? {
+            per::read_open_type(r, read)?;
+        }
+
+        r.leave();
+
+        Ok(())
+    }
+
+    // A bit 0 at the bottom, and above it 5000 levels of a bit 1 and an
+    // open type of the level below.
+    let mut data = vec![0];
+
+    for _ in 0..5000 {
+        let mut out = vec![0; data.len() + 3];
+        let mut w = per::Writer::new(&mut out);
+
+        w.bit(true);
+        w.open_type(|w| {
+            w.bytes(&data);
+
+            Ok(())
+        })
+        .unwrap();
+
+        let length = w.finish().unwrap();
+
+        out.truncate(length);
+        data = out;
+    }
+
+    let error = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || read(&mut per::Reader::new(&data, false)).unwrap_err())
+        .unwrap()
+        .join()
+        .unwrap();
+
+    assert_eq!(error.to_string(), "The data is nested too deeply.");
 }
 
 #[test]
