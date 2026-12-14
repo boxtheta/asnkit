@@ -356,6 +356,10 @@ class Generator:
         self.taken: dict[str, str] = {name: "the code of the module" for name in TAKEN}
         self.names: dict[tuple[str, str], str] = {}
         self.aliases: dict[tuple[str, str], tuple[str, str]] = {}
+        # The aliases whose shapes are being made.
+        self.unfinished: set[tuple[str, str]] = set()
+        # Those of them a mark was given for.
+        self.marked: set[tuple[str, str]] = set()
         self.alias_blocks: list[str] = []
 
     # Names.
@@ -503,9 +507,41 @@ class Generator:
 
         """
 
-        if key not in self.aliases:
-            # Not recursive, as only a class can refer to itself.
-            self.aliases[key] = self.annotate(descriptor, key[0], self.names[key])
+        if key in self.aliases:
+            return self.aliases[key]
+
+        mark = "\0{}\0{}\0".format(*key)
+
+        if key in self.unfinished:
+            # A list that holds itself, as T ::= SEQUENCE OF T does or
+            # one with a CHOICE in it does: its shape is not known yet,
+            # and the mark stands for it until it is.
+            self.marked.add(key)
+
+            return self.names[key], mark
+
+        self.unfinished.add(key)
+        annotation, shape = self.annotate(descriptor, key[0], self.names[key])
+        self.unfinished.remove(key)
+
+        # The mark in its own shape is in lists with no class between, as
+        # a class has a name for its shape. A value there is lists of
+        # lists only, which are what asnkitrt has. Elsewhere, in a class
+        # made for it or in another alias, the mark is the shape.
+        if key in self.marked:
+            self.marked.remove(key)
+            shape = shape.replace(mark, "None")
+            self.registrations = [
+                line.replace(mark, shape) for line in self.registrations
+            ]
+
+            for other, (other_annotation, other_shape) in self.aliases.items():
+                self.aliases[other] = (
+                    other_annotation,
+                    other_shape.replace(mark, shape),
+                )
+
+        self.aliases[key] = (annotation, shape)
 
         return self.aliases[key]
 

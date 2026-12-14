@@ -16,6 +16,7 @@ import asnkitrt
 from asnkitrt import syntax
 from asnkitrt.errors import CompileError
 from asnkit_gen_python import GenerateError, generate
+from asnkit_gen_python.generate import snake
 
 from tests.test_asni_asn import convert_node, golden_cases, without_defaults
 from tests.test_openssl_x509 import (
@@ -60,6 +61,23 @@ def runtime_can_load(asni: bytes) -> bool:
         return False
 
     return True
+
+
+def mypy_accepts(test: unittest.TestCase, directory: str, *options: str) -> None:
+    """The Python in the directory passes mypy, if it is installed."""
+
+    try:
+        import mypy  # noqa: F401
+    except ImportError:
+        test.skipTest("mypy is not installed")
+
+    result = subprocess.run(
+        [sys.executable, "-m", "mypy", "--no-incremental", *options, directory],
+        capture_output=True,
+        text=True,
+    )
+
+    test.assertEqual(result.returncode, 0, result.stdout[-3000:])
 
 
 class NotEmbeddedTest(unittest.TestCase):
@@ -274,6 +292,150 @@ class GeneratedShapesTest(unittest.TestCase):
         self.assertIs(value, self.shapes.Color.BLUE)
 
 
+LISTS = """
+Lists DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+LL ::= SEQUENCE OF LL
+SS ::= SET OF SS
+A ::= SEQUENCE OF B
+B ::= SEQUENCE OF A
+C ::= A
+E ::= SEQUENCE OF F
+F ::= G
+G ::= SEQUENCE OF E
+N ::= SEQUENCE OF SEQUENCE OF N
+Bounded ::= SEQUENCE SIZE (0..3) OF Bounded
+Tagged ::= [0] SEQUENCE OF Tagged
+TaggedItems ::= SEQUENCE OF [1] TaggedItems
+Holder ::= SEQUENCE { ll LL, n N OPTIONAL, c C }
+Through ::= SEQUENCE OF ThroughItem
+ThroughItem ::= SEQUENCE { items Through }
+Inline ::= SEQUENCE OF CHOICE { list Inline, number INTEGER (0..9) }
+END
+"""
+
+# What mypy is to accept of the module made from LISTS: the ignore is
+# used, and so the aliases are not Any.
+LISTS_USE = """
+from lists import LL, N, A, C, Holder, Inline, InlineElementList, decode_ll
+
+ll: LL = [[], [[]]]
+n: N = [[[], [[]]], []]
+c: C = [[[]], []]
+a: A = c
+holder = Holder(ll=ll, n=n, c=c)
+inline: Inline = [InlineElementList([])]
+decoded: LL = decode_ll(b"")
+wrong: LL = [1]  # type: ignore[list-item]
+"""
+
+
+class GeneratedListsTest(unittest.TestCase):
+    """A list that holds itself, or another list that does, with no
+    SEQUENCE, SET or CHOICE between, is a type alias of a list of itself,
+    and its values are lists of lists.
+
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from tests import compiled as fixtures
+
+        cls.asni = fixtures.compile_string_to_asni(LISTS)
+        cls.text = generate(cls.asni, ["lists.asn"])
+        cls.m = load_module(cls.text)
+
+    def test_a_list_of_itself_is_an_alias_of_a_list_of_itself(self) -> None:
+        for line in [
+            'LL: TypeAlias = "list[LL]"',
+            'SS: TypeAlias = "list[SS]"',
+            'A: TypeAlias = "list[B]"',
+            'B: TypeAlias = "list[A]"',
+            'C: TypeAlias = "A"',
+            'F: TypeAlias = "G"',
+            'N: TypeAlias = "list[list[N]]"',
+            'Tagged: TypeAlias = "list[Tagged]"',
+            'Inline: TypeAlias = "list[InlineElement]"',
+        ]:
+            self.assertIn("\n" + line + "\n", self.text)
+
+    def test_roundtrip_with_each_codec(self) -> None:
+        m = self.m
+        values = [
+            ("LL", [[], [[]], [[], [[]]]]),
+            ("LL", []),
+            # In the order DER sorts them in.
+            ("SS", [[], [[]]]),
+            ("A", [[[]], [[], [[]]], []]),
+            ("B", [[[[]]]]),
+            ("C", [[[]]]),
+            ("E", [[[[]]], []]),
+            ("F", [[[[]]]]),
+            ("G", [[]]),
+            ("N", [[[], [[]]], []]),
+            ("Bounded", [[], [[], [], []]]),
+            ("Tagged", [[[]]]),
+            ("TaggedItems", [[[]], []]),
+        ]
+
+        for codec in ["ber", "der", "oer", "per", "uper", "jer", "xer"]:
+            runtime = asnkitrt.load_asni(self.asni, codec)
+
+            for name, value in values:
+                with self.subTest(codec=codec, type=name):
+                    encoded = getattr(m, "encode_" + snake(name))(value, codec)
+
+                    self.assertEqual(encoded, runtime.encode(name, value))
+                    self.assertEqual(
+                        getattr(m, "decode_" + snake(name))(encoded, codec), value
+                    )
+
+    def test_constraints_and_tags_are_those_of_the_list(self) -> None:
+        m = self.m
+
+        with self.assertRaises(asnkitrt.Error):
+            m.encode_bounded([[], [], [], []], "der", check_constraints=True)
+
+        # AUTOMATIC TAGS makes the tag implicit.
+        self.assertEqual(m.encode_tagged([[]], "der"), b"\xa0\x02\xa0\x00")
+
+    def test_a_list_of_itself_in_a_class_and_through_a_class(self) -> None:
+        m = self.m
+        holder = m.Holder(ll=[[[]]], n=[[[]]], c=[[[]], []])
+        through = [m.ThroughItem(items=[m.ThroughItem(items=[])])]
+        inline = [
+            m.InlineElementList([m.InlineElementNumber(3), m.InlineElementList([])])
+        ]
+
+        self.assertEqual(
+            holder.to_value(), {"ll": [[[]]], "n": [[[]]], "c": [[[]], []]}
+        )
+        self.assertEqual(
+            m.encode_inline(inline, "der"),
+            asnkitrt.load_asni(self.asni, "der").encode(
+                "Inline", [("list", [("number", 3), ("list", [])])]
+            ),
+        )
+
+        for codec in ["ber", "der", "uper", "jer"]:
+            self.assertEqual(m.Holder.decode(holder.encode(codec), codec), holder)
+            self.assertEqual(
+                m.decode_through(m.encode_through(through, codec), codec), through
+            )
+            self.assertEqual(
+                m.decode_inline(m.encode_inline(inline, codec), codec), inline
+            )
+
+    def test_mypy_accepts_it(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+
+        for name, text in [("lists.py", self.text), ("use.py", LISTS_USE)]:
+            with open(os.path.join(directory.name, name), "w") as fout:
+                fout.write(text)
+
+        mypy_accepts(self, directory.name, "--warn-unused-ignores")
+
+
 class GeneratedCharacterStringTest(unittest.TestCase):
     """A CHARACTER STRING is a data class of its associated type (X.680
     44.5), with a class for each alternative of its identification.
@@ -352,21 +514,7 @@ class GeneratedFromGoldenCasesTest(unittest.TestCase):
                 count += 1
 
         self.assertGreater(count, 60)
-        self.mypy_accepts(directory.name)
-
-    def mypy_accepts(self, directory: str) -> None:
-        try:
-            import mypy  # noqa: F401
-        except ImportError:
-            self.skipTest("mypy is not installed")
-
-        result = subprocess.run(
-            [sys.executable, "-m", "mypy", "--no-incremental", directory],
-            capture_output=True,
-            text=True,
-        )
-
-        self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+        mypy_accepts(self, directory.name)
 
     def test_asni_asn_values_go_through_the_classes(self) -> None:
         """The compiled specification of every golden case is a value of
