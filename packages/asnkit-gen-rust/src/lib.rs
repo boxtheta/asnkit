@@ -893,6 +893,37 @@ impl<'a> Generator<'a> {
         self.blocks.push(lines.join("\n"));
     }
 
+    /// If the type `id` of a module is a SEQUENCE OF or SET OF that
+    /// holds itself, or another list that does, with no SEQUENCE, SET
+    /// or CHOICE between, as `T ::= SEQUENCE OF T` does. Rust has no
+    /// alias of such a list, which is a struct of its own that holds
+    /// the `Vec`. A type that is the name of another is its alias.
+    fn is_list_of_itself(&self, id: TypeId) -> bool {
+        let mut current = id;
+
+        while let Kind::Ref(target) = self.types.nodes[current].kind {
+            if self.names.contains_key(&target) {
+                return false;
+            }
+
+            current = target;
+        }
+
+        let start = current;
+        let mut seen = BTreeSet::new();
+
+        while let Kind::SequenceOf(element) | Kind::SetOf(element) = self.types.nodes[current].kind
+        {
+            if !seen.insert(current) {
+                return current == start;
+            }
+
+            current = self.types.nodes[element].concrete;
+        }
+
+        false
+    }
+
     fn named(&mut self, module: &str, type_name: &str, id: TypeId) -> Result<(), Error> {
         let name = self.names[&id].clone();
         let named = Some((module, type_name));
@@ -910,6 +941,18 @@ impl<'a> Generator<'a> {
             }
             Kind::BitString(bits) if !bits.is_empty() => {
                 self.bits(&name, &bits, named);
+
+                Ok(())
+            }
+            _ if self.is_list_of_itself(id) => {
+                let target = self.ty_from(id, id, &name, true, 0)?;
+                let lines = vec![
+                    derive(),
+                    "#[serde(transparent)]".to_string(),
+                    format!("pub struct {name}(pub {target});"),
+                ];
+
+                self.finish(lines, &name, named);
 
                 Ok(())
             }

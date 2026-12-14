@@ -27,6 +27,10 @@ mod foo;
 mod character_string;
 #[rustfmt::skip]
 #[allow(dead_code)]
+#[path = "generated/lists.rs"]
+mod lists;
+#[rustfmt::skip]
+#[allow(dead_code)]
 #[path = "generated/otps.rs"]
 mod otps;
 #[rustfmt::skip]
@@ -79,6 +83,11 @@ fn the_generated_files_are_current() {
     is_current(
         "../../tests/files/character_string.asni",
         "tests/generated/character_string.rs",
+        Options::default(),
+    );
+    is_current(
+        "tests/generated/lists.asni",
+        "tests/generated/lists.rs",
         Options::default(),
     );
     is_current(
@@ -389,6 +398,137 @@ fn a_type_that_holds_itself_is_on_the_heap() {
 
     comes_back(&tree);
     comes_back(&Node::Tree(Box::new(tree)));
+}
+
+/// `value` of the lists comes back as it was with each codec, and the
+/// constraints hold.
+fn list_comes_back<T: lists::Asn1Type + PartialEq + std::fmt::Debug>(value: &T) {
+    for codec in CODECS {
+        let specification = lists::load(codec).unwrap();
+        let encoded = value
+            .encode(&specification)
+            .unwrap_or_else(|error| panic!("{codec:?}: {error}"));
+
+        assert_eq!(
+            &T::decode(&specification, &encoded).unwrap(),
+            value,
+            "{codec:?}"
+        );
+        value.check_constraints(&specification).unwrap();
+    }
+}
+
+/// A list that holds itself, or another list that does, with no
+/// SEQUENCE, SET or CHOICE between, is a struct of its own that holds
+/// the `Vec`, as Rust has no alias of it. It encodes as the list.
+#[test]
+fn a_list_of_itself_is_a_struct_of_its_own() {
+    use lists::{A, Asn1Type as _, B, Bounded, E, G, Holder, LL, N, SS, Tagged, TaggedItems};
+
+    let ll = LL(vec![LL(vec![]), LL(vec![LL(vec![])])]);
+    let ber = lists::load(Codec::Ber).unwrap();
+
+    assert_eq!(
+        ll.encode(&ber).unwrap(),
+        [0x30, 0x06, 0x30, 0x00, 0x30, 0x02, 0x30, 0x00]
+    );
+    assert_eq!(
+        asnkitrt::serde_value::to_value(&ll).unwrap(),
+        ber.decode_in("Lists", "LL", &ll.encode(&ber).unwrap())
+            .unwrap()
+    );
+    list_comes_back(&ll);
+    list_comes_back(&LL(vec![]));
+    // In the order DER sorts them in.
+    list_comes_back(&SS(vec![SS(vec![]), SS(vec![SS(vec![])])]));
+
+    // Of each other, and through a name of one of them.
+    let a = A(vec![B(vec![A(vec![]), A(vec![B(vec![])])]), B(vec![])]);
+
+    list_comes_back(&a);
+    list_comes_back(&B(vec![a.clone()]));
+    list_comes_back(&E(vec![G(vec![E(vec![G(vec![])])])]));
+
+    let der = lists::load(Codec::Der).unwrap();
+    let c: lists::C = a.clone();
+    let cs: lists::Cs = vec![c.clone(), A(vec![])];
+    let f: lists::F = G(vec![E(vec![])]);
+
+    assert_eq!(
+        lists::decode_c(&der, &lists::encode_c(&c, &der).unwrap()).unwrap(),
+        c
+    );
+    assert_eq!(
+        lists::decode_cs(&der, &lists::encode_cs(&cs, &der).unwrap()).unwrap(),
+        cs
+    );
+    assert_eq!(
+        lists::decode_f(&der, &lists::encode_f(&f, &der).unwrap()).unwrap(),
+        f
+    );
+
+    // In a list.
+    list_comes_back(&N(vec![vec![N(vec![]), N(vec![vec![]])], vec![]]));
+
+    // With a size and with tags, which are those of the list: AUTOMATIC
+    // TAGS makes them implicit.
+    list_comes_back(&Bounded(vec![Bounded(vec![]), Bounded(vec![])]));
+    assert!(
+        Bounded(vec![Bounded(vec![]); 4])
+            .check_constraints(&der)
+            .is_err()
+    );
+    list_comes_back(&Tagged(vec![Tagged(vec![])]));
+    assert_eq!(
+        Tagged(vec![Tagged(vec![])]).encode(&ber).unwrap(),
+        [0xa0, 0x02, 0xa0, 0x00]
+    );
+    list_comes_back(&TaggedItems(vec![TaggedItems(vec![])]));
+
+    let retagged: lists::Retagged = ll.clone();
+
+    assert_eq!(
+        lists::decode_retagged(&der, &lists::encode_retagged(&retagged, &der).unwrap()).unwrap(),
+        retagged
+    );
+
+    list_comes_back(&Holder {
+        ll,
+        n: Some(N(vec![vec![N(vec![])]])),
+        c: a,
+    });
+}
+
+/// A list that holds itself through a SEQUENCE or a CHOICE is a `Vec`
+/// as before.
+#[test]
+fn a_list_of_itself_through_a_sequence_is_a_vec() {
+    use lists::{InlineItem, ThroughItem};
+
+    let through: lists::Through = vec![ThroughItem {
+        items: vec![ThroughItem { items: vec![] }],
+    }];
+    let inline: lists::Inline = vec![InlineItem::List(vec![InlineItem::Number(3)])];
+    let uper = lists::load(Codec::Uper).unwrap();
+
+    assert_eq!(
+        lists::decode_through(&uper, &lists::encode_through(&through, &uper).unwrap()).unwrap(),
+        through
+    );
+    assert_eq!(
+        lists::decode_inline(&uper, &lists::encode_inline(&inline, &uper).unwrap()).unwrap(),
+        inline
+    );
+}
+
+/// The specification of the vectors of JER has such a list.
+#[test]
+fn the_list_of_itself_of_the_vectors_is_a_struct() {
+    let data = fs::read(root().join("../../tests/files/jer_decoding.asni")).unwrap();
+    let (text, _) = generate(&data, Options::default()).unwrap();
+
+    assert!(text.contains("pub struct LL(pub Vec<LL>);"));
+    assert!(!text.contains("pub type LL"));
 }
 
 #[test]
