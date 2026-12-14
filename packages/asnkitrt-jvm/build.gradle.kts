@@ -108,8 +108,8 @@ mavenPublishing {
     }
 }
 
-// GitHub Packages, which the release workflow publishes to, with the
-// name and the token GitHub Actions gives it.
+// GitHub Packages, which the release workflow publishes to as well as
+// to Maven Central, with the name and the token GitHub Actions gives it.
 publishing {
     repositories {
         maven {

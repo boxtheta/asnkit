@@ -4,10 +4,11 @@ All packages are released together, with one version, by pushing a tag
 `v1.2.3`. `.github/workflows/release.yml` then tests everything,
 publishes the Python packages to PyPI, the crates to crates.io, the
 WebAssembly runtime and compiler to npm and the runtime for the JVM to
-GitHub Packages, builds the compiler and the plugins for Rust for each
-platform and publishes them to BoxTheta Warehouse, and makes a release
-on GitHub with the notes of `CHANGELOG.md`. Nothing is published unless
-all of it builds and passes its tests.
+Maven Central and to GitHub Packages, builds the compiler and the
+plugins for Rust for each platform and publishes them to BoxTheta
+Warehouse, and makes a release on GitHub with the notes of
+`CHANGELOG.md`. Nothing is published unless all of it builds and passes
+its tests.
 
 Release candidates use tags such as `v2.0.0-rc1`. Cargo and npm use
 `2.0.0-rc1`; Python package metadata and `__version__` use the equivalent
@@ -53,6 +54,23 @@ published.
   The workflow fetches `wh`, the client of Warehouse, from Warehouse
   itself, of the version and with the SHA-256 written in the job
   `warehouse`.
+- **Maven Central:** the namespace `org.boxtheta` is verified on the
+  [Central Portal](https://central.sonatype.com/), and 2.0.0 was
+  published by hand. The workflow needs four secrets of the repository:
+
+  - `MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_PASSWORD`: the two
+    parts of a user token of the Central Portal, made under "Generate
+    User Token" of the account. They are not the name and the password
+    of the account.
+  - `MAVEN_SIGNING_KEY`: the private PGP key the artifacts are signed
+    with, ASCII-armoured, as `gpg --export-secret-keys --armor <key id>`
+    writes it. Its public key has to be on a key server Central asks,
+    such as `keys.openpgp.org` or `keyserver.ubuntu.com`.
+  - `MAVEN_SIGNING_KEY_PASSWORD`: the passphrase of that key.
+
+  Set each with `gh secret set <name> --repo boxtheta/asnkit`, which
+  reads the value from its input. Make a new user token, or a new key,
+  before the one in use expires or when it is revoked.
 - **GitHub Packages:** nothing. The workflow publishes
   `org.boxtheta:asnkitrt` with its own token, and the package is of the
   repository, public as it is.
@@ -80,6 +98,8 @@ published.
      `asnkit-gen-rust-codec` on the others
    - `packages/asnkitrt-wasm/package.json` and
      `packages/asnkit-compiler-wasm/package.json`
+   - `packages/asnkitrt-jvm/gradle.properties`, and the version its
+     `README.md` gives for a build
 
 3. Make everything again that names the version of the compiler or of a
    plugin: the fixtures, the compiled examples, and the code generated
@@ -124,3 +144,10 @@ published.
 7. Follow the workflow in the Actions tab, and approve the environments
    if they need it. If a registry fails, fix it and run the failed jobs
    again: each leaves out what is already published.
+
+   Maven Central validates what is uploaded before it publishes it,
+   which the job `maven` waits for, some minutes or more. A version is
+   in `repo1.maven.org`, where the job looks for it, a while after
+   Central has published it: if the job failed after the upload, see
+   the deployment in the Central Portal before running it again, as
+   Central refuses a version it already has or is publishing.
