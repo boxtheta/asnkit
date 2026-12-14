@@ -290,6 +290,29 @@ class GserTest(BaseTest):
 
         self.assertEqual(foo.encode("A", decoded), encoded)
 
+    def test_time_seconds_are_written(self):
+        """The seconds of a UTCTime and a GeneralizedTime are written, if
+        they are 00, and the short form is still read.
+
+        """
+
+        for type_name, short, full in [
+            ("UTCTime", "2612130351Z", "261213035100Z"),
+            ("GeneralizedTime", "202612130351Z", "20261213035100Z"),
+            ("GeneralizedTime", "202612130351+0200", "20261213035100+0200"),
+        ]:
+            foo = fixtures.compile_string(
+                f"Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN A ::= {type_name} END",
+                "gser",
+            )
+            to_datetime = ut2dt if type_name == "UTCTime" else gt2dt
+            decoded = to_datetime(full)
+
+            self.assertEqual(to_datetime(short), decoded)
+            self.assertEqual(
+                foo.encode("A", decoded), f'a A ::= "{full}"'.encode("ascii")
+            )
+
     def test_any(self):
         foo = fixtures.compile_string(
             "Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN A ::= ANY END", "gser"

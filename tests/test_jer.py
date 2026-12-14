@@ -324,6 +324,31 @@ class JerTest(unittest.TestCase):
         for type_name, decoded, encoded in datas:
             self.assert_encode_decode_string(foo, type_name, decoded, encoded)
 
+    def test_time_seconds_are_written(self):
+        """The seconds of a UTCTime and a GeneralizedTime are written, if
+        they are 00, and the short form is still read.
+
+        """
+
+        for type_name, short, full in [
+            ("UTCTime", "2612130351Z", "261213035100Z"),
+            ("GeneralizedTime", "202612130351Z", "20261213035100Z"),
+            ("GeneralizedTime", "202612130351+0200", "20261213035100+0200"),
+        ]:
+            foo = fixtures.compile_string(
+                f"Foo DEFINITIONS ::= BEGIN A ::= {type_name} END", "jer"
+            )
+            to_datetime = ut2dt if type_name == "UTCTime" else gt2dt
+            decoded = to_datetime(full)
+
+            self.assertEqual(to_datetime(short), decoded)
+            self.assertEqual(foo.encode("A", decoded), f'"{full}"'.encode("ascii"))
+            self.assertEqual(foo.decode("A", f'"{short}"'.encode("ascii")), decoded)
+            self.assertEqual(
+                foo.encode("A", foo.decode("A", f'"{short}"'.encode("ascii"))),
+                f'"{full}"'.encode("ascii"),
+            )
+
     def test_any(self):
         """The value of an ANY is that of the type it is (X.697 41), which only
         an ANY DEFINED BY with choices tells.

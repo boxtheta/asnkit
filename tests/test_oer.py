@@ -751,7 +751,9 @@ class OerTest(BaseTest):
                 "A",
                 datetime(2043, 1, 31, 23, 59, 59),
                 b"\x0d\x34\x33\x30\x31\x33\x31\x32\x33\x35\x39\x35\x39\x5a",
-            )
+            ),
+            # The seconds 00 are not written, though the text codecs write them.
+            ("A", datetime(2026, 12, 13, 3, 51), b"\x0b2612130351Z"),
         ]
 
         for type_name, decoded, encoded in datas:
@@ -768,7 +770,9 @@ class OerTest(BaseTest):
                 datetime(2080, 10, 9, 13, 0, 5, 342000),
                 b"\x12\x32\x30\x38\x30\x31\x30\x30\x39\x31\x33\x30\x30\x30\x35"
                 b"\x2e\x33\x34\x32",
-            )
+            ),
+            # The seconds 00 are not written, though the text codecs write them.
+            ("A", datetime(2026, 12, 13, 3, 51), b"\x0c202612130351"),
         ]
 
         for type_name, decoded, encoded in datas:

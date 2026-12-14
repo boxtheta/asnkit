@@ -97,3 +97,69 @@ fn the_z_of_a_restricted_generalized_time_is_kept() {
         assert!(output.contains(expected), "{to}: {output}");
     }
 }
+
+#[test]
+fn the_seconds_of_a_time_are_written_in_the_text_codecs() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    fs::write(
+        folder.join("m.asn"),
+        "M DEFINITIONS IMPLICIT TAGS ::= BEGIN \
+         V ::= CHOICE { t [2] GeneralizedTime, u [3] UTCTime, ... } END",
+    )
+    .unwrap();
+
+    // The seconds are written when they are 00 too.
+    for (input, xer, gser) in [
+        (
+            "{\"t\":\"20261213035100Z\"}",
+            "<V><t>20261213035100Z</t></V>",
+            "t : \"20261213035100Z\"",
+        ),
+        (
+            "{\"u\":\"261213035100Z\"}",
+            "<V><u>261213035100Z</u></V>",
+            "u : \"261213035100Z\"",
+        ),
+    ] {
+        let convert = |to: &str, input: &str| {
+            stdout(run(
+                folder,
+                &["convert", "-t", "V", "--from", "jer", "--to", to, "m.asn"],
+                input.as_bytes(),
+            ))
+        };
+
+        assert_eq!(convert("jer", input).trim(), input);
+        assert!(convert("xer", input).contains(xer), "{input}");
+        assert!(convert("gser", input).contains(gser), "{input}");
+    }
+
+    // The short form is still read, to the same time.
+    let decode = |input: &str| {
+        stdout(run(
+            folder,
+            &[
+                "convert",
+                "-t",
+                "V",
+                "--from",
+                "jer",
+                "--to",
+                "der",
+                "--output-hex",
+                "m.asn",
+            ],
+            input.as_bytes(),
+        ))
+    };
+
+    assert_eq!(
+        decode("{\"t\":\"202612130351Z\"}").trim(),
+        "820f32303236313231333033353130305a"
+    );
+    assert_eq!(
+        decode("{\"t\":\"20261213035100Z\"}").trim(),
+        "820f32303236313231333033353130305a"
+    );
+}

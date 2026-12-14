@@ -1455,10 +1455,14 @@ the microsecond: a decoder rounds a finer one down.
 `hh`, `mm` and `ss` are the hour, the minute and the second, and
 `±hhmm` is the offset, as `+0130` or `-0500`:
 
-| Type | BER, OER, JER and XER | DER, PER and UPER |
+| Type | BER and OER | DER, PER and UPER |
 |---|---|---|
 | `UTCTime` | `YYMMDDhhmm`, then `ss` if the second is not 0, then `Z` if there is no offset and `±hhmm` if there is one. | The time in UTC, as `YYMMDDhhmmssZ`. |
 | `GeneralizedTime` | `YYYYMMDDhhmm`, then `ss` if the second or the microseconds are not 0, then `.` and the microseconds without their trailing zeros if they are not 0, then nothing if there is no offset, `Z` if it is 0 and `±hhmm` else. | The time in UTC, as `YYYYMMDDhhmmss`, then the microseconds as in the other column, then `Z`. A time with no offset is taken as one in UTC. |
+
+JER, XER and GSER write the forms of BER and OER, but always with
+`ss`, when the second is 0 too: `20261213035100Z`, and not
+`202612130351Z`.
 
 A decoder reads a `UTCTime` as `YYMMDDhhmm`, then `ss` or not, then
 `Z` or `±hhmm` (X.680 47.3). It reads a `GeneralizedTime` as

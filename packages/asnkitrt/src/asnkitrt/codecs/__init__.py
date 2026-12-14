@@ -512,15 +512,18 @@ def utc_time_to_datetime(string: str) -> datetime:
         raise Error("Expected a UTC time string, but got '{}'.".format(string))
 
 
-def utc_time_from_datetime(date: datetime) -> str:
+def utc_time_from_datetime(date: datetime, *, with_seconds: bool = False) -> str:
     """Convert given ``datetime.datetime`` object `date` to an ASN.1 UTC
     time string.
+
+    The seconds are left out if they are zero, unless `with_seconds` is
+    ``True``, as the text codecs write them.
 
     """
 
     fmt = "%y%m%d%H%M"
 
-    if date.second > 0:
+    if with_seconds or date.second > 0:
         fmt += "%S"
 
     if date.tzinfo is None:
@@ -577,16 +580,21 @@ def generalized_time_to_datetime(string: str) -> datetime:
         raise Error("Expected a generalized time string, but got '{}'.".format(string))
 
 
-def generalized_time_from_datetime(date: datetime) -> str:
+def generalized_time_from_datetime(
+    date: datetime, *, with_seconds: bool = False
+) -> str:
     """Convert given ``datetime.datetime`` object `date` to an ASN.1
     generalized time string.
+
+    The seconds are left out if they and the fraction are zero, unless
+    `with_seconds` is ``True``, as the text codecs write them.
 
     """
 
     # A fraction after the minute would be one of a minute (X.680 46.3).
     if date.microsecond > 0:
         string = date.strftime("%Y%m%d%H%M%S.%f").rstrip("0")
-    elif date.second > 0:
+    elif with_seconds or date.second > 0:
         string = date.strftime("%Y%m%d%H%M%S")
     else:
         string = date.strftime("%Y%m%d%H%M")
