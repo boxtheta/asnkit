@@ -19,13 +19,12 @@ from . import (
     check_local_time,
     NamedNumbersMixin,
     BaseType,
-    bmp_string_decode,
     bmp_string_encode,
     DecodeError,
     EncodeError,
     ErrorWithLocation,
     Item,
-    OutOfDataError,
+    OutOfDataError as _OutOfDataError,
     compiler,
     format_bytes,
     format_or,
@@ -34,6 +33,7 @@ from . import (
     utc_time_from_datetime,
     utc_time_to_datetime,
     reports_decode_errors,
+    string_text,
 )
 from .ber import (
     Class,
@@ -56,6 +56,16 @@ from .compiler import (
     same_members,
     same_real,
 )
+
+
+class OutOfDataError(_OutOfDataError):
+    """Data that ends before what is read, of which the offset is in
+    bytes, as all those of OER are.
+
+    """
+
+    def get_offset_message(self):
+        return " (At offset: {})".format(self.offset)
 
 
 def encode_tag(number, flags):
@@ -240,7 +250,7 @@ class Decoder(object):
         if count > self.budget:
             raise DecodeError(
                 "Too many items for the size of the data.",
-                offset=self.number_of_read_bits(),
+                offset=self.offset(),
             )
 
         self.budget -= count
@@ -252,15 +262,23 @@ class Decoder(object):
     def number_of_read_bits(self):
         return self.total_number_of_bits - self.number_of_bits
 
+    def offset(self):
+        """Where the decoder is, as the offset of an error: in bytes, as
+        OER is of bytes, of the byte the bit it is at is in.
+
+        """
+
+        return self.number_of_read_bits() >> 3
+
     def skip_bits(self, number_of_bits):
         if number_of_bits > self.number_of_bits:
-            raise OutOfDataError(self.number_of_read_bits())
+            raise OutOfDataError(self.offset())
 
         self.number_of_bits -= number_of_bits
 
     def peek_bit(self):
         if self.number_of_bits == 0:
-            raise OutOfDataError(self.number_of_read_bits())
+            raise OutOfDataError(self.offset())
 
         position = self.number_of_read_bits()
 
@@ -288,7 +306,7 @@ class Decoder(object):
         # All but always whole bytes at one.
         if position & 7 == 0 and number_of_bits & 7 == 0 and number_of_bits >= 0:
             if number_of_bits > self.number_of_bits:
-                raise OutOfDataError(position)
+                raise OutOfDataError(position >> 3)
 
             self.number_of_bits -= number_of_bits
             position >>= 3
@@ -311,10 +329,10 @@ class Decoder(object):
         position = self.number_of_read_bits()
 
         if number_of_bits > self.number_of_bits:
-            raise OutOfDataError(position)
+            raise OutOfDataError(position >> 3)
 
         if number_of_bits < 0:
-            raise DecodeError("Expected a number of bits.", offset=position)
+            raise DecodeError("Expected a number of bits.", offset=position >> 3)
 
         self.number_of_bits -= number_of_bits
 
@@ -335,7 +353,7 @@ class Decoder(object):
             if length == 0:
                 raise DecodeError(
                     "Expected a length of a byte or more.",
-                    offset=self.number_of_read_bits(),
+                    offset=self.offset(),
                 )
 
             value = self.read_non_negative_binary_integer(8 * length)
@@ -349,7 +367,7 @@ class Decoder(object):
         if number_of_bytes == 0:
             raise DecodeError(
                 "Expected an INTEGER of a byte or more.",
-                offset=self.number_of_read_bits(),
+                offset=self.offset(),
             )
 
         number_of_bits = 8 * number_of_bytes
@@ -387,13 +405,11 @@ class Decoder(object):
             if tag[1] == 0x80 or number < 63:
                 raise DecodeError(
                     "Expected the tag number in as few bytes as possible.",
-                    offset=self.number_of_read_bits(),
+                    offset=self.offset(),
                 )
 
             if number >> 64:
-                raise DecodeError(
-                    "A tag number is too large.", offset=self.number_of_read_bits()
-                )
+                raise DecodeError("A tag number is too large.", offset=self.offset())
 
         return bytes(tag)
 
@@ -450,9 +466,6 @@ class StringType(Type):
     def encode_text(self, data):
         return data.encode(self.ENCODING)
 
-    def decode_text(self, encoded):
-        return encoded.decode(self.ENCODING)
-
     def encode(self, data, encoder):
         encoded = self.encode_text(data)
 
@@ -473,7 +486,11 @@ class StringType(Type):
         else:
             number_of_bytes = self.WIDTH * self.number_of_characters
 
-        return self.decode_text(decoder.read_bytes(number_of_bytes))
+        encoded = decoder.read_bytes(number_of_bytes)
+
+        # What is not of the string is found where its octets end, as the
+        # runtime for Rust has it.
+        return string_text(self.ENCODING, encoded, decoder.offset())
 
 
 class KnownMultiplierStringType(StringType):
@@ -640,7 +657,7 @@ class MembersType(Type):
         if length < 1 or unused_bits > 7 or (length == 1 and unused_bits):
             raise DecodeError(
                 "Expected at most 7 unused bits of the presence bits of the additions.",
-                offset=decoder.number_of_read_bits(),
+                offset=decoder.offset(),
             )
 
         num_additions = ((length - 1) * 8) - unused_bits
@@ -1335,9 +1352,6 @@ class BMPString(KnownMultiplierStringType):
     def encode_text(self, data):
         return bmp_string_encode(data)
 
-    def decode_text(self, encoded):
-        return bmp_string_decode(encoded)
-
 
 class GraphicString(StringType):
     TAG = Tag.GENERAL_STRING
@@ -1587,11 +1601,9 @@ class AnyDefinedBy(Type):
         choice = self.choice(values)
 
         if choice is None:
-            raise DecodeError(
-                self.bad_choice(values), offset=decoder.number_of_read_bits()
-            )
+            raise DecodeError(self.bad_choice(values), offset=decoder.offset())
 
-        offset = decoder.number_of_read_bits()
+        offset = decoder.offset()
         data = decode_open_type(decoder)
         inner = Decoder(bytearray(data))
         inner.budget = decoder.budget
@@ -1696,7 +1708,7 @@ class CompiledType(compiler.CompiledType):
 
 
 def data_too_deep(decoder, *_args):
-    return DecodeError(depth.DATA_TOO_DEEP, offset=decoder.number_of_read_bits())
+    return DecodeError(depth.DATA_TOO_DEEP, offset=decoder.offset())
 
 
 def value_too_deep(*_args):

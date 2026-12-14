@@ -16,12 +16,14 @@ from . import (
     Item,
     NamedNumbersMixin,
     ber,
+    bmp_string_encode,
     generalized_time_to_datetime,
     restricted_generalized_time_from_datetime,
     restricted_generalized_time_to_datetime,
     restricted_utc_time_from_datetime,
     restricted_utc_time_to_datetime,
     utc_time_to_datetime,
+    string_text,
 )
 
 # These imports are not used in this module but referenced externally
@@ -346,7 +348,8 @@ class StringType(ConstructedMixin, StandardEncodeMixin, Type):
 
     def decode_content(self, data, offset, length):
         end_offset = offset + length
-        return data[offset:end_offset].decode(self.ENCODING), end_offset
+
+        return string_text(self.ENCODING, data[offset:end_offset], offset), end_offset
 
 
 class ArrayType(StandardEncodeMixin, Type):
@@ -634,6 +637,9 @@ class GeneralString(StringType):
 class BMPString(StringType):
     TAG = Tag.BMP_STRING
     ENCODING = "utf-16-be"
+
+    def encode_content(self, data, values=None):
+        return bmp_string_encode(data)
 
 
 class UniversalString(StringType):

@@ -1,0 +1,366 @@
+{
+ "comment": [
+  "Octets given to the decoders of BER, DER, OER, PER and UPER as types of",
+  "tests/files/string_decoding.asn, compiled to tests/files/string_decoding.asni: the",
+  "strings of 'decodes', which are their characters, and those of 'errors', which are not,",
+  "worked out by hand of X.680, X.690, X.691 and X.696, as 'why' tells. 'encoded' is",
+  "hexadecimal, and values are written as in tests/vectors (tests/vectors/values.py). An",
+  "error has the 'location' of the string, with the index of an item in [], the 'message'",
+  "the runtimes give, and the 'offset' where they find it, as the runtime for Rust, the one",
+  "of reference, has it: in bytes for BER, DER and OER and in bits for PER and UPER; in BER",
+  "and DER the first byte of the contents of the string, and in OER, PER and UPER where its",
+  "octets end, or after the character that is wrong of a string of a known multiplier in",
+  "PER and UPER. Licensed under the Apache License 2.0, see LICENSE-COMPILER."
+ ],
+ "decodes": [
+  {
+   "codec": "ber",
+   "type": "GEN",
+   "encoded": "3007800101810261e9",
+   "value": {
+    "id": 1,
+    "s": "a\u00e9"
+   },
+   "why": "Any octets are a GeneralString, which the runtimes read as Latin-1: E9 is \u00e9."
+  },
+  {
+   "codec": "oer",
+   "type": "TEL",
+   "encoded": "01010261e9",
+   "value": {
+    "id": 1,
+    "s": "a\u00e9"
+   },
+   "why": "Any octets are a TeletexString, which the runtimes read as Latin-1: E9 is \u00e9."
+  },
+  {
+   "codec": "der",
+   "type": "BMP",
+   "encoded": "30078001018102fffd",
+   "value": {
+    "id": 1,
+    "s": "\ufffd"
+   },
+   "why": "FFFD is a character of the BMP, of two octets in a BMPString (X.690 8.23.8)."
+  },
+  {
+   "codec": "ber",
+   "type": "UNI",
+   "encoded": "300980010181040010ffff",
+   "value": {
+    "id": 1,
+    "s": "\udbff\udfff"
+   },
+   "why": "0010FFFF is the last character of ISO/IEC 10646, of four octets in a UniversalString."
+  },
+  {
+   "codec": "uper",
+   "type": "BMP2",
+   "encoded": "01010061fffd",
+   "value": {
+    "id": 1,
+    "s": "a\ufffd"
+   },
+   "why": "Two characters of 16 bits, and no length, as the size is fixed."
+  }
+ ],
+ "errors": [
+  {
+   "codec": "ber",
+   "type": "U8",
+   "encoded": "3007800101810261ff",
+   "location": "U8.s",
+   "message": "The string is not UTF-8.",
+   "offset": 7,
+   "why": "FF is never in UTF-8 (RFC 3629 3). The contents of s, [1] IMPLICIT, begin at byte 7: 30 and the length of the SEQUENCE, then id, 80 01 01, then 81 and the length of s."
+  },
+  {
+   "codec": "der",
+   "type": "U8",
+   "encoded": "3007800101810261ff",
+   "location": "U8.s",
+   "message": "The string is not UTF-8.",
+   "offset": 7,
+   "why": "FF is never in UTF-8 (RFC 3629 3). The contents of s, [1] IMPLICIT, begin at byte 7: 30 and the length of the SEQUENCE, then id, 80 01 01, then 81 and the length of s."
+  },
+  {
+   "codec": "ber",
+   "type": "U8",
+   "encoded": "30068001018101c3",
+   "location": "U8.s",
+   "message": "The string is not UTF-8.",
+   "offset": 7,
+   "why": "C3 begins a character of two octets, and the contents end after it. The contents of s, [1] IMPLICIT, begin at byte 7: 30 and the length of the SEQUENCE, then id, 80 01 01, then 81 and the length of s."
+  },
+  {
+   "codec": "ber",
+   "type": "U8",
+   "encoded": "30088001018103eda080",
+   "location": "U8.s",
+   "message": "The string is not UTF-8.",
+   "offset": 7,
+   "why": "ED A0 80 would be U+D800, a surrogate, which UTF-8 does not have (RFC 3629 3). The contents of s, [1] IMPLICIT, begin at byte 7: 30 and the length of the SEQUENCE, then id, 80 01 01, then 81 and the length of s."
+  },
+  {
+   "codec": "ber",
+   "type": "U8",
+   "encoded": "30078001018102c080",
+   "location": "U8.s",
+   "message": "The string is not UTF-8.",
+   "offset": 7,
+   "why": "C0 80 would be U+0000 in two octets, and UTF-8 has the shortest form only (RFC 3629 3). The contents of s, [1] IMPLICIT, begin at byte 7: 30 and the length of the SEQUENCE, then id, 80 01 01, then 81 and the length of s."
+  },
+  {
+   "codec": "ber",
+   "type": "U8",
+   "encoded": "300b800101a1060401610401ff",
+   "location": "U8.s",
+   "message": "The string is not UTF-8.",
+   "offset": 7,
+   "why": "In parts, the OCTET STRINGs 'a' and FF, which are the string once put together, and the contents of s, A1 06, begin at byte 7 too."
+  },
+  {
+   "codec": "ber",
+   "type": "U8L",
+   "encoded": "30060c01610c01ff",
+   "location": "U8L[1]",
+   "message": "The string is not UTF-8.",
+   "offset": 7,
+   "why": "The second item, 0C 01 FF, of which the contents begin at byte 7."
+  },
+  {
+   "codec": "ber",
+   "type": "IA5",
+   "encoded": "300780010181023180",
+   "location": "IA5.s",
+   "message": "The string is not ASCII.",
+   "offset": 7,
+   "why": "80 is not a character of IA5String, which has those of ISO 646 only (X.680 41). The contents of s, [1] IMPLICIT, begin at byte 7: 30 and the length of the SEQUENCE, then id, 80 01 01, then 81 and the length of s."
+  },
+  {
+   "codec": "der",
+   "type": "VI",
+   "encoded": "300780010181023180",
+   "location": "VI.s",
+   "message": "The string is not ASCII.",
+   "offset": 7,
+   "why": "80 is not a character of VisibleString, which has those of ISO 646 only (X.680 41). The contents of s, [1] IMPLICIT, begin at byte 7: 30 and the length of the SEQUENCE, then id, 80 01 01, then 81 and the length of s."
+  },
+  {
+   "codec": "ber",
+   "type": "BMP",
+   "encoded": "30088001018103006100",
+   "location": "BMP.s",
+   "message": "The string is not a BMPString.",
+   "offset": 7,
+   "why": "Three octets, and a BMPString has two a character (X.690 8.23.8). The contents of s, [1] IMPLICIT, begin at byte 7: 30 and the length of the SEQUENCE, then id, 80 01 01, then 81 and the length of s."
+  },
+  {
+   "codec": "ber",
+   "type": "BMP",
+   "encoded": "30078001018102d800",
+   "location": "BMP.s",
+   "message": "The string is not a BMPString.",
+   "offset": 7,
+   "why": "D800 is half of a surrogate pair, which is not a character (X.680 41). The contents of s, [1] IMPLICIT, begin at byte 7: 30 and the length of the SEQUENCE, then id, 80 01 01, then 81 and the length of s."
+  },
+  {
+   "codec": "der",
+   "type": "BMP",
+   "encoded": "30098001018104d83dde00",
+   "location": "BMP.s",
+   "message": "The string is not a BMPString.",
+   "offset": 7,
+   "why": "D83D DE00 is U+1F600 in UTF-16, but two halves of a surrogate pair in a BMPString, of the characters of the BMP only (X.680 41, X.690 8.23.8). The contents of s, [1] IMPLICIT, begin at byte 7: 30 and the length of the SEQUENCE, then id, 80 01 01, then 81 and the length of s."
+  },
+  {
+   "codec": "ber",
+   "type": "UNI",
+   "encoded": "30088001018103000000",
+   "location": "UNI.s",
+   "message": "The string is not UTF-32.",
+   "offset": 7,
+   "why": "Three octets, and a UniversalString has four a character. The contents of s, [1] IMPLICIT, begin at byte 7: 30 and the length of the SEQUENCE, then id, 80 01 01, then 81 and the length of s."
+  },
+  {
+   "codec": "der",
+   "type": "UNI",
+   "encoded": "300980010181040000d800",
+   "location": "UNI.s",
+   "message": "The string is not UTF-32.",
+   "offset": 7,
+   "why": "0000D800 is half of a surrogate pair, which is not a character (X.680 41). The contents of s, [1] IMPLICIT, begin at byte 7: 30 and the length of the SEQUENCE, then id, 80 01 01, then 81 and the length of s."
+  },
+  {
+   "codec": "ber",
+   "type": "UNI",
+   "encoded": "3009800101810400110000",
+   "location": "UNI.s",
+   "message": "The string is not UTF-32.",
+   "offset": 7,
+   "why": "00110000 is after 0010FFFF, the last character of ISO/IEC 10646. The contents of s, [1] IMPLICIT, begin at byte 7: 30 and the length of the SEQUENCE, then id, 80 01 01, then 81 and the length of s."
+  },
+  {
+   "codec": "oer",
+   "type": "U8",
+   "encoded": "01010261ff",
+   "location": "U8.s",
+   "message": "The string is not UTF-8.",
+   "offset": 5,
+   "why": "FF is never in UTF-8 (RFC 3629 3). id is a length and its octet, 01 01, and s a length and its octets (X.696 10.4 e, 27.3), of which the decoders tell where they end."
+  },
+  {
+   "codec": "oer",
+   "type": "U8L",
+   "encoded": "0102016101ff",
+   "location": "U8L[1]",
+   "message": "The string is not UTF-8.",
+   "offset": 6,
+   "why": "The quantity, 01 02, then each item a length and its octets (X.696 27.3): the second, 01 FF, ends at byte 6, bit 48."
+  },
+  {
+   "codec": "oer",
+   "type": "PR",
+   "encoded": "0101023180",
+   "location": "PR.s",
+   "message": "The string is not ASCII.",
+   "offset": 5,
+   "why": "80 is not a character of PrintableString, which has those of ISO 646 only (X.680 41). id is a length and its octet, 01 01, and s a length and its octets (X.696 10.4 e, 27.3), of which the decoders tell where they end."
+  },
+  {
+   "codec": "oer",
+   "type": "BMP",
+   "encoded": "010103006100",
+   "location": "BMP.s",
+   "message": "The string is not a BMPString.",
+   "offset": 6,
+   "why": "Three octets, and a BMPString has two a character (X.696 27.4). id is a length and its octet, 01 01, and s a length and its octets (X.696 10.4 e, 27.3), of which the decoders tell where they end."
+  },
+  {
+   "codec": "oer",
+   "type": "BMP2",
+   "encoded": "01010061d800",
+   "location": "BMP2.s",
+   "message": "The string is not a BMPString.",
+   "offset": 6,
+   "why": "D800 is half of a surrogate pair, which is not a character (X.680 41). Of a fixed size, s has no length (X.696 27.2), and its octets end at byte 6, bit 48."
+  },
+  {
+   "codec": "oer",
+   "type": "UNI",
+   "encoded": "01010400110000",
+   "location": "UNI.s",
+   "message": "The string is not UTF-32.",
+   "offset": 7,
+   "why": "00110000 is after 0010FFFF, the last character of ISO/IEC 10646. id is a length and its octet, 01 01, and s a length and its octets (X.696 10.4 e, 27.3), of which the decoders tell where they end."
+  },
+  {
+   "codec": "per",
+   "type": "U8",
+   "encoded": "01010261ff",
+   "location": "U8.s",
+   "message": "The string is not UTF-8.",
+   "offset": 40,
+   "why": "FF is never in UTF-8 (RFC 3629 3). id is a length and its octet, 01 01 (X.691 13.2.4), and s a length and its octets, octet-aligned in the ALIGNED variant, of which the decoders tell the bit after."
+  },
+  {
+   "codec": "per",
+   "type": "U8L",
+   "encoded": "02016101ff",
+   "location": "U8L[1]",
+   "message": "The string is not UTF-8.",
+   "offset": 40,
+   "why": "The number of items, 02, then each a length and its octets (X.691 20.6): the second, 01 FF, ends at bit 40."
+  },
+  {
+   "codec": "uper",
+   "type": "U8",
+   "encoded": "01010261ff",
+   "location": "U8.s",
+   "message": "The string is not UTF-8.",
+   "offset": 40,
+   "why": "FF is never in UTF-8 (RFC 3629 3). id is a length and its octet, 01 01 (X.691 13.2.4), and s a length and its octets, octet-aligned in the ALIGNED variant, of which the decoders tell the bit after."
+  },
+  {
+   "codec": "uper",
+   "type": "U8L",
+   "encoded": "02016101ff",
+   "location": "U8L[1]",
+   "message": "The string is not UTF-8.",
+   "offset": 40,
+   "why": "The number of items, 02, then each a length and its octets (X.691 20.6): the second, 01 FF, ends at bit 40."
+  },
+  {
+   "codec": "per",
+   "type": "IA5",
+   "encoded": "0101023180",
+   "location": "IA5.s",
+   "message": "Expected a value in the permitted alphabet.",
+   "offset": 40,
+   "why": "80 is not a character of IA5String, of 8 bits in the ALIGNED variant (X.691 30.5.2). id is a length and its octet, 01 01 (X.691 13.2.4), and s a length and its characters (X.691 30.5.7), of which the decoders tell the bit after the one that is wrong."
+  },
+  {
+   "codec": "uper",
+   "type": "PR",
+   "encoded": "0101026300",
+   "location": "PR.s",
+   "message": "Expected a value in the permitted alphabet.",
+   "offset": 38,
+   "why": "'1' then '@', 0110001 1000000 in 7 bits a character (X.691 30.5.2), and '@' is not a character of PrintableString (X.680 41). id is a length and its octet, 01 01 (X.691 13.2.4), and s a length and its characters (X.691 30.5.7), of which the decoders tell the bit after the one that is wrong."
+  },
+  {
+   "codec": "per",
+   "type": "NU",
+   "encoded": "0101021f",
+   "location": "NU.s",
+   "message": "Expected a value in the permitted alphabet.",
+   "offset": 32,
+   "why": "'0' then 15, of 4 bits a character, each its index among ' ' and the digits (X.691 30.5.4), of which there are 11. id is a length and its octet, 01 01 (X.691 13.2.4), and s a length and its characters (X.691 30.5.7), of which the decoders tell the bit after the one that is wrong."
+  },
+  {
+   "codec": "uper",
+   "type": "NU",
+   "encoded": "0101021f",
+   "location": "NU.s",
+   "message": "Expected a value in the permitted alphabet.",
+   "offset": 32,
+   "why": "'0' then 15, of 4 bits a character, each its index among ' ' and the digits (X.691 30.5.4), of which there are 11. id is a length and its octet, 01 01 (X.691 13.2.4), and s a length and its characters (X.691 30.5.7), of which the decoders tell the bit after the one that is wrong."
+  },
+  {
+   "codec": "per",
+   "type": "BMP",
+   "encoded": "0101020061d800",
+   "location": "BMP.s",
+   "message": "Expected a value in the permitted alphabet.",
+   "offset": 56,
+   "why": "D800, half of a surrogate pair, is not of the characters of a BMPString (X.680 41). id is a length and its octet, 01 01 (X.691 13.2.4), and s a length and its characters (X.691 30.5.7), of which the decoders tell the bit after the one that is wrong."
+  },
+  {
+   "codec": "uper",
+   "type": "BMP2",
+   "encoded": "01010061d800",
+   "location": "BMP2.s",
+   "message": "Expected a value in the permitted alphabet.",
+   "offset": 48,
+   "why": "D800, half of a surrogate pair, is not of the characters of a BMPString (X.680 41). Of a fixed size, s has no length, and it ends at bit 48."
+  },
+  {
+   "codec": "per",
+   "type": "UNI",
+   "encoded": "0101010000d800",
+   "location": "UNI.s",
+   "message": "Bad character.",
+   "offset": 56,
+   "why": "0000D800 is of 32 bits, as all the values of a UniversalString in PER are (X.691 30.5.2), but half of a surrogate pair, which is not a character (X.680 41). id is a length and its octet, 01 01 (X.691 13.2.4), and s a length and its characters (X.691 30.5.7), of which the decoders tell the bit after the one that is wrong."
+  },
+  {
+   "codec": "uper",
+   "type": "UNI",
+   "encoded": "01010100110000",
+   "location": "UNI.s",
+   "message": "Bad character.",
+   "offset": 56,
+   "why": "00110000 is of 32 bits, as all the values of a UniversalString in PER are (X.691 30.5.2), but after 0010FFFF, the last character of ISO/IEC 10646. id is a length and its octet, 01 01 (X.691 13.2.4), and s a length and its characters (X.691 30.5.7), of which the decoders tell the bit after the one that is wrong."
+  }
+ ]
+}

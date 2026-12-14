@@ -654,6 +654,106 @@ class CheckConstraintsTest(BaseTest):
 
         self.assert_encode_decode_bad(foo, datas)
 
+    def test_a_value_of_another_type_is_not_checked(self):
+        # The type checker and the codec tell what is wrong with it, as the
+        # runtimes for Rust and the JVM have it.
+        foo = fixtures.compile_string(
+            "Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN "
+            "Q ::= SEQUENCE { id INTEGER (0..10), question IA5String (SIZE (1..10)) "
+            '(FROM ("a".."z")) } '
+            "S ::= SEQUENCE { s UTF8String (SIZE (1..2)) } "
+            "O ::= SEQUENCE { o OCTET STRING (SIZE (1..2)) } "
+            "B ::= SEQUENCE { b BIT STRING (SIZE (1..2)) } "
+            "L ::= SEQUENCE (SIZE (1..2)) OF INTEGER (0..10) "
+            "C ::= CHOICE { a INTEGER (0..10), b IA5String (SIZE (1..2)) } "
+            "N ::= SEQUENCE { inner Q } "
+            "W ::= SEQUENCE (WITH COMPONENT (1..2)) OF INTEGER "
+            "OI ::= SEQUENCE { o OBJECT IDENTIFIER } "
+            "END",
+            "ber",
+        )
+
+        for type_name, value in [
+            ("Q", {"id": 1, "question": 5}),
+            ("Q", {"id": 1, "question": b"ab"}),
+            ("Q", {"id": 1, "question": None}),
+            ("Q", {"id": 1, "question": ["a"]}),
+            ("Q", 5),
+            ("Q", None),
+            ("Q", [1]),
+            ("S", {"s": 5}),
+            ("O", {"o": 5}),
+            ("O", {"o": "ab"}),
+            ("O", {"o": None}),
+            ("B", {"b": 5}),
+            ("B", {"b": b"\x00"}),
+            ("B", {"b": (b"\x00",)}),
+            ("B", {"b": (b"\x00", "8")}),
+            ("L", 5),
+            ("L", "ab"),
+            ("L", {"a": 1}),
+            ("L", None),
+            ("C", 5),
+            ("C", ("a",)),
+            ("C", ("b", 5)),
+            ("N", {"inner": 5}),
+            ("N", {"inner": {"id": 1, "question": 5}}),
+            ("W", 5),
+            ("OI", {"o": 5}),
+        ]:
+            with self.subTest(type_name=type_name, value=value):
+                foo.types[type_name].check_constraints(value)
+
+        # A list of two is checked as the tuple, as the codecs encode it.
+        for type_name, value, message in [
+            ("C", ["a", 99], "C.a: Expected an integer between 0 and 10, but got 99."),
+            (
+                "B",
+                {"b": [b"\xff", 8]},
+                "B.b: Expected between 1 and 2 bits, but got 8.",
+            ),
+        ]:
+            with self.subTest(type_name=type_name, value=value):
+                with self.assertRaises(fixtures.ConstraintsError) as cm:
+                    foo.types[type_name].check_constraints(value)
+
+                self.assertEqual(str(cm.exception), message)
+
+        # An INTEGER is the exception, as in the other runtimes.
+        for type_name, value, message in [
+            (
+                "Q",
+                {"id": None},
+                "Q.id: Expected data of type int or str, but got None.",
+            ),
+            ("Q", {"id": 1.5}, "Q.id: Expected data of type int or str, but got 1.5."),
+            (
+                "Q",
+                {"id": b"x"},
+                "Q.id: Expected data of type int or str, but got b'x'.",
+            ),
+            (
+                "Q",
+                {"id": "x"},
+                "Q.id: Expected an integer or a named number, but got 'x'.",
+            ),
+            ("L", [None], "L[0]: Expected data of type int or str, but got None."),
+            ("C", ("a", None), "C.a: Expected data of type int or str, but got None."),
+        ]:
+            with self.subTest(type_name=type_name, value=value):
+                with self.assertRaises(fixtures.EncodeError) as cm:
+                    foo.types[type_name].check_constraints(value)
+
+                self.assertEqual(str(cm.exception), message)
+
+                # As encode() says it, without the type checker.
+                with self.assertRaises(fixtures.EncodeError) as cm:
+                    foo.encode(
+                        type_name, value, check_types=False, check_constraints=True
+                    )
+
+                self.assertEqual(str(cm.exception), message)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -127,7 +127,7 @@ class DepthTest(unittest.TestCase):
 
     def test_data_too_deep_is_not_decoded(self):
         """What is 129 levels below the type is refused where it begins, in
-        bytes of BER, DER and XER and in bits of OER, PER and UPER. JER
+        bytes of BER, DER, OER and XER and in bits of PER and UPER. JER
         has an object for each CHOICE, and the JSON is too deep first.
 
         """
@@ -135,7 +135,7 @@ class DepthTest(unittest.TestCase):
         offsets = {
             "ber": 130,
             "der": 130,
-            "oer": 1544,
+            "oer": 193,
             "per": 1026,
             "uper": 642,
             "xer": 459,
@@ -167,7 +167,7 @@ class DepthTest(unittest.TestCase):
 
         """
 
-        offsets = {"ber": 605, "der": 605, "oer": 3616, "per": 1706, "uper": 1450}
+        offsets = {"ber": 605, "der": 605, "oer": 452, "per": 1706, "uper": 1450}
 
         for codec, offset in offsets.items():
             with self.subTest(codec=codec):

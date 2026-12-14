@@ -136,7 +136,7 @@ class DepthValuesTest(unittest.TestCase):
         datas = {
             "ber": (b"\xa2\x80" * FAR + b"\x00\x00" * FAR, LOCATION, 128),
             "der": (b"\xa2\x02" * FAR, LOCATION, 128),
-            "oer": (b"\x82\x01\x01" * FAR + b"\x82\x01\x00", LOCATION, 1544),
+            "oer": (b"\x82\x01\x01" * FAR + b"\x82\x01\x00", LOCATION, 193),
             "per": (b"\x80\x01" * FAR + b"\x80\x00", LOCATION, 1026),
             "uper": (b"\x80\x60\x18\x06\x01" * (FAR // 4), LOCATION, 642),
             "jer": (

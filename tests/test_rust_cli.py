@@ -10,6 +10,7 @@ Give the path of the binary in ASNKIT_RUST_BINARY, as built with
 
 """
 
+import json
 import os
 import stat
 import subprocess
@@ -441,6 +442,49 @@ class RustConvertTest(unittest.TestCase):
             [BINARY or "", "compile", "--to", "der", self.asn], capture_output=True
         )
         self.assertIn(b"are for convert", result.stderr)
+
+
+@unittest.skipIf(BINARY is None, "ASNKIT_RUST_BINARY is not set.")
+class RustStringDecodingTest(unittest.TestCase):
+    """What ``asnkitcc convert`` says of a string that is not its
+    characters is what tests/files/string_decoding.json says, and what
+    the runtime for Python says, with the offset in bits for PER and
+    UPER and in bytes for the other codecs.
+
+    """
+
+    def test_errors(self) -> None:
+        assert BINARY is not None
+        files = os.path.join(os.path.dirname(__file__), "files")
+
+        with open(os.path.join(files, "string_decoding.json"), "rb") as fin:
+            cases = json.load(fin)["errors"]
+
+        for case in cases:
+            with self.subTest(case=case):
+                result = subprocess.run(
+                    [
+                        BINARY,
+                        "convert",
+                        "-t",
+                        case["type"],
+                        "--from",
+                        case["codec"],
+                        "--input-hex",
+                        "--to",
+                        "jer",
+                        os.path.join(files, "string_decoding.asni"),
+                    ],
+                    input=case["encoded"].encode(),
+                    capture_output=True,
+                )
+                unit = "bit" if case["codec"] in ["per", "uper"] else "byte"
+                self.assertEqual(
+                    result.stderr.decode().strip(),
+                    "error: decoding: {}: {} (at {} {})".format(
+                        case["location"], case["message"], unit, case["offset"]
+                    ),
+                )
 
 
 if __name__ == "__main__":

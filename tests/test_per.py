@@ -1204,7 +1204,7 @@ class PerTest(BaseTest):
 
         self.assertEqual(
             str(cm.exception),
-            "A: Expected a value in the permitted alphabet, but got 55296.",
+            "A: Expected a value in the permitted alphabet. (At offset: 24)",
         )
 
     def test_graphic_string(self):

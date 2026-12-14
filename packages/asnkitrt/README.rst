@@ -35,7 +35,10 @@ data the error is, in bits for PER and UPER and in bytes for the other
 codecs; for JER and XER, in bytes of the UTF-8 of the text, as the
 other runtimes have it, and ``str()`` of the error does not tell it.
 What is not JSON or not XML is told in the words of the other runtimes
-too, as ``The XML ends before the document element is closed.``
+too, as ``The XML ends before the document element is closed.``, and so
+are octets that are not the characters of a string in BER, DER, OER,
+PER and UPER, as ``Question.question: The string is not UTF-8.``, at
+the offset the other runtimes give.
 
 Known limits:
 

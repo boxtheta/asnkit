@@ -93,6 +93,14 @@ read is an `OSError`. A value or data beyond a limit of a codec, as a
 `SEQUENCE` of more than 127 extension additions in PER, is an
 `EncodeError` or a `DecodeError`.
 
+Octets that are not the characters of a string in BER, DER, OER, PER
+and UPER, as a `UTF8String` that is not UTF-8, are a `DecodeError` in
+the words of the runtimes for Rust and the JVM, as `Question.question:
+The string is not UTF-8.`, at the offset they give: the first byte of
+the contents in BER and DER, and where the octets of the string end in
+OER, PER and UPER, or after the character that is wrong of a string of
+a known multiplier in PER and UPER.
+
 ## What the constraints check
 
 With `check_constraints`, a value is checked against the constraints a
@@ -113,6 +121,13 @@ value outside it is encoded as an extension where the codec has one.
 An inner type constraint with an extension marker is not visible to
 PER and OER (X.691 10.3.15, X.696 8.2.2 g), and nothing of it is
 checked.
+
+A value of another Python type than that of its type, as an `int` for
+an `IA5String`, is not checked, as in the other runtimes: the type
+checker, or else the codec, tells what is wrong with it. An `INTEGER`
+is the exception: a value that is neither an `int` nor the name of one
+of its named numbers is an `EncodeError`, as `Question.id: Expected
+data of type int or str, but got None.`
 
 ## Advanced usage
 
