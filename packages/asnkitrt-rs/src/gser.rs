@@ -301,7 +301,7 @@ impl Encoder<'_> {
             }
             Kind::Utc => match value {
                 Value::DateTime(value) => {
-                    Self::write_string(out, &time::utc_time_to_string(value, false));
+                    Self::write_string(out, &time::utc_time_to_string_with_seconds(value));
 
                     Ok(())
                 }
@@ -309,7 +309,7 @@ impl Encoder<'_> {
             },
             Kind::Generalized => match value {
                 Value::DateTime(value) => {
-                    Self::write_string(out, &time::generalized_time_to_string(value, false));
+                    Self::write_string(out, &time::generalized_time_to_string_with_seconds(value));
 
                     Ok(())
                 }

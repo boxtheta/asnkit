@@ -353,7 +353,7 @@ class UTCTime(Type):
         super(UTCTime, self).__init__(name, "UTCTime")
 
     def encode(self, data, _separator, _indent):
-        return '"{}"'.format(utc_time_from_datetime(data))
+        return '"{}"'.format(utc_time_from_datetime(data, with_seconds=True))
 
 
 class GeneralizedTime(Type):
@@ -361,7 +361,7 @@ class GeneralizedTime(Type):
         super(GeneralizedTime, self).__init__(name, "GeneralizedTime")
 
     def encode(self, data, _separator, _indent):
-        return '"{}"'.format(generalized_time_from_datetime(data))
+        return '"{}"'.format(generalized_time_from_datetime(data, with_seconds=True))
 
 
 class Date(Type):

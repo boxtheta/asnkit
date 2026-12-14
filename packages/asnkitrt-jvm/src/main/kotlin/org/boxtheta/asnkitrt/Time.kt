@@ -155,10 +155,11 @@ internal fun toUtc(value: Value.DateTime): Value.DateTime {
 /** As `%y` is read: 69 to 99 are 1969 to 1999. */
 private fun twoDigitYear(year: Int): Int = if (year >= 69) 1900 + year else 2000 + year
 
-/** A UTCTime string. `restricted` is the form DER has. */
+/** A UTCTime string. `restricted` is the form DER has, and `seconds` writes the seconds when they are 0. */
 internal fun utcTimeToString(
     value: Value.DateTime,
     restricted: Boolean,
+    seconds: Boolean = false,
 ): String {
     val out = StringBuilder()
 
@@ -180,7 +181,7 @@ internal fun utcTimeToString(
 
     out.pad(time.year % 100, 2).pad(time.monthValue, 2).pad(time.dayOfMonth, 2).pad(time.hour, 2).pad(time.minute, 2)
 
-    if (time.second > 0) out.pad(time.second, 2)
+    if (seconds || time.second > 0) out.pad(time.second, 2)
 
     val offset = value.offsetMinutes
 
@@ -233,10 +234,11 @@ private fun StringBuilder.fraction(microsecond: Int): StringBuilder {
     return append('.').pad(digits, count)
 }
 
-/** A GeneralizedTime string. `restricted` is the form DER has. */
+/** A GeneralizedTime string. `restricted` is the form DER has, and `seconds` writes the seconds when they are 0. */
 internal fun generalizedTimeToString(
     value: Value.DateTime,
     restricted: Boolean,
+    seconds: Boolean = false,
 ): String {
     val out = StringBuilder()
     val microsecond = microsecond(value.dateTime.toLocalTime())
@@ -261,7 +263,7 @@ internal fun generalizedTimeToString(
     out.pad(time.year, 4).pad(time.monthValue, 2).pad(time.dayOfMonth, 2).pad(time.hour, 2).pad(time.minute, 2)
 
     // A fraction after the minute would be one of a minute (X.680 46.3).
-    if (time.second != 0 || microsecond != 0) out.pad(time.second, 2)
+    if (seconds || time.second != 0 || microsecond != 0) out.pad(time.second, 2)
 
     out.fraction(microsecond)
 

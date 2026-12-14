@@ -268,6 +268,21 @@ pub fn utc_time_to_string(value: &DateTime, restricted: bool) -> String {
 
 /// The same, written to `out`, with no allocation.
 pub fn write_utc_time(value: &DateTime, restricted: bool, out: &mut impl Write) {
+    write_utc_time_with(value, restricted, false, out);
+}
+
+/// A UTCTime string in the unrestricted form that always has the seconds,
+/// as the text codecs (JER, XER, GSER) write it.
+pub fn utc_time_to_string_with_seconds(value: &DateTime) -> String {
+    let mut string = String::new();
+
+    write_utc_time_with(value, false, true, &mut string);
+
+    string
+}
+
+/// `seconds` keeps the seconds of the unrestricted form when they are 0.
+fn write_utc_time_with(value: &DateTime, restricted: bool, seconds: bool, out: &mut impl Write) {
     // Writing to a `String` or a `TimeText` does not fail.
     let _ = (|| -> fmt::Result {
         if restricted {
@@ -295,7 +310,7 @@ pub fn write_utc_time(value: &DateTime, restricted: bool, out: &mut impl Write) 
             value.time.minute
         )?;
 
-        if value.time.second > 0 {
+        if seconds || value.time.second > 0 {
             write!(out, "{:02}", value.time.second)?;
         }
 
@@ -357,6 +372,26 @@ pub fn generalized_time_to_string(value: &DateTime, restricted: bool) -> String 
 
 /// The same, written to `out`, with no allocation.
 pub fn write_generalized_time(value: &DateTime, restricted: bool, out: &mut impl Write) {
+    write_generalized_time_with(value, restricted, false, out);
+}
+
+/// A GeneralizedTime string in the unrestricted form that always has the
+/// seconds, as the text codecs (JER, XER, GSER) write it.
+pub fn generalized_time_to_string_with_seconds(value: &DateTime) -> String {
+    let mut string = String::new();
+
+    write_generalized_time_with(value, false, true, &mut string);
+
+    string
+}
+
+/// `seconds` keeps the seconds of the unrestricted form when they are 0.
+fn write_generalized_time_with(
+    value: &DateTime,
+    restricted: bool,
+    seconds: bool,
+    out: &mut impl Write,
+) {
     // The fraction of a second, with no zero digits at its end.
     let fraction = |microsecond: u32, out: &mut dyn Write| -> fmt::Result {
         if microsecond == 0 {
@@ -400,7 +435,7 @@ pub fn write_generalized_time(value: &DateTime, restricted: bool, out: &mut impl
         )?;
 
         // A fraction after the minute would be one of a minute (X.680 46.3).
-        if value.time.second != 0 || value.time.microsecond != 0 {
+        if seconds || value.time.second != 0 || value.time.microsecond != 0 {
             write!(out, "{:02}", value.time.second)?;
         }
 
@@ -1290,6 +1325,77 @@ mod tests {
         );
         assert!(generalized_time_from_string("20180131050047.50Z", true).is_err());
         assert!(generalized_time_from_string("20180131050047", true).is_err());
+    }
+
+    #[test]
+    fn generalized_time_with_seconds() {
+        let zero = naive(2026, 12, 13, 3, 51, 0);
+
+        // The seconds are kept when 0, in the three forms of the offset.
+        assert_eq!(generalized_time_to_string(&zero, false), "202612130351");
+        assert_eq!(
+            generalized_time_to_string_with_seconds(&zero),
+            "20261213035100"
+        );
+
+        let utc = generalized_time_from_string("202612130351Z", false).unwrap();
+
+        assert_eq!(generalized_time_to_string(&utc, false), "202612130351Z");
+        assert_eq!(
+            generalized_time_to_string_with_seconds(&utc),
+            "20261213035100Z"
+        );
+
+        let aware = generalized_time_from_string("202612130351+0130", false).unwrap();
+
+        assert_eq!(
+            generalized_time_to_string_with_seconds(&aware),
+            "20261213035100+0130"
+        );
+
+        // Seconds that are not 0 are written as before.
+        let value = naive(2018, 1, 31, 5, 0, 47);
+
+        assert_eq!(
+            generalized_time_to_string_with_seconds(&value),
+            generalized_time_to_string(&value, false)
+        );
+        assert_eq!(
+            generalized_time_to_string_with_seconds(&value),
+            "20180131050047"
+        );
+
+        // So is the fraction.
+        let fraction = generalized_time_from_string("20180131050047.5Z", false).unwrap();
+
+        assert_eq!(
+            generalized_time_to_string_with_seconds(&fraction),
+            "20180131050047.5Z"
+        );
+
+        let fraction = generalized_time_from_string("20180131050000.25Z", false).unwrap();
+
+        assert_eq!(
+            generalized_time_to_string_with_seconds(&fraction),
+            "20180131050000.25Z"
+        );
+    }
+
+    #[test]
+    fn utc_time_with_seconds() {
+        let zero = naive(2026, 12, 13, 3, 51, 0);
+
+        assert_eq!(utc_time_to_string(&zero, false), "2612130351Z");
+        assert_eq!(utc_time_to_string_with_seconds(&zero), "261213035100Z");
+
+        let aware = utc_time_from_string("2612130351+0130", false).unwrap();
+
+        assert_eq!(utc_time_to_string(&aware, false), "2612130351+0130");
+        assert_eq!(utc_time_to_string_with_seconds(&aware), "261213035100+0130");
+
+        let value = naive(2018, 6, 11, 11, 4, 59);
+
+        assert_eq!(utc_time_to_string_with_seconds(&value), "180611110459Z");
     }
 
     #[test]

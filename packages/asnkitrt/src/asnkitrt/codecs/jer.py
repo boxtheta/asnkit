@@ -1593,7 +1593,7 @@ class ObjectDescriptor(GraphicString):
 
 class UTCTime(StringType):
     def encode(self, data):
-        return utc_time_from_datetime(data)
+        return utc_time_from_datetime(data, with_seconds=True)
 
     def decode(self, data):
         return read_or(TIME, utc_time_to_datetime, expect(data, str, "string"))
@@ -1601,7 +1601,7 @@ class UTCTime(StringType):
 
 class GeneralizedTime(StringType):
     def encode(self, data):
-        return generalized_time_from_datetime(data)
+        return generalized_time_from_datetime(data, with_seconds=True)
 
     def decode(self, data):
         return read_or(TIME, generalized_time_to_datetime, expect(data, str, "string"))

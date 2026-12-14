@@ -457,13 +457,13 @@ impl<'a> Coder<'a> {
             }
             Kind::Utc => match value {
                 Value::DateTime(value) => {
-                    element.text = Some(time::utc_time_to_string(value, false));
+                    element.text = Some(time::utc_time_to_string_with_seconds(value));
                 }
                 _ => return encode_error("Expected data of type datetime.datetime."),
             },
             Kind::Generalized => match value {
                 Value::DateTime(value) => {
-                    element.text = Some(time::generalized_time_to_string(value, false));
+                    element.text = Some(time::generalized_time_to_string_with_seconds(value));
                 }
                 _ => return encode_error("Expected data of type datetime.datetime."),
             },

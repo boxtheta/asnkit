@@ -768,9 +768,9 @@ internal class Jer(
 
                 out.append(']')
             }
-            is Kind.Utc -> JsonText.writeString(out, utcTimeToString(value as? Value.DateTime ?: encodeError("Expected data of type datetime.datetime."), false))
+            is Kind.Utc -> JsonText.writeString(out, utcTimeToString(value as? Value.DateTime ?: encodeError("Expected data of type datetime.datetime."), false, seconds = true))
             is Kind.Generalized ->
-                JsonText.writeString(out, generalizedTimeToString(value as? Value.DateTime ?: encodeError("Expected data of type datetime.datetime."), false))
+                JsonText.writeString(out, generalizedTimeToString(value as? Value.DateTime ?: encodeError("Expected data of type datetime.datetime."), false, seconds = true))
             is Kind.Date -> JsonText.writeString(out, Iso.dateToString((value as? Value.Date ?: encodeError("Expected data of type datetime.date.")).date))
             is Kind.TimeOfDay -> {
                 val time = value as? Value.Time ?: encodeError("Expected data of type datetime.time.")

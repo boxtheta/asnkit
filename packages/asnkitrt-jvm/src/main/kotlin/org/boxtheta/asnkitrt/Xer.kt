@@ -1231,9 +1231,9 @@ internal class Xer(
                     element.children.add(inElement(index) { encodeOf(item, itemName, entry, depth + 1) })
                 }
             }
-            is Kind.Utc -> element.text = utcTimeToString(value as? Value.DateTime ?: encodeError("Expected data of type datetime.datetime."), false)
+            is Kind.Utc -> element.text = utcTimeToString(value as? Value.DateTime ?: encodeError("Expected data of type datetime.datetime."), false, seconds = true)
             is Kind.Generalized ->
-                element.text = generalizedTimeToString(value as? Value.DateTime ?: encodeError("Expected data of type datetime.datetime."), false)
+                element.text = generalizedTimeToString(value as? Value.DateTime ?: encodeError("Expected data of type datetime.datetime."), false, seconds = true)
             is Kind.Date -> element.text = Iso.dateToString((value as? Value.Date ?: encodeError("Expected data of type datetime.date.")).date)
             is Kind.TimeOfDay -> {
                 val time = value as? Value.Time ?: encodeError("Expected data of type datetime.time.")

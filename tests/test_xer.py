@@ -418,7 +418,7 @@ class XerTest(BaseTest):
         )
 
         datas = [
-            ("A", ut2dt("9205210000Z"), b"<A>9205210000Z</A>"),
+            ("A", ut2dt("9205210000Z"), b"<A>920521000000Z</A>"),
             ("A", ut2dt("920622123421Z"), b"<A>920622123421Z</A>"),
         ]
 
@@ -463,13 +463,38 @@ class XerTest(BaseTest):
         )
 
         datas = [
-            ("A", gt2dt("199205210000Z"), b"<A>199205210000Z</A>"),
+            ("A", gt2dt("199205210000Z"), b"<A>19920521000000Z</A>"),
             ("A", gt2dt("19920622123421Z"), b"<A>19920622123421Z</A>"),
             ("A", gt2dt("19920722132100.3Z"), b"<A>19920722132100.3Z</A>"),
         ]
 
         for type_name, decoded, encoded in datas:
             self.assert_encode_decode_string(foo, type_name, decoded, encoded)
+
+    def test_time_seconds_are_written(self):
+        """The seconds of a UTCTime and a GeneralizedTime are written, if
+        they are 00, and the short form is still read.
+
+        """
+
+        for type_name, short, full in [
+            ("UTCTime", "2612130351Z", "261213035100Z"),
+            ("GeneralizedTime", "202612130351Z", "20261213035100Z"),
+            ("GeneralizedTime", "202612130351+0200", "20261213035100+0200"),
+        ]:
+            foo = fixtures.compile_string(
+                f"Foo DEFINITIONS AUTOMATIC TAGS ::= BEGIN A ::= {type_name} END",
+                "xer",
+            )
+            to_datetime = ut2dt if type_name == "UTCTime" else gt2dt
+            decoded = to_datetime(full)
+
+            self.assertEqual(to_datetime(short), decoded)
+            self.assertEqual(foo.encode("A", decoded), f"<A>{full}</A>".encode("ascii"))
+            self.assertEqual(
+                foo.decode("A", f"<A>{short}</A>".encode("ascii")), decoded
+            )
+            self.assertEqual(foo.decode("A", f"<A>{full}</A>".encode("ascii")), decoded)
 
     def test_any(self):
         """The value of an ANY is that of the type it is (X.693 8.5), which only

@@ -314,7 +314,7 @@ impl<'a> Coder<'a> {
             }
             Kind::Utc => match value {
                 Value::DateTime(value) => {
-                    json::write_string(out, &time::utc_time_to_string(value, false));
+                    json::write_string(out, &time::utc_time_to_string_with_seconds(value));
 
                     Ok(())
                 }
@@ -322,7 +322,7 @@ impl<'a> Coder<'a> {
             },
             Kind::Generalized => match value {
                 Value::DateTime(value) => {
-                    json::write_string(out, &time::generalized_time_to_string(value, false));
+                    json::write_string(out, &time::generalized_time_to_string_with_seconds(value));
 
                     Ok(())
                 }

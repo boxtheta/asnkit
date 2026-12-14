@@ -1621,7 +1621,7 @@ class UTCTime(Type):
 
     def encode(self, data):
         element = ElementTree.Element(self.name)
-        element.text = utc_time_from_datetime(data)
+        element.text = utc_time_from_datetime(data, with_seconds=True)
 
         return element
 
@@ -1635,7 +1635,7 @@ class GeneralizedTime(Type):
 
     def encode(self, data):
         element = ElementTree.Element(self.name)
-        element.text = generalized_time_from_datetime(data)
+        element.text = generalized_time_from_datetime(data, with_seconds=True)
 
         return element
 

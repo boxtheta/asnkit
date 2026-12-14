@@ -10,6 +10,23 @@ security fixes.
 
 ## [Unreleased]
 
+### Added
+
+- `asnkitrt` (Rust): `time::generalized_time_to_string_with_seconds()`
+  and `time::utc_time_to_string_with_seconds()`, the strings the text
+  codecs write.
+- `asnkitrt` (Python): the `with_seconds` argument of
+  `generalized_time_from_datetime()` and `utc_time_from_datetime()`.
+
+### Fixed
+
+- JER, XER and GSER write the seconds of a `GeneralizedTime` and of a
+  `UTCTime` when they are 00, as DER does, in every runtime that has
+  the codec: the `GeneralizedTime` `20261213035100Z` was written
+  `202612130351Z`, and is now written as it is read. The offset is
+  written as before, and the form with no seconds is still read. BER
+  and OER encode as before.
+
 ## [2.0.0] - 2026-12-12
 
 The stable release of 2.0. It is 2.0.0-rc91 with the null of the JSON
