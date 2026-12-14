@@ -85,17 +85,6 @@ mod tests {
             "Open",
             "a default of an open type is held as no default, and a value equal to it is written",
         ),
-        // tests/test_depth.py: data as deep as the runtime decodes.
-        (
-            "c729968c93ac28fd",
-            "Text",
-            "BER is nested 128 constructed TLVs deep at most, which is a level less than the runtime decodes",
-        ),
-        (
-            "c729968c93ac28fd",
-            "Words",
-            "BER is nested 128 constructed TLVs deep at most, which is a level less than the runtime decodes",
-        ),
     ];
 
     fn folder() -> PathBuf {

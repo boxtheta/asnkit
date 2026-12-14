@@ -971,7 +971,7 @@ impl<'a> Generator<'a> {
             for (index, tag) in explicit.iter().enumerate() {
                 let _ = writeln!(
                     body,
-                    "    let t{index} = r.constructed({}, {})?;",
+                    "    let t{index} = r.open({}, {})?;",
                     class(tag.class),
                     tag.number
                 );
@@ -1016,12 +1016,12 @@ impl<'a> Generator<'a> {
                             };
 
                             format!(
-                                "{{\n        let g = r.constructed({tag})?;\n        let v = ber_read_contents_{}(r, &g)?;\n        r.{close}(g)?;\n        v\n    }}",
+                                "{{\n        let g = r.open({tag})?;\n        let v = ber_read_contents_{}(r, &g)?;\n        r.{close}(g)?;\n        v\n    }}",
                                 self.need_content(concrete)
                             )
                         }
                         Kind::SequenceOf(element) | Kind::SetOf(element) => format!(
-                            "{{\n        let g = r.constructed({tag})?;\n        let v = wire::SequenceOf::read_ber(r, &g, {}, ber_read_{})?;\n        r.close(g)?;\n        v\n    }}",
+                            "{{\n        let g = r.open({tag})?;\n        let v = wire::SequenceOf::read_ber(r, &g, {}, |r| r.below(ber_read_{}))?;\n        r.close(g)?;\n        v\n    }}",
                             matches!(kind, Kind::SetOf(_)),
                             self.need(*element)
                         ),
@@ -1153,7 +1153,7 @@ impl<'a> Generator<'a> {
                     format!("uper_read_contents_{}(r)?", self.need_content(concrete))
                 }
                 Kind::SequenceOf(element) | Kind::SetOf(element) => format!(
-                    "wire::SequenceOf::read_uper(r, {size}, uper_read_{})?",
+                    "wire::SequenceOf::read_uper(r, {size}, |r| r.below(uper_read_{}))?",
                     self.need(*element)
                 ),
                 _ => unreachable!("not supported"),
@@ -1326,6 +1326,12 @@ impl<'a> Generator<'a> {
             let mut body = String::new();
             let missing = "wire::Error::decode(\"A member is missing and has no default value.\", r.position())";
             let encoded_default = "wire::Error::decode(\"A member is encoded with its default value, which DER leaves out.\", r.position())";
+            // The runtime looks for a member a level below in what is left
+            // of the contents, which is too deep, even if it is only of
+            // additions skipped, in contents as deep as may be. A member
+            // that is required is read there, a level below, anyway.
+            let members_below =
+                "    if r.more(g)? {\n        r.enter()?;\n        r.leave();\n    }\n\n";
 
             if is_set {
                 // In any order, which DER has as that of the tags.
@@ -1347,6 +1353,7 @@ impl<'a> Generator<'a> {
                         );
                     }
                 } else {
+                    body.push_str(members_below);
                     body.push_str("    let mut last = None;\n");
                     body.push_str("    while let Some(tag) = r.peek_in(g)? {\n");
                     body.push_str("        if r.der() {\n            r.check_member_order(&mut last, tag)?;\n        }\n\n");
@@ -1358,7 +1365,8 @@ impl<'a> Generator<'a> {
                         let field = &local(field);
                         let function = self.need(member.ty);
                         let pattern = self.first_tags(member.ty);
-                        let read = Generator::boxed(format!("ber_read_{function}(r)?"), *boxed);
+                        let read =
+                            Generator::boxed(format!("r.below(ber_read_{function})?"), *boxed);
 
                         if pattern == "_" {
                             any = Some(format!(
@@ -1435,16 +1443,22 @@ impl<'a> Generator<'a> {
                     _ => None,
                 };
 
-                for (field, member, presence, boxed) in in_order().map(field_of) {
+                for (index, (field, member, presence, boxed)) in
+                    in_order().map(field_of).enumerate()
+                {
                     if let Some((first, skip)) = &skip
                         && member.name == *first
                     {
                         body.push_str(skip);
                     }
 
+                    if index == 0 && !matches!(presence, Presence::Required) {
+                        body.push_str(members_below);
+                    }
+
                     let field = &local(field);
                     let function = self.need(member.ty);
-                    let read = Generator::boxed(format!("ber_read_{function}(r)?"), *boxed);
+                    let read = Generator::boxed(format!("r.below(ber_read_{function})?"), *boxed);
                     let found = match self.first_tags(member.ty).as_str() {
                         "_" => "r.peek_in(g)?.is_some()".to_string(),
                         tags => format!("matches!(r.peek_in(g)?, Some({tags}))"),
@@ -1638,7 +1652,7 @@ impl<'a> Generator<'a> {
             );
 
             // UPER, reading.
-            let mut body = String::from("    r.enter()?;\n");
+            let mut body = String::new();
 
             if extensible {
                 body.push_str("    let extended = r.bit()?;\n");
@@ -1662,7 +1676,7 @@ impl<'a> Generator<'a> {
                 let (field, member, presence, boxed) = field_of(member);
                 let field = &local(field);
                 let function = self.need(member.ty);
-                let read = Generator::boxed(format!("uper_read_{function}(r)?"), *boxed);
+                let read = Generator::boxed(format!("r.below(uper_read_{function})?"), *boxed);
 
                 match presence {
                     Presence::Required => {
@@ -1712,7 +1726,9 @@ impl<'a> Generator<'a> {
                             let field = &local(field);
                             let function = self.need(member.ty);
                             let read = Generator::boxed(
-                                format!("per::read_open_type(r, uper_read_{function})?"),
+                                format!(
+                                    "r.below(|r| per::read_open_type(r, uper_read_{function}))?"
+                                ),
                                 *boxed,
                             );
 
@@ -1744,8 +1760,10 @@ impl<'a> Generator<'a> {
                                 let (field, _, _, boxed) = &fields[field_index + offset];
                                 let field = &local(field);
                                 let function = self.need(member.ty);
-                                let read =
-                                    Generator::boxed(format!("uper_read_{function}(r)?"), *boxed);
+                                let read = Generator::boxed(
+                                    format!("r.below(uper_read_{function})?"),
+                                    *boxed,
+                                );
 
                                 match bits[offset] {
                                     Some(bit) => {
@@ -1780,8 +1798,6 @@ impl<'a> Generator<'a> {
                 );
                 }
             }
-
-            body.push_str("\n    r.leave();\n");
 
             let _ = write!(
                 out,
@@ -1830,7 +1846,7 @@ impl<'a> Generator<'a> {
             for (variant, member, boxed) in variants {
                 let function = self.need(member.ty);
                 let pattern = self.first_tags(member.ty);
-                let read = Generator::boxed(format!("ber_read_{function}(r)?"), *boxed);
+                let read = Generator::boxed(format!("r.below(ber_read_{function})?"), *boxed);
                 let arm = format!("        Some({pattern}) => Ok({name}::{variant}({read})),\n");
 
                 if pattern == "_" {
@@ -1860,7 +1876,7 @@ impl<'a> Generator<'a> {
 
             for (variant, member, boxed) in variants {
                 let function = self.need(member.ty);
-                let read = Generator::boxed(format!("uper_read_{function}(r)?"), *boxed);
+                let read = Generator::boxed(format!("r.below(uper_read_{function})?"), *boxed);
                 let root_index = members
                     .root
                     .iter()
@@ -1897,7 +1913,7 @@ impl<'a> Generator<'a> {
                             .position(|candidate| *candidate == position)
                             .unwrap_or(position);
                         let read = Generator::boxed(
-                            format!("per::read_open_type(r, uper_read_{function})?"),
+                            format!("r.below(|r| per::read_open_type(r, uper_read_{function}))?"),
                             *boxed,
                         );
 
@@ -1919,7 +1935,7 @@ impl<'a> Generator<'a> {
             );
 
             let unknown = "wire::Error::decode(\"Expected the index of an alternative of the CHOICE.\", r.position())";
-            let mut body = String::from("    r.enter()?;\n\n");
+            let mut body = String::new();
 
             if extensible && addition_arms.is_empty() {
                 let _ = write!(
@@ -1929,13 +1945,13 @@ impl<'a> Generator<'a> {
             } else if extensible {
                 let _ = write!(
                     body,
-                    "    if r.bit()? {{\n        let v = match r.normally_small_whole_number()? {{\n{addition_arms}            _ => return Err({unknown}),\n        }};\n\n        r.leave();\n\n        return Ok(v);\n    }}\n\n"
+                    "    if r.bit()? {{\n        let v = match r.normally_small_whole_number()? {{\n{addition_arms}            _ => return Err({unknown}),\n        }};\n\n        return Ok(v);\n    }}\n\n"
                 );
             }
 
             let _ = write!(
                 body,
-                "    let v = match per::read_choice_index(r, {root})? {{\n{root_arms}        _ => return Err({unknown}),\n    }};\n\n    r.leave();\n\n    Ok(v)\n"
+                "    let v = match per::read_choice_index(r, {root})? {{\n{root_arms}        _ => return Err({unknown}),\n    }};\n\n    Ok(v)\n"
             );
 
             let _ = write!(

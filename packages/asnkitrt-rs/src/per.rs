@@ -543,8 +543,8 @@ pub struct Reader<'a> {
     /// How many more items and characters may be decoded. Some take no
     /// bits, so the data alone does not keep a length in check.
     pub(crate) budget: usize,
-    /// How deep the values of recursive types are, which generated code
-    /// counts.
+    /// How many levels below the value decoded it reads, which generated
+    /// code counts.
     pub(crate) depth: usize,
 }
 
@@ -582,7 +582,8 @@ impl<'a> Reader<'a> {
         self.data
     }
 
-    /// Goes into a value of a recursive type, as deep as values may be.
+    /// Goes into a value a level below the one it is in, as a member, an
+    /// alternative or an element is, as deep as values may be.
     pub fn enter(&mut self) -> Result<()> {
         if self.depth >= MAX_DEPTH {
             return decode_error("The data is nested too deeply.", self.position);
@@ -595,6 +596,18 @@ impl<'a> Reader<'a> {
 
     pub fn leave(&mut self) {
         self.depth -= 1;
+    }
+
+    /// The value `read` reads a level below the one it is in, see
+    /// [`Reader::enter`].
+    pub fn below<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.enter()?;
+
+        let value = read(self)?;
+
+        self.leave();
+
+        Ok(value)
     }
 
     pub fn spend(&mut self, count: usize) -> Result<()> {
