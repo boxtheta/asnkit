@@ -21,7 +21,6 @@ from . import (
     check_local_time,
     NamedNumbersMixin,
     BaseType,
-    bmp_string_decode,
     bmp_string_encode,
     DecodeError,
     EncodeError,
@@ -36,6 +35,7 @@ from . import (
     utc_time_to_datetime,
     reports_decode_errors,
     object_identifier_arcs,
+    string_text,
 )
 from . import depth
 from .compiler import (
@@ -968,7 +968,7 @@ class PrimitiveOrConstructedType(Type):
             raise DecodeError(depth.DATA_TOO_DEEP, offset=offset)
 
         segments = []
-
+        start = offset
         end_offset = None if length is None else offset + length
 
         while True:
@@ -982,12 +982,14 @@ class PrimitiveOrConstructedType(Type):
 
         check_within(offset, end_offset)
 
-        return self.decode_constructed_segments(segments), offset
+        return self.decode_constructed_segments(segments, start), offset
 
     def decode_primitive_contents(self, data, offset, length):
         raise NotImplementedError("To be implemented by subclasses.")
 
-    def decode_constructed_segments(self, segments):
+    def decode_constructed_segments(self, segments, offset):
+        """The value of the parts `segments` of contents at `offset`."""
+
         raise NotImplementedError("To be implemented by subclasses.")
 
 
@@ -1004,10 +1006,10 @@ class StringType(StandardEncodeMixin, PrimitiveOrConstructedType):
         return data.encode(self.ENCODING)
 
     def decode_primitive_contents(self, data, offset, length):
-        return data[offset : offset + length].decode(self.ENCODING)
+        return string_text(self.ENCODING, data[offset : offset + length], offset)
 
-    def decode_constructed_segments(self, segments):
-        return bytearray().join(segments).decode(self.ENCODING)
+    def decode_constructed_segments(self, segments, offset):
+        return string_text(self.ENCODING, bytearray().join(segments), offset)
 
 
 class MembersType(StandardEncodeMixin, StandardDecodeMixin, Type):
@@ -1512,7 +1514,7 @@ class BitString(StandardEncodeMixin, PrimitiveOrConstructedType):
 
         return (data[offset : offset + length], number_of_bits)
 
-    def decode_constructed_segments(self, segments):
+    def decode_constructed_segments(self, segments, offset):
         decoded = bytearray()
         number_of_bits = 0
 
@@ -1539,7 +1541,7 @@ class OctetString(StandardEncodeMixin, PrimitiveOrConstructedType):
     def decode_primitive_contents(self, data, offset, length):
         return bytes(data[offset : offset + length])
 
-    def decode_constructed_segments(self, segments):
+    def decode_constructed_segments(self, segments, offset):
         return bytes().join(segments)
 
 
@@ -1808,12 +1810,6 @@ class BMPString(StringType):
 
     def encode_content(self, data, values=None):
         return bmp_string_encode(data)
-
-    def decode_primitive_contents(self, data, offset, length):
-        return bmp_string_decode(data[offset : offset + length])
-
-    def decode_constructed_segments(self, segments):
-        return bmp_string_decode(bytearray().join(segments))
 
 
 class GraphicString(StringType):

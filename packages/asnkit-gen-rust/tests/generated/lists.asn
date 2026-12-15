@@ -1,0 +1,40 @@
+-- Lists that hold themselves, for tests/generated.rs.
+
+Lists DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+
+    -- A list of itself.
+    LL ::= SEQUENCE OF LL
+    SS ::= SET OF SS
+
+    -- Lists of each other, and a name of one of them.
+    A ::= SEQUENCE OF B
+    B ::= SEQUENCE OF A
+    C ::= A
+    Cs ::= SEQUENCE OF C
+
+    -- Lists of each other through a name of one of them.
+    E ::= SEQUENCE OF F
+    F ::= G
+    G ::= SEQUENCE OF E
+
+    -- A list of itself in a list.
+    N ::= SEQUENCE OF SEQUENCE OF N
+
+    -- With a size, and with tags.
+    Bounded ::= SEQUENCE SIZE (0..3) OF Bounded
+    Tagged ::= [0] SEQUENCE OF Tagged
+    TaggedItems ::= SEQUENCE OF [1] TaggedItems
+    Retagged ::= [2] LL
+
+    -- Lists that hold themselves through a SEQUENCE or a CHOICE.
+    Through ::= SEQUENCE OF ThroughItem
+    ThroughItem ::= SEQUENCE { items Through }
+    Inline ::= SEQUENCE OF CHOICE { list Inline, number INTEGER (0..9) }
+
+    Holder ::= SEQUENCE {
+        ll LL,
+        n  N OPTIONAL,
+        c  C
+    }
+
+END

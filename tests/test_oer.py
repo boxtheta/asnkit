@@ -412,13 +412,13 @@ class OerTest(BaseTest):
         with self.assertRaises(fixtures.DecodeError) as cm:
             foo.decode("M", b"\x80\xff\x02\x07\x80\x01")
 
-        self.assertEqual(str(cm.exception), "M.a: out of data (At bit offset: 48)")
+        self.assertEqual(str(cm.exception), "M.a: out of data (At offset: 6)")
 
         # Out of data decoding extension member a.b.
         with self.assertRaises(fixtures.DecodeError) as cm:
             foo.decode("N", b"\x80\xff\x02\x07\x80\x01")
 
-        self.assertEqual(str(cm.exception), "N.a.b: out of data (At bit offset: 48)")
+        self.assertEqual(str(cm.exception), "N.a.b: out of data (At offset: 6)")
 
     def test_set(self):
         foo = fixtures.compile_string(
@@ -996,19 +996,19 @@ class OerTest(BaseTest):
         with self.assertRaises(fixtures.DecodeError) as cm:
             foo.decode("A", b"")
 
-        self.assertEqual(str(cm.exception), "A: out of data (At bit offset: 0)")
+        self.assertEqual(str(cm.exception), "A: out of data (At offset: 0)")
 
         # Fails trying to read 2 bytes, but only one available.
         with self.assertRaises(fixtures.DecodeError) as cm:
             foo.decode("B", b"\x02\x00")
 
-        self.assertEqual(str(cm.exception), "B: out of data (At bit offset: 8)")
+        self.assertEqual(str(cm.exception), "B: out of data (At offset: 1)")
 
         # Fails trying to read the single additions present bit.
         with self.assertRaises(fixtures.DecodeError) as cm:
             foo.decode("C", b"")
 
-        self.assertEqual(str(cm.exception), "C: out of data (At bit offset: 0)")
+        self.assertEqual(str(cm.exception), "C: out of data (At offset: 0)")
 
     def test_c_source(self):
         files = ["tests/files/c_source/c_source.asn"]

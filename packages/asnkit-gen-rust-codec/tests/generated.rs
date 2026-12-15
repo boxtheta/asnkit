@@ -24,6 +24,10 @@ use asnkitrt::wire;
 
 #[rustfmt::skip]
 #[allow(dead_code)]
+#[path = "generated/depth.rs"]
+mod depth;
+#[rustfmt::skip]
+#[allow(dead_code)]
 #[path = "generated/otps.rs"]
 mod otps;
 #[rustfmt::skip]
@@ -35,6 +39,14 @@ mod rfc5280;
 #[path = "generated/shapes.rs"]
 mod shapes;
 
+#[rustfmt::skip]
+#[allow(dead_code)]
+#[path = "generated/depth_ber.rs"]
+mod depth_ber;
+#[rustfmt::skip]
+#[allow(dead_code)]
+#[path = "generated/depth_uper.rs"]
+mod depth_uper;
 #[rustfmt::skip]
 #[allow(dead_code)]
 #[path = "generated/rfc5280_ber.rs"]
@@ -89,8 +101,11 @@ fn root() -> PathBuf {
 }
 
 fn is_current(asni: &str, generated: &str, options: Options) {
-    let data = fs::read(root().join(asni)).unwrap();
-    let (text, _) = generate(&data, options).unwrap();
+    is_current_of(&fs::read(root().join(asni)).unwrap(), generated, options);
+}
+
+fn is_current_of(data: &[u8], generated: &str, options: Options) {
+    let (text, _) = generate(data, options).unwrap();
     let path = root().join(generated);
 
     if std::env::var_os("UPDATE_GENERATED").is_some() {
@@ -126,6 +141,14 @@ fn the_generated_files_are_current() {
             Options {
                 codec,
                 skip_unsupported: true,
+                ..Options::default()
+            },
+        );
+        is_current_of(
+            &depth_asni(),
+            &format!("tests/generated/depth{suffix}.rs"),
+            Options {
+                codec,
                 ..Options::default()
             },
         );
@@ -914,3 +937,446 @@ fn named_numbers_are_constants() {
     assert_eq!(shapes::level::HUGE, 1000i128);
     assert_eq!(rfc5280::version::V3, 2i128);
 }
+
+/// The types of tests/test_depth.py, of which data is as deep as the
+/// runtime decodes or a level deeper, with an INTEGER for the REAL that
+/// the plugin does not support, and a type of a list of INTEGERs and a
+/// SET of itself.
+const DEPTH: &str = "Depth DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+Json ::= CHOICE { number INTEGER, array SEQUENCE OF Json }
+Node ::= SEQUENCE { next [5] EXPLICIT Node OPTIONAL, ..., more Node OPTIONAL }
+Chain ::= SEQUENCE { next Chain OPTIONAL, items SEQUENCE OF INTEGER OPTIONAL }
+Bag ::= SET { bag Bag OPTIONAL, ... }
+Text ::= SEQUENCE { s OCTET STRING, ... }
+Words ::= SET OF Text
+END";
+
+fn depth_asni() -> Vec<u8> {
+    asnkit_compiler::compile_to_asni(&asnkit_compiler::Input::String(DEPTH.to_string())).unwrap()
+}
+
+/// A TLV of the tag `tag` and of a definite length.
+fn tlv(tag: u8, contents: &[u8]) -> Vec<u8> {
+    let length = contents.len();
+    let mut out = vec![tag];
+
+    match length {
+        0..128 => out.push(length as u8),
+        128..256 => out.extend([0x81, length as u8]),
+        _ => out.extend([0x82, (length >> 8) as u8, length as u8]),
+    }
+
+    out.extend_from_slice(contents);
+    out
+}
+
+/// A Text of which the string is in parts nested `count` deep, as
+/// tests/test_depth.py has it.
+fn ber_parts(count: usize) -> Vec<u8> {
+    [
+        &b"\x30\x80\xa0\x80"[..],
+        &b"\x24\x80".repeat(count),
+        b"\x04\x01x",
+        &b"\x00\x00".repeat(count),
+        b"\x00\x00\x00\x00",
+    ]
+    .concat()
+}
+
+/// A Text with an addition not known, of an indefinite length, nested
+/// `count` deep in itself, as tests/test_depth.py has it.
+fn ber_addition(count: usize) -> Vec<u8> {
+    [
+        &b"\x30\x80\x80\x01x\xbf\x1f\x80"[..],
+        &b"\x30\x80".repeat(count),
+        &b"\x00\x00".repeat(count),
+        b"\x00\x00\x00\x00",
+    ]
+    .concat()
+}
+
+/// That the code decodes `data` as the type `name` where the runtime
+/// does, as the runtime says it does, and encodes it again as the runtime
+/// does, and else fails as data too deep: what it does not do is added to
+/// `failures`.
+fn as_the_runtime(
+    runtime: &Specification,
+    name: &str,
+    data: &[u8],
+    generated: wire::Result<Vec<u8>>,
+    decodes: bool,
+    case: &str,
+    failures: &mut Vec<String>,
+) {
+    let case = format!("{name}, {case}");
+
+    match (runtime.decode(name, data), generated) {
+        (Ok(value), generated) => {
+            assert!(decodes, "{case}: the runtime decodes it");
+
+            match generated {
+                Ok(bytes) if bytes == runtime.encode(name, &value).unwrap() => {}
+                Ok(_) => failures.push(format!("{case}: encoded again otherwise")),
+                Err(error) => failures.push(format!(
+                    "{case}: the runtime decodes it, the code fails: {error}"
+                )),
+            }
+        }
+        (Err(error), generated) => {
+            assert!(!decodes, "{case}: the runtime fails: {error}");
+            assert!(
+                error.to_string().contains("nested too deeply"),
+                "{case}: {error}"
+            );
+
+            match generated {
+                Err(error) if error.to_string() == "The data is nested too deeply." => {}
+                Err(error) => failures.push(format!("{case}: the code fails otherwise: {error}")),
+                Ok(_) => failures.push(format!("{case}: the runtime fails, the code decodes it")),
+            }
+        }
+    }
+}
+
+/// Data as deep as the runtime decodes, or a level deeper, which the code
+/// decodes, or refuses, as the runtime does: of explicit tags, additions,
+/// CHOICEs, SEQUENCE OFs, a SET and strings in parts, made with the code,
+/// which encodes a value however deep it is.
+macro_rules! depth_tests {
+    ($name:ident, $module:ident, $codec:ident, $encode:ident, $decode:ident, $into:ident) => {
+        #[test]
+        fn $name() {
+            use $module::*;
+
+            let runtime = Specification::from_asni(
+                &depth_asni(),
+                &Checks::default(),
+                runtime::Options::new(Codec::$codec),
+            )
+            .unwrap();
+            let codec = Codec::$codec;
+            let mut failures = Vec::new();
+
+            // Nodes in one another, the next or the addition more as
+            // `more` tells of each, the deepest `count` below the top.
+            let nodes = |count: usize, more: &dyn Fn(usize) -> bool| {
+                let mut value = Node {
+                    next: None,
+                    more: None,
+                };
+
+                for index in 0..count {
+                    let inner = Some(Box::new(value));
+
+                    value = match more(index) {
+                        true => Node {
+                            next: None,
+                            more: inner,
+                        },
+                        false => Node {
+                            next: inner,
+                            more: None,
+                        },
+                    };
+                }
+
+                value
+            };
+
+            for (count, decodes) in [(127, true), (128, true), (129, false)] {
+                for (what, more) in [
+                    ("next", &(|_| false) as &dyn Fn(usize) -> bool),
+                    ("more", &|_| true),
+                    ("every other more", &|index| index % 2 == 1),
+                ] {
+                    let data = nodes(count, more).$encode().unwrap();
+                    let generated = Node::$decode(&data).and_then(|value| value.$encode());
+
+                    as_the_runtime(
+                        &runtime,
+                        "Node",
+                        &data,
+                        generated,
+                        decodes,
+                        &format!("{count} {what}"),
+                        &mut failures,
+                    );
+                }
+            }
+
+            // Arrays in one another around a number, or the deepest
+            // empty: an array is a level below its CHOICE, and the CHOICE
+            // of an item a level below the array.
+            let json = |count: usize, number: bool| -> Json<'static> {
+                let mut value = match number {
+                    true => Json::Number(1),
+                    false => Json::Array(wire::SequenceOf::new(&[])),
+                };
+
+                for _ in 0..count - usize::from(!number) {
+                    let items: &'static [Json<'static>] = Box::leak(Box::new([value]));
+
+                    value = Json::Array(wire::SequenceOf::new(items));
+                }
+
+                value
+            };
+
+            for (count, number, decodes) in [
+                (63, true, true),
+                (64, true, false),
+                (64, false, true),
+                (65, false, false),
+            ] {
+                let data = json(count, number).$encode().unwrap();
+                let generated = Json::$decode(&data).and_then(|value| value.$encode());
+                let case = format!(
+                    "{count} arrays, {}",
+                    if number { "a number" } else { "empty" }
+                );
+
+                as_the_runtime(
+                    &runtime,
+                    "Json",
+                    &data,
+                    generated,
+                    decodes,
+                    &case,
+                    &mut failures,
+                );
+            }
+
+            // Chains in one another, the deepest `count` below the top with
+            // `items`: a list of INTEGERs a level below it, and each INTEGER
+            // a level below the list.
+            let chain = |count: usize, items: Option<&'static [i64]>| {
+                let mut value = Chain {
+                    next: None,
+                    items: items.map(wire::SequenceOf::new),
+                };
+
+                for _ in 0..count {
+                    value = Chain {
+                        next: Some(Box::new(value)),
+                        items: None,
+                    };
+                }
+
+                value
+            };
+
+            for (count, items, decodes) in [
+                (126, Some(&[1][..]), true),
+                (127, Some(&[][..]), true),
+                (127, Some(&[1][..]), false),
+                (128, None, true),
+                (128, Some(&[][..]), false),
+            ] {
+                let data = chain(count, items).$encode().unwrap();
+                let generated = Chain::$decode(&data).and_then(|value| value.$encode());
+
+                as_the_runtime(
+                    &runtime,
+                    "Chain",
+                    &data,
+                    generated,
+                    decodes,
+                    &format!("{count} {items:?}"),
+                    &mut failures,
+                );
+            }
+
+            for (count, decodes) in [(128, true), (129, false)] {
+                let mut value = Bag { bag: None };
+
+                for _ in 0..count {
+                    value = Bag {
+                        bag: Some(Box::new(value)),
+                    };
+                }
+
+                let data = value.$encode().unwrap();
+                let generated = Bag::$decode(&data).and_then(|value| value.$encode());
+
+                as_the_runtime(
+                    &runtime,
+                    "Bag",
+                    &data,
+                    generated,
+                    decodes,
+                    &format!("{count}"),
+                    &mut failures,
+                );
+            }
+
+            if codec == Codec::Uper {
+                // A Node with an addition it does not know, as deep as may
+                // be, of which nothing is decoded: the runtime decodes it.
+                use wire::per::{self, BitSink};
+
+                for (count, decodes) in [(128, true), (129, false)] {
+                    let mut out = vec![0; 64];
+                    let mut w = per::Writer::new(&mut out);
+
+                    for _ in 0..count {
+                        // No addition, and the next.
+                        w.bit(false);
+                        w.bit(true);
+                    }
+
+                    // Additions, no next, and of two additions the second.
+                    w.bit(true);
+                    w.bit(false);
+                    w.normally_small_length(2).unwrap();
+                    w.bit(false);
+                    w.bit(true);
+                    w.align();
+                    w.open_type(|w| {
+                        w.bit(true);
+
+                        Ok(())
+                    })
+                    .unwrap();
+
+                    let length = w.finish().unwrap();
+                    let data = &out[..length];
+                    let generated = Node::$decode(data).and_then(|value| value.$encode());
+                    let case = format!("{count} next, an addition not known");
+
+                    as_the_runtime(
+                        &runtime,
+                        "Node",
+                        data,
+                        generated,
+                        decodes,
+                        &case,
+                        &mut failures,
+                    );
+                }
+
+                assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+                return;
+            }
+
+            // A Node and a Bag with an addition they do not know: the
+            // runtime looks for the members of what has contents, which are
+            // too deep a level below the deepest.
+            let unknown = [0x89, 0x01, 0x00];
+
+            for (count, decodes) in [(127, true), (128, false)] {
+                let mut node = tlv(0x30, &unknown);
+                let mut bag = unknown.to_vec();
+
+                for _ in 0..count {
+                    node = tlv(0x30, &tlv(0xa5, &node));
+                    bag = tlv(0xa0, &bag);
+                }
+
+                let bag = tlv(0x31, &bag);
+                let case = format!("{count}, an addition not known");
+                let generated = Node::$decode(&node).and_then(|value| value.$encode());
+
+                as_the_runtime(
+                    &runtime,
+                    "Node",
+                    &node,
+                    generated,
+                    decodes,
+                    &case,
+                    &mut failures,
+                );
+
+                let generated = Bag::$decode(&bag).and_then(|value| value.$encode());
+
+                as_the_runtime(
+                    &runtime,
+                    "Bag",
+                    &bag,
+                    generated,
+                    decodes,
+                    &case,
+                    &mut failures,
+                );
+            }
+
+            if codec == Codec::Der {
+                assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+                return;
+            }
+
+            // Strings in parts and additions skipped, as in
+            // tests/test_depth.py.
+            for (count, decodes) in [(126, true), (127, true), (128, false)] {
+                let data = ber_parts(count);
+                let generated = Text::$decode(&data).and_then(|value| value.$encode());
+
+                as_the_runtime(
+                    &runtime,
+                    "Text",
+                    &data,
+                    generated,
+                    decodes,
+                    &format!("{count} parts"),
+                    &mut failures,
+                );
+
+                let data = ber_addition(count);
+                let generated = Text::$decode(&data).and_then(|value| value.$encode());
+
+                as_the_runtime(
+                    &runtime,
+                    "Text",
+                    &data,
+                    generated,
+                    decodes,
+                    &format!("{count} in an addition"),
+                    &mut failures,
+                );
+            }
+
+            for (count, decodes) in [(125, true), (126, true), (127, false)] {
+                let data = [&b"\x31\x80"[..], &ber_parts(count), b"\x00\x00"].concat();
+                let generated =
+                    words::$decode(&data).map(|value| encode(|out| words::$into(&value, out)));
+
+                as_the_runtime(
+                    &runtime,
+                    "Words",
+                    &data,
+                    generated,
+                    decodes,
+                    &format!("{count} parts"),
+                    &mut failures,
+                );
+            }
+
+            assert!(failures.is_empty(), "{}", failures.join("\n"));
+        }
+    };
+}
+depth_tests!(
+    der_data_is_as_deep_as_the_runtime_decodes,
+    depth,
+    Der,
+    to_der,
+    decode_der,
+    encode_der
+);
+depth_tests!(
+    ber_data_is_as_deep_as_the_runtime_decodes,
+    depth_ber,
+    Ber,
+    to_ber,
+    decode_ber,
+    encode_ber
+);
+depth_tests!(
+    uper_data_is_as_deep_as_the_runtime_decodes,
+    depth_uper,
+    Uper,
+    to_uper,
+    decode_uper,
+    encode_uper
+);

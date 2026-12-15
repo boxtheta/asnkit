@@ -2943,8 +2943,8 @@ fn ber_write_123(v: &wire::SequenceOf<'_, GeneralName<'_>>, w: &mut ber::Writer<
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_123<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, GeneralName<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_96)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_96))?;
         r.close(g)?;
         v
     };
@@ -2997,7 +2997,7 @@ fn ber_write_120(v: &IssuingDistributionPoint<'_>, w: &mut ber::Writer<'_>, der:
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_120<'a>(r: &mut ber::Reader<'a>) -> wire::Result<IssuingDistributionPoint<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_120(r, &g)?;
         r.close(g)?;
         v
@@ -3033,8 +3033,8 @@ fn ber_write_118(v: &wire::SequenceOf<'_, AccessDescription<'_>>, w: &mut ber::W
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_118<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, AccessDescription<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_117)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_117))?;
         r.close(g)?;
         v
     };
@@ -3052,7 +3052,7 @@ fn ber_write_117(v: &AccessDescription<'_>, w: &mut ber::Writer<'_>, der: bool) 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_117<'a>(r: &mut ber::Reader<'a>) -> wire::Result<AccessDescription<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_117(r, &g)?;
         r.close(g)?;
         v
@@ -3071,8 +3071,8 @@ fn ber_write_116(v: &wire::SequenceOf<'_, AccessDescription<'_>>, w: &mut ber::W
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_116<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, AccessDescription<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_117)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_117))?;
         r.close(g)?;
         v
     };
@@ -3090,8 +3090,8 @@ fn ber_write_115(v: &wire::SequenceOf<'_, DistributionPoint<'_>>, w: &mut ber::W
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_115<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, DistributionPoint<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_109)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_109))?;
         r.close(g)?;
         v
     };
@@ -3143,8 +3143,8 @@ fn ber_write_112(v: &wire::SequenceOf<'_, wire::Oid<'_>>, w: &mut ber::Writer<'_
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_112<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, wire::Oid<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_113)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_113))?;
         r.close(g)?;
         v
     };
@@ -3188,7 +3188,7 @@ fn ber_write_109(v: &DistributionPoint<'_>, w: &mut ber::Writer<'_>, der: bool) 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_109<'a>(r: &mut ber::Reader<'a>) -> wire::Result<DistributionPoint<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_109(r, &g)?;
         r.close(g)?;
         v
@@ -3207,8 +3207,8 @@ fn ber_write_108(v: &wire::SequenceOf<'_, DistributionPoint<'_>>, w: &mut ber::W
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_108<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, DistributionPoint<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_109)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_109))?;
         r.close(g)?;
         v
     };
@@ -3243,7 +3243,7 @@ fn ber_write_106(v: &PolicyConstraints<'_>, w: &mut ber::Writer<'_>, der: bool) 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_106<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PolicyConstraints<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_106(r, &g)?;
         r.close(g)?;
         v
@@ -3279,7 +3279,7 @@ fn ber_write_104(v: &GeneralSubtree<'_>, w: &mut ber::Writer<'_>, der: bool) -> 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_104<'a>(r: &mut ber::Reader<'a>) -> wire::Result<GeneralSubtree<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_104(r, &g)?;
         r.close(g)?;
         v
@@ -3298,8 +3298,8 @@ fn ber_write_103(v: &wire::SequenceOf<'_, GeneralSubtree<'_>>, w: &mut ber::Writ
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_103<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, GeneralSubtree<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_104)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_104))?;
         r.close(g)?;
         v
     };
@@ -3317,7 +3317,7 @@ fn ber_write_102(v: &NameConstraints<'_>, w: &mut ber::Writer<'_>, der: bool) ->
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_102<'a>(r: &mut ber::Reader<'a>) -> wire::Result<NameConstraints<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_102(r, &g)?;
         r.close(g)?;
         v
@@ -3336,7 +3336,7 @@ fn ber_write_101(v: &BasicConstraints<'_>, w: &mut ber::Writer<'_>, der: bool) -
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_101<'a>(r: &mut ber::Reader<'a>) -> wire::Result<BasicConstraints<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_101(r, &g)?;
         r.close(g)?;
         v
@@ -3355,8 +3355,8 @@ fn ber_write_100(v: &wire::SequenceOf<'_, Attribute<'_>>, w: &mut ber::Writer<'_
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_100<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, Attribute<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_0)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_0))?;
         r.close(g)?;
         v
     };
@@ -3374,8 +3374,8 @@ fn ber_write_99(v: &wire::SequenceOf<'_, GeneralName<'_>>, w: &mut ber::Writer<'
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_99<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, GeneralName<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_96)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_96))?;
         r.close(g)?;
         v
     };
@@ -3393,7 +3393,7 @@ fn ber_write_98(v: &EDIPartyName<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_98<'a>(r: &mut ber::Reader<'a>) -> wire::Result<EDIPartyName<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_98(r, &g)?;
         r.close(g)?;
         v
@@ -3412,7 +3412,7 @@ fn ber_write_97(v: &AnotherName<'_>, w: &mut ber::Writer<'_>, der: bool) -> wire
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_97<'a>(r: &mut ber::Reader<'a>) -> wire::Result<AnotherName<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_97(r, &g)?;
         r.close(g)?;
         v
@@ -3443,8 +3443,8 @@ fn ber_write_95(v: &wire::SequenceOf<'_, GeneralName<'_>>, w: &mut ber::Writer<'
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_95<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, GeneralName<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_96)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_96))?;
         r.close(g)?;
         v
     };
@@ -3462,8 +3462,8 @@ fn ber_write_94(v: &wire::SequenceOf<'_, GeneralName<'_>>, w: &mut ber::Writer<'
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_94<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, GeneralName<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_96)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_96))?;
         r.close(g)?;
         v
     };
@@ -3481,8 +3481,8 @@ fn ber_write_93(v: &wire::SequenceOf<'_, PolicyMappingsItem<'_>>, w: &mut ber::W
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_93<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, PolicyMappingsItem<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_247)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_247))?;
         r.close(g)?;
         v
     };
@@ -3500,7 +3500,7 @@ fn ber_write_247(v: &PolicyMappingsItem<'_>, w: &mut ber::Writer<'_>, der: bool)
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_247<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PolicyMappingsItem<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_247(r, &g)?;
         r.close(g)?;
         v
@@ -3531,7 +3531,7 @@ fn ber_write_91(v: &NoticeReference<'_>, w: &mut ber::Writer<'_>, der: bool) -> 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_91<'a>(r: &mut ber::Reader<'a>) -> wire::Result<NoticeReference<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_91(r, &g)?;
         r.close(g)?;
         v
@@ -3550,7 +3550,7 @@ fn ber_write_90(v: &UserNotice<'_>, w: &mut ber::Writer<'_>, der: bool) -> wire:
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_90<'a>(r: &mut ber::Reader<'a>) -> wire::Result<UserNotice<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_90(r, &g)?;
         r.close(g)?;
         v
@@ -3600,7 +3600,7 @@ fn ber_write_87(v: &PolicyQualifierInfo<'_>, w: &mut ber::Writer<'_>, der: bool)
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_87<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PolicyQualifierInfo<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_87(r, &g)?;
         r.close(g)?;
         v
@@ -3636,7 +3636,7 @@ fn ber_write_85(v: &PolicyInformation<'_>, w: &mut ber::Writer<'_>, der: bool) -
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_85<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PolicyInformation<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_85(r, &g)?;
         r.close(g)?;
         v
@@ -3655,8 +3655,8 @@ fn ber_write_84(v: &wire::SequenceOf<'_, PolicyInformation<'_>>, w: &mut ber::Wr
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_84<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, PolicyInformation<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_85)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_85))?;
         r.close(g)?;
         v
     };
@@ -3674,7 +3674,7 @@ fn ber_write_83(v: &PrivateKeyUsagePeriod, w: &mut ber::Writer<'_>, der: bool) -
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_83<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PrivateKeyUsagePeriod> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_83(r, &g)?;
         r.close(g)?;
         v
@@ -3735,7 +3735,7 @@ fn ber_write_79(v: &AuthorityKeyIdentifier<'_>, w: &mut ber::Writer<'_>, der: bo
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_79<'a>(r: &mut ber::Reader<'a>) -> wire::Result<AuthorityKeyIdentifier<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_79(r, &g)?;
         r.close(g)?;
         v
@@ -3754,7 +3754,7 @@ fn ber_write_78(v: &TeletexDomainDefinedAttribute<'_>, w: &mut ber::Writer<'_>, 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_78<'a>(r: &mut ber::Reader<'a>) -> wire::Result<TeletexDomainDefinedAttribute<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_78(r, &g)?;
         r.close(g)?;
         v
@@ -3773,8 +3773,8 @@ fn ber_write_77(v: &wire::SequenceOf<'_, TeletexDomainDefinedAttribute<'_>>, w: 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_77<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, TeletexDomainDefinedAttribute<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_78)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_78))?;
         r.close(g)?;
         v
     };
@@ -3809,7 +3809,7 @@ fn ber_write_75(v: &PresentationAddress<'_>, w: &mut ber::Writer<'_>, der: bool)
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_75<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PresentationAddress<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_75(r, &g)?;
         r.close(g)?;
         v
@@ -3840,7 +3840,7 @@ fn ber_write_73(v: &PDSParameter<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_73<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PDSParameter<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_73(r, &g)?;
         r.close(g)?;
         v
@@ -3859,7 +3859,7 @@ fn ber_write_72(v: &PDSParameter<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_72<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PDSParameter<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_73(r, &g)?;
         r.close(g)?;
         v
@@ -3878,7 +3878,7 @@ fn ber_write_71(v: &PDSParameter<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_71<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PDSParameter<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_73(r, &g)?;
         r.close(g)?;
         v
@@ -3897,7 +3897,7 @@ fn ber_write_70(v: &PDSParameter<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_70<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PDSParameter<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_73(r, &g)?;
         r.close(g)?;
         v
@@ -3916,7 +3916,7 @@ fn ber_write_69(v: &PDSParameter<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_69<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PDSParameter<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_73(r, &g)?;
         r.close(g)?;
         v
@@ -3935,7 +3935,7 @@ fn ber_write_68(v: &PDSParameter<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_68<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PDSParameter<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_73(r, &g)?;
         r.close(g)?;
         v
@@ -3954,7 +3954,7 @@ fn ber_write_67(v: &UnformattedPostalAddress<'_>, w: &mut ber::Writer<'_>, der: 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_67<'a>(r: &mut ber::Reader<'a>) -> wire::Result<UnformattedPostalAddress<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_67(r, &g)?;
         r.close(g)?;
         v
@@ -3973,7 +3973,7 @@ fn ber_write_66(v: &PDSParameter<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_66<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PDSParameter<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_73(r, &g)?;
         r.close(g)?;
         v
@@ -3992,7 +3992,7 @@ fn ber_write_65(v: &PDSParameter<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_65<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PDSParameter<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_73(r, &g)?;
         r.close(g)?;
         v
@@ -4011,7 +4011,7 @@ fn ber_write_64(v: &PDSParameter<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_64<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PDSParameter<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_73(r, &g)?;
         r.close(g)?;
         v
@@ -4030,7 +4030,7 @@ fn ber_write_63(v: &PDSParameter<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_63<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PDSParameter<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_73(r, &g)?;
         r.close(g)?;
         v
@@ -4049,7 +4049,7 @@ fn ber_write_62(v: &PDSParameter<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_62<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PDSParameter<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_73(r, &g)?;
         r.close(g)?;
         v
@@ -4068,7 +4068,7 @@ fn ber_write_61(v: &PDSParameter<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_61<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PDSParameter<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_73(r, &g)?;
         r.close(g)?;
         v
@@ -4139,8 +4139,8 @@ fn ber_write_56(v: &wire::SequenceOf<'_, wire::Text<'_>>, w: &mut ber::Writer<'_
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_56<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, wire::Text<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_57)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_57))?;
         r.close(g)?;
         v
     };
@@ -4158,7 +4158,7 @@ fn ber_write_55(v: &TeletexPersonalName<'_>, w: &mut ber::Writer<'_>, der: bool)
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_55<'a>(r: &mut ber::Reader<'a>) -> wire::Result<TeletexPersonalName<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_55(r, &g)?;
         r.close(g)?;
         v
@@ -4219,7 +4219,7 @@ fn ber_write_51(v: &ExtensionAttribute<'_>, w: &mut ber::Writer<'_>, der: bool) 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_51<'a>(r: &mut ber::Reader<'a>) -> wire::Result<ExtensionAttribute<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_51(r, &g)?;
         r.close(g)?;
         v
@@ -4238,8 +4238,8 @@ fn ber_write_50(v: &wire::SequenceOf<'_, ExtensionAttribute<'_>>, w: &mut ber::W
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_50<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, ExtensionAttribute<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
-        let v = wire::SequenceOf::read_ber(r, &g, true, ber_read_51)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
+        let v = wire::SequenceOf::read_ber(r, &g, true, |r| r.below(ber_read_51))?;
         r.close(g)?;
         v
     };
@@ -4257,7 +4257,7 @@ fn ber_write_49(v: &BuiltInDomainDefinedAttribute<'_>, w: &mut ber::Writer<'_>, 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_49<'a>(r: &mut ber::Reader<'a>) -> wire::Result<BuiltInDomainDefinedAttribute<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_49(r, &g)?;
         r.close(g)?;
         v
@@ -4276,8 +4276,8 @@ fn ber_write_48(v: &wire::SequenceOf<'_, BuiltInDomainDefinedAttribute<'_>>, w: 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_48<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, BuiltInDomainDefinedAttribute<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_49)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_49))?;
         r.close(g)?;
         v
     };
@@ -4309,8 +4309,8 @@ fn ber_write_46(v: &wire::SequenceOf<'_, wire::Text<'_>>, w: &mut ber::Writer<'_
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_46<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, wire::Text<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_47)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_47))?;
         r.close(g)?;
         v
     };
@@ -4328,7 +4328,7 @@ fn ber_write_45(v: &PersonalName<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_45<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PersonalName<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
         let v = ber_read_contents_45(r, &g)?;
         r.close(g)?;
         v
@@ -4428,7 +4428,7 @@ fn ber_write_38(v: &AdministrationDomainName<'_>, w: &mut ber::Writer<'_>, der: 
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_38<'a>(r: &mut ber::Reader<'a>) -> wire::Result<AdministrationDomainName<'a>> {
-    let t0 = r.constructed(wire::TagClass::Application, 2)?;
+    let t0 = r.open(wire::TagClass::Application, 2)?;
     let v = ber_read_contents_38(r)?;
     r.close(t0)?;
     Ok(v)
@@ -4444,7 +4444,7 @@ fn ber_write_37(v: &CountryName<'_>, w: &mut ber::Writer<'_>, der: bool) -> wire
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_37<'a>(r: &mut ber::Reader<'a>) -> wire::Result<CountryName<'a>> {
-    let t0 = r.constructed(wire::TagClass::Application, 1)?;
+    let t0 = r.open(wire::TagClass::Application, 1)?;
     let v = ber_read_contents_37(r)?;
     r.close(t0)?;
     Ok(v)
@@ -4461,7 +4461,7 @@ fn ber_write_36(v: &BuiltInStandardAttributes<'_>, w: &mut ber::Writer<'_>, der:
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_36<'a>(r: &mut ber::Reader<'a>) -> wire::Result<BuiltInStandardAttributes<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_36(r, &g)?;
         r.close(g)?;
         v
@@ -4480,7 +4480,7 @@ fn ber_write_35(v: &ORAddress<'_>, w: &mut ber::Writer<'_>, der: bool) -> wire::
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_35<'a>(r: &mut ber::Reader<'a>) -> wire::Result<ORAddress<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_35(r, &g)?;
         r.close(g)?;
         v
@@ -4499,7 +4499,7 @@ fn ber_write_34(v: &AlgorithmIdentifier<'_>, w: &mut ber::Writer<'_>, der: bool)
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_34<'a>(r: &mut ber::Reader<'a>) -> wire::Result<AlgorithmIdentifier<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_34(r, &g)?;
         r.close(g)?;
         v
@@ -4518,7 +4518,7 @@ fn ber_write_33(v: &TBSCertList<'_>, w: &mut ber::Writer<'_>, der: bool) -> wire
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_33<'a>(r: &mut ber::Reader<'a>) -> wire::Result<TBSCertList<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_33(r, &g)?;
         r.close(g)?;
         v
@@ -4537,7 +4537,7 @@ fn ber_write_32(v: &CertificateList<'_>, w: &mut ber::Writer<'_>, der: bool) -> 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_32<'a>(r: &mut ber::Reader<'a>) -> wire::Result<CertificateList<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_32(r, &g)?;
         r.close(g)?;
         v
@@ -4556,7 +4556,7 @@ fn ber_write_31(v: &Extension<'_>, w: &mut ber::Writer<'_>, der: bool) -> wire::
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_31<'a>(r: &mut ber::Reader<'a>) -> wire::Result<Extension<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_31(r, &g)?;
         r.close(g)?;
         v
@@ -4575,8 +4575,8 @@ fn ber_write_30(v: &wire::SequenceOf<'_, Extension<'_>>, w: &mut ber::Writer<'_>
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_30<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, Extension<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_31)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_31))?;
         r.close(g)?;
         v
     };
@@ -4594,7 +4594,7 @@ fn ber_write_29(v: &SubjectPublicKeyInfo<'_>, w: &mut ber::Writer<'_>, der: bool
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_29<'a>(r: &mut ber::Reader<'a>) -> wire::Result<SubjectPublicKeyInfo<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_29(r, &g)?;
         r.close(g)?;
         v
@@ -4639,7 +4639,7 @@ fn ber_write_26(v: &Validity, w: &mut ber::Writer<'_>, der: bool) -> wire::Resul
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_26<'a>(r: &mut ber::Reader<'a>) -> wire::Result<Validity> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_26(r, &g)?;
         r.close(g)?;
         v
@@ -4692,7 +4692,7 @@ fn ber_write_23(v: &TBSCertificate<'_>, w: &mut ber::Writer<'_>, der: bool) -> w
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_23<'a>(r: &mut ber::Reader<'a>) -> wire::Result<TBSCertificate<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_23(r, &g)?;
         r.close(g)?;
         v
@@ -4711,7 +4711,7 @@ fn ber_write_22(v: &Certificate<'_>, w: &mut ber::Writer<'_>, der: bool) -> wire
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_22<'a>(r: &mut ber::Reader<'a>) -> wire::Result<Certificate<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_22(r, &g)?;
         r.close(g)?;
         v
@@ -4742,8 +4742,8 @@ fn ber_write_20(v: &wire::SequenceOf<'_, AttributeTypeAndValue<'_>>, w: &mut ber
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_20<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, AttributeTypeAndValue<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
-        let v = wire::SequenceOf::read_ber(r, &g, true, ber_read_3)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
+        let v = wire::SequenceOf::read_ber(r, &g, true, |r| r.below(ber_read_3))?;
         r.close(g)?;
         v
     };
@@ -4761,8 +4761,8 @@ fn ber_write_19(v: &wire::SequenceOf<'_, wire::SequenceOf<'_, AttributeTypeAndVa
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_19<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, wire::SequenceOf<'a, AttributeTypeAndValue<'a>>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_20)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_20))?;
         r.close(g)?;
         v
     };
@@ -4780,8 +4780,8 @@ fn ber_write_18(v: &wire::SequenceOf<'_, wire::SequenceOf<'_, AttributeTypeAndVa
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_18<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, wire::SequenceOf<'a, AttributeTypeAndValue<'a>>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_20)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_20))?;
         r.close(g)?;
         v
     };
@@ -4977,7 +4977,7 @@ fn ber_write_3(v: &AttributeTypeAndValue<'_>, w: &mut ber::Writer<'_>, der: bool
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_3<'a>(r: &mut ber::Reader<'a>) -> wire::Result<AttributeTypeAndValue<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_3(r, &g)?;
         r.close(g)?;
         v
@@ -5025,7 +5025,7 @@ fn ber_write_0(v: &Attribute<'_>, w: &mut ber::Writer<'_>, der: bool) -> wire::R
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_0<'a>(r: &mut ber::Reader<'a>) -> wire::Result<Attribute<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_0(r, &g)?;
         r.close(g)?;
         v
@@ -5045,11 +5045,11 @@ fn ber_read_contents_0<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Re
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_type = ber_read_1(r)?;
+    let f_type = r.below(ber_read_1)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_values = ber_read_126(r)?;
+    let f_values = r.below(ber_read_126)?;
 
     Ok(Attribute { r#type: f_type, values: f_values })
 }
@@ -5065,8 +5065,8 @@ fn ber_write_126(v: &wire::SequenceOf<'_, wire::Octets<'_>>, w: &mut ber::Writer
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_126<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, wire::Octets<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
-        let v = wire::SequenceOf::read_ber(r, &g, true, ber_read_2)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
+        let v = wire::SequenceOf::read_ber(r, &g, true, |r| r.below(ber_read_2))?;
         r.close(g)?;
         v
     };
@@ -5085,11 +5085,11 @@ fn ber_read_contents_3<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Re
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_type = ber_read_1(r)?;
+    let f_type = r.below(ber_read_1)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_value = ber_read_2(r)?;
+    let f_value = r.below(ber_read_2)?;
 
     Ok(AttributeTypeAndValue { r#type: f_type, value: f_value })
 }
@@ -5108,11 +5108,11 @@ fn ber_write_contents_4(v: &X520name<'_>, w: &mut ber::Writer<'_>, der: bool) ->
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_4<'a>(r: &mut ber::Reader<'a>) -> wire::Result<X520name<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 20)) => Ok(X520name::TeletexString(ber_read_127(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(X520name::PrintableString(ber_read_128(r)?)),
-        Some((wire::TagClass::Universal, 28)) => Ok(X520name::UniversalString(ber_read_129(r)?)),
-        Some((wire::TagClass::Universal, 12)) => Ok(X520name::Utf8String(ber_read_130(r)?)),
-        Some((wire::TagClass::Universal, 30)) => Ok(X520name::BmpString(ber_read_131(r)?)),
+        Some((wire::TagClass::Universal, 20)) => Ok(X520name::TeletexString(r.below(ber_read_127)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(X520name::PrintableString(r.below(ber_read_128)?)),
+        Some((wire::TagClass::Universal, 28)) => Ok(X520name::UniversalString(r.below(ber_read_129)?)),
+        Some((wire::TagClass::Universal, 12)) => Ok(X520name::Utf8String(r.below(ber_read_130)?)),
+        Some((wire::TagClass::Universal, 30)) => Ok(X520name::BmpString(r.below(ber_read_131)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -5201,11 +5201,11 @@ fn ber_write_contents_5(v: &X520CommonName<'_>, w: &mut ber::Writer<'_>, der: bo
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_5<'a>(r: &mut ber::Reader<'a>) -> wire::Result<X520CommonName<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 20)) => Ok(X520CommonName::TeletexString(ber_read_132(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(X520CommonName::PrintableString(ber_read_133(r)?)),
-        Some((wire::TagClass::Universal, 28)) => Ok(X520CommonName::UniversalString(ber_read_134(r)?)),
-        Some((wire::TagClass::Universal, 12)) => Ok(X520CommonName::Utf8String(ber_read_135(r)?)),
-        Some((wire::TagClass::Universal, 30)) => Ok(X520CommonName::BmpString(ber_read_136(r)?)),
+        Some((wire::TagClass::Universal, 20)) => Ok(X520CommonName::TeletexString(r.below(ber_read_132)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(X520CommonName::PrintableString(r.below(ber_read_133)?)),
+        Some((wire::TagClass::Universal, 28)) => Ok(X520CommonName::UniversalString(r.below(ber_read_134)?)),
+        Some((wire::TagClass::Universal, 12)) => Ok(X520CommonName::Utf8String(r.below(ber_read_135)?)),
+        Some((wire::TagClass::Universal, 30)) => Ok(X520CommonName::BmpString(r.below(ber_read_136)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -5294,11 +5294,11 @@ fn ber_write_contents_6(v: &X520LocalityName<'_>, w: &mut ber::Writer<'_>, der: 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_6<'a>(r: &mut ber::Reader<'a>) -> wire::Result<X520LocalityName<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 20)) => Ok(X520LocalityName::TeletexString(ber_read_137(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(X520LocalityName::PrintableString(ber_read_138(r)?)),
-        Some((wire::TagClass::Universal, 28)) => Ok(X520LocalityName::UniversalString(ber_read_139(r)?)),
-        Some((wire::TagClass::Universal, 12)) => Ok(X520LocalityName::Utf8String(ber_read_140(r)?)),
-        Some((wire::TagClass::Universal, 30)) => Ok(X520LocalityName::BmpString(ber_read_141(r)?)),
+        Some((wire::TagClass::Universal, 20)) => Ok(X520LocalityName::TeletexString(r.below(ber_read_137)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(X520LocalityName::PrintableString(r.below(ber_read_138)?)),
+        Some((wire::TagClass::Universal, 28)) => Ok(X520LocalityName::UniversalString(r.below(ber_read_139)?)),
+        Some((wire::TagClass::Universal, 12)) => Ok(X520LocalityName::Utf8String(r.below(ber_read_140)?)),
+        Some((wire::TagClass::Universal, 30)) => Ok(X520LocalityName::BmpString(r.below(ber_read_141)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -5387,11 +5387,11 @@ fn ber_write_contents_7(v: &X520StateOrProvinceName<'_>, w: &mut ber::Writer<'_>
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_7<'a>(r: &mut ber::Reader<'a>) -> wire::Result<X520StateOrProvinceName<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 20)) => Ok(X520StateOrProvinceName::TeletexString(ber_read_142(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(X520StateOrProvinceName::PrintableString(ber_read_143(r)?)),
-        Some((wire::TagClass::Universal, 28)) => Ok(X520StateOrProvinceName::UniversalString(ber_read_144(r)?)),
-        Some((wire::TagClass::Universal, 12)) => Ok(X520StateOrProvinceName::Utf8String(ber_read_145(r)?)),
-        Some((wire::TagClass::Universal, 30)) => Ok(X520StateOrProvinceName::BmpString(ber_read_146(r)?)),
+        Some((wire::TagClass::Universal, 20)) => Ok(X520StateOrProvinceName::TeletexString(r.below(ber_read_142)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(X520StateOrProvinceName::PrintableString(r.below(ber_read_143)?)),
+        Some((wire::TagClass::Universal, 28)) => Ok(X520StateOrProvinceName::UniversalString(r.below(ber_read_144)?)),
+        Some((wire::TagClass::Universal, 12)) => Ok(X520StateOrProvinceName::Utf8String(r.below(ber_read_145)?)),
+        Some((wire::TagClass::Universal, 30)) => Ok(X520StateOrProvinceName::BmpString(r.below(ber_read_146)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -5480,11 +5480,11 @@ fn ber_write_contents_8(v: &X520OrganizationName<'_>, w: &mut ber::Writer<'_>, d
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_8<'a>(r: &mut ber::Reader<'a>) -> wire::Result<X520OrganizationName<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 20)) => Ok(X520OrganizationName::TeletexString(ber_read_147(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(X520OrganizationName::PrintableString(ber_read_148(r)?)),
-        Some((wire::TagClass::Universal, 28)) => Ok(X520OrganizationName::UniversalString(ber_read_149(r)?)),
-        Some((wire::TagClass::Universal, 12)) => Ok(X520OrganizationName::Utf8String(ber_read_150(r)?)),
-        Some((wire::TagClass::Universal, 30)) => Ok(X520OrganizationName::BmpString(ber_read_151(r)?)),
+        Some((wire::TagClass::Universal, 20)) => Ok(X520OrganizationName::TeletexString(r.below(ber_read_147)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(X520OrganizationName::PrintableString(r.below(ber_read_148)?)),
+        Some((wire::TagClass::Universal, 28)) => Ok(X520OrganizationName::UniversalString(r.below(ber_read_149)?)),
+        Some((wire::TagClass::Universal, 12)) => Ok(X520OrganizationName::Utf8String(r.below(ber_read_150)?)),
+        Some((wire::TagClass::Universal, 30)) => Ok(X520OrganizationName::BmpString(r.below(ber_read_151)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -5573,11 +5573,11 @@ fn ber_write_contents_9(v: &X520OrganizationalUnitName<'_>, w: &mut ber::Writer<
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_9<'a>(r: &mut ber::Reader<'a>) -> wire::Result<X520OrganizationalUnitName<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 20)) => Ok(X520OrganizationalUnitName::TeletexString(ber_read_152(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(X520OrganizationalUnitName::PrintableString(ber_read_153(r)?)),
-        Some((wire::TagClass::Universal, 28)) => Ok(X520OrganizationalUnitName::UniversalString(ber_read_154(r)?)),
-        Some((wire::TagClass::Universal, 12)) => Ok(X520OrganizationalUnitName::Utf8String(ber_read_155(r)?)),
-        Some((wire::TagClass::Universal, 30)) => Ok(X520OrganizationalUnitName::BmpString(ber_read_156(r)?)),
+        Some((wire::TagClass::Universal, 20)) => Ok(X520OrganizationalUnitName::TeletexString(r.below(ber_read_152)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(X520OrganizationalUnitName::PrintableString(r.below(ber_read_153)?)),
+        Some((wire::TagClass::Universal, 28)) => Ok(X520OrganizationalUnitName::UniversalString(r.below(ber_read_154)?)),
+        Some((wire::TagClass::Universal, 12)) => Ok(X520OrganizationalUnitName::Utf8String(r.below(ber_read_155)?)),
+        Some((wire::TagClass::Universal, 30)) => Ok(X520OrganizationalUnitName::BmpString(r.below(ber_read_156)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -5666,11 +5666,11 @@ fn ber_write_contents_10(v: &X520Title<'_>, w: &mut ber::Writer<'_>, der: bool) 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_10<'a>(r: &mut ber::Reader<'a>) -> wire::Result<X520Title<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 20)) => Ok(X520Title::TeletexString(ber_read_157(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(X520Title::PrintableString(ber_read_158(r)?)),
-        Some((wire::TagClass::Universal, 28)) => Ok(X520Title::UniversalString(ber_read_159(r)?)),
-        Some((wire::TagClass::Universal, 12)) => Ok(X520Title::Utf8String(ber_read_160(r)?)),
-        Some((wire::TagClass::Universal, 30)) => Ok(X520Title::BmpString(ber_read_161(r)?)),
+        Some((wire::TagClass::Universal, 20)) => Ok(X520Title::TeletexString(r.below(ber_read_157)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(X520Title::PrintableString(r.below(ber_read_158)?)),
+        Some((wire::TagClass::Universal, 28)) => Ok(X520Title::UniversalString(r.below(ber_read_159)?)),
+        Some((wire::TagClass::Universal, 12)) => Ok(X520Title::Utf8String(r.below(ber_read_160)?)),
+        Some((wire::TagClass::Universal, 30)) => Ok(X520Title::BmpString(r.below(ber_read_161)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -5759,11 +5759,11 @@ fn ber_write_contents_14(v: &X520Pseudonym<'_>, w: &mut ber::Writer<'_>, der: bo
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_14<'a>(r: &mut ber::Reader<'a>) -> wire::Result<X520Pseudonym<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 20)) => Ok(X520Pseudonym::TeletexString(ber_read_162(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(X520Pseudonym::PrintableString(ber_read_163(r)?)),
-        Some((wire::TagClass::Universal, 28)) => Ok(X520Pseudonym::UniversalString(ber_read_164(r)?)),
-        Some((wire::TagClass::Universal, 12)) => Ok(X520Pseudonym::Utf8String(ber_read_165(r)?)),
-        Some((wire::TagClass::Universal, 30)) => Ok(X520Pseudonym::BmpString(ber_read_166(r)?)),
+        Some((wire::TagClass::Universal, 20)) => Ok(X520Pseudonym::TeletexString(r.below(ber_read_162)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(X520Pseudonym::PrintableString(r.below(ber_read_163)?)),
+        Some((wire::TagClass::Universal, 28)) => Ok(X520Pseudonym::UniversalString(r.below(ber_read_164)?)),
+        Some((wire::TagClass::Universal, 12)) => Ok(X520Pseudonym::Utf8String(r.below(ber_read_165)?)),
+        Some((wire::TagClass::Universal, 30)) => Ok(X520Pseudonym::BmpString(r.below(ber_read_166)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -5848,7 +5848,7 @@ fn ber_write_contents_17(v: &Name<'_>, w: &mut ber::Writer<'_>, der: bool) -> wi
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_17<'a>(r: &mut ber::Reader<'a>) -> wire::Result<Name<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 16)) => Ok(Name::RdnSequence(ber_read_18(r)?)),
+        Some((wire::TagClass::Universal, 16)) => Ok(Name::RdnSequence(r.below(ber_read_18)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -5867,11 +5867,11 @@ fn ber_write_contents_21(v: &DirectoryString<'_>, w: &mut ber::Writer<'_>, der: 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_21<'a>(r: &mut ber::Reader<'a>) -> wire::Result<DirectoryString<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 20)) => Ok(DirectoryString::TeletexString(ber_read_167(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(DirectoryString::PrintableString(ber_read_168(r)?)),
-        Some((wire::TagClass::Universal, 28)) => Ok(DirectoryString::UniversalString(ber_read_169(r)?)),
-        Some((wire::TagClass::Universal, 12)) => Ok(DirectoryString::Utf8String(ber_read_170(r)?)),
-        Some((wire::TagClass::Universal, 30)) => Ok(DirectoryString::BmpString(ber_read_171(r)?)),
+        Some((wire::TagClass::Universal, 20)) => Ok(DirectoryString::TeletexString(r.below(ber_read_167)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(DirectoryString::PrintableString(r.below(ber_read_168)?)),
+        Some((wire::TagClass::Universal, 28)) => Ok(DirectoryString::UniversalString(r.below(ber_read_169)?)),
+        Some((wire::TagClass::Universal, 12)) => Ok(DirectoryString::Utf8String(r.below(ber_read_170)?)),
+        Some((wire::TagClass::Universal, 30)) => Ok(DirectoryString::BmpString(r.below(ber_read_171)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -5959,15 +5959,15 @@ fn ber_read_contents_22<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_tbs_certificate = ber_read_23(r)?;
+    let f_tbs_certificate = r.below(ber_read_23)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_signature_algorithm = ber_read_34(r)?;
+    let f_signature_algorithm = r.below(ber_read_34)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_signature = ber_read_172(r)?;
+    let f_signature = r.below(ber_read_172)?;
 
     Ok(Certificate { tbs_certificate: f_tbs_certificate, signature_algorithm: f_signature_algorithm, signature: f_signature })
 }
@@ -6011,8 +6011,13 @@ fn ber_write_contents_23(v: &TBSCertificate<'_>, w: &mut ber::Writer<'_>, der: b
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_23<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<TBSCertificate<'a>> {
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let f_version = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 0))) {
-        let x = ber_read_173(r)?;
+        let x = r.below(ber_read_173)?;
 
         if r.der() && !(x != wire::Integer::new(0)) {
             return Err(wire::Error::decode("A member is encoded with its default value, which DER leaves out.", r.position()));
@@ -6025,39 +6030,39 @@ fn ber_read_contents_23<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_serial_number = ber_read_25(r)?;
+    let f_serial_number = r.below(ber_read_25)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_signature = ber_read_34(r)?;
+    let f_signature = r.below(ber_read_34)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_issuer = ber_read_17(r)?;
+    let f_issuer = r.below(ber_read_17)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_validity = ber_read_26(r)?;
+    let f_validity = r.below(ber_read_26)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_subject = ber_read_17(r)?;
+    let f_subject = r.below(ber_read_17)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_subject_public_key_info = ber_read_29(r)?;
+    let f_subject_public_key_info = r.below(ber_read_29)?;
     let f_issuer_unique_id = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 1))) {
-        Some(ber_read_174(r)?)
+        Some(r.below(ber_read_174)?)
     } else {
         None
     };
     let f_subject_unique_id = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 2))) {
-        Some(ber_read_175(r)?)
+        Some(r.below(ber_read_175)?)
     } else {
         None
     };
     let f_extensions = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 3))) {
-        Some(ber_read_176(r)?)
+        Some(r.below(ber_read_176)?)
     } else {
         None
     };
@@ -6077,10 +6082,10 @@ fn ber_write_176(v: &wire::SequenceOf<'_, Extension<'_>>, w: &mut ber::Writer<'_
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_176<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, Extension<'a>>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 3)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 3)?;
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_31)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_31))?;
         r.close(g)?;
         v
     };
@@ -6128,7 +6133,7 @@ fn ber_write_173(v: &wire::Integer<'_>, w: &mut ber::Writer<'_>, der: bool) -> w
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_173<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::Integer<'a>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 0)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 0)?;
     let v = {
         let c = r.primitive(wire::TagClass::Universal, 2)?;
         ber::big_integer(r, c)?
@@ -6149,11 +6154,11 @@ fn ber_read_contents_26<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_not_before = ber_read_27(r)?;
+    let f_not_before = r.below(ber_read_27)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_not_after = ber_read_27(r)?;
+    let f_not_after = r.below(ber_read_27)?;
 
     Ok(Validity { not_before: f_not_before, not_after: f_not_after })
 }
@@ -6169,8 +6174,8 @@ fn ber_write_contents_27(v: &Time, w: &mut ber::Writer<'_>, der: bool) -> wire::
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_27<'a>(r: &mut ber::Reader<'a>) -> wire::Result<Time> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 23)) => Ok(Time::UtcTime(ber_read_177(r)?)),
-        Some((wire::TagClass::Universal, 24)) => Ok(Time::GeneralTime(ber_read_178(r)?)),
+        Some((wire::TagClass::Universal, 23)) => Ok(Time::UtcTime(r.below(ber_read_177)?)),
+        Some((wire::TagClass::Universal, 24)) => Ok(Time::GeneralTime(r.below(ber_read_178)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -6221,11 +6226,11 @@ fn ber_read_contents_29<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_algorithm = ber_read_34(r)?;
+    let f_algorithm = r.below(ber_read_34)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_subject_public_key = ber_read_179(r)?;
+    let f_subject_public_key = r.below(ber_read_179)?;
 
     Ok(SubjectPublicKeyInfo { algorithm: f_algorithm, subject_public_key: f_subject_public_key })
 }
@@ -6259,9 +6264,9 @@ fn ber_read_contents_31<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_extn_id = ber_read_180(r)?;
+    let f_extn_id = r.below(ber_read_180)?;
     let f_critical = if matches!(r.peek_in(g)?, Some((wire::TagClass::Universal, 1))) {
-        let x = ber_read_181(r)?;
+        let x = r.below(ber_read_181)?;
 
         if r.der() && !(x) {
             return Err(wire::Error::decode("A member is encoded with its default value, which DER leaves out.", r.position()));
@@ -6274,7 +6279,7 @@ fn ber_read_contents_31<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_extn_value = ber_read_182(r)?;
+    let f_extn_value = r.below(ber_read_182)?;
 
     Ok(Extension { extn_id: f_extn_id, critical: f_critical, extn_value: f_extn_value })
 }
@@ -6340,15 +6345,15 @@ fn ber_read_contents_32<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_tbs_cert_list = ber_read_33(r)?;
+    let f_tbs_cert_list = r.below(ber_read_33)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_signature_algorithm = ber_read_34(r)?;
+    let f_signature_algorithm = r.below(ber_read_34)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_signature = ber_read_183(r)?;
+    let f_signature = r.below(ber_read_183)?;
 
     Ok(CertificateList { tbs_cert_list: f_tbs_cert_list, signature_algorithm: f_signature_algorithm, signature: f_signature })
 }
@@ -6389,35 +6394,40 @@ fn ber_write_contents_33(v: &TBSCertList<'_>, w: &mut ber::Writer<'_>, der: bool
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_33<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<TBSCertList<'a>> {
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let f_version = if matches!(r.peek_in(g)?, Some((wire::TagClass::Universal, 2))) {
-        Some(ber_read_24(r)?)
+        Some(r.below(ber_read_24)?)
     } else {
         None
     };
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_signature = ber_read_34(r)?;
+    let f_signature = r.below(ber_read_34)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_issuer = ber_read_17(r)?;
+    let f_issuer = r.below(ber_read_17)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_this_update = ber_read_27(r)?;
+    let f_this_update = r.below(ber_read_27)?;
     let f_next_update = if matches!(r.peek_in(g)?, Some((wire::TagClass::Universal, 23) | (wire::TagClass::Universal, 24))) {
-        Some(ber_read_27(r)?)
+        Some(r.below(ber_read_27)?)
     } else {
         None
     };
     let f_revoked_certificates = if matches!(r.peek_in(g)?, Some((wire::TagClass::Universal, 16))) {
-        Some(ber_read_185(r)?)
+        Some(r.below(ber_read_185)?)
     } else {
         None
     };
     let f_crl_extensions = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 0))) {
-        Some(ber_read_186(r)?)
+        Some(r.below(ber_read_186)?)
     } else {
         None
     };
@@ -6437,10 +6447,10 @@ fn ber_write_186(v: &wire::SequenceOf<'_, Extension<'_>>, w: &mut ber::Writer<'_
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_186<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, Extension<'a>>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 0)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 0)?;
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_31)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_31))?;
         r.close(g)?;
         v
     };
@@ -6459,8 +6469,8 @@ fn ber_write_185(v: &wire::SequenceOf<'_, TBSCertListRevokedCertificatesItem<'_>
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_185<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, TBSCertListRevokedCertificatesItem<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_184)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_184))?;
         r.close(g)?;
         v
     };
@@ -6478,7 +6488,7 @@ fn ber_write_184(v: &TBSCertListRevokedCertificatesItem<'_>, w: &mut ber::Writer
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_184<'a>(r: &mut ber::Reader<'a>) -> wire::Result<TBSCertListRevokedCertificatesItem<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_184(r, &g)?;
         r.close(g)?;
         v
@@ -6501,13 +6511,13 @@ fn ber_read_contents_184<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_user_certificate = ber_read_25(r)?;
+    let f_user_certificate = r.below(ber_read_25)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_revocation_date = ber_read_27(r)?;
+    let f_revocation_date = r.below(ber_read_27)?;
     let f_crl_entry_extensions = if matches!(r.peek_in(g)?, Some((wire::TagClass::Universal, 16))) {
-        Some(ber_read_30(r)?)
+        Some(r.below(ber_read_30)?)
     } else {
         None
     };
@@ -6529,9 +6539,9 @@ fn ber_read_contents_34<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_algorithm = ber_read_187(r)?;
+    let f_algorithm = r.below(ber_read_187)?;
     let f_parameters = if r.peek_in(g)?.is_some() {
-        Some(ber_read_188(r)?)
+        Some(r.below(ber_read_188)?)
     } else {
         None
     };
@@ -6585,14 +6595,14 @@ fn ber_read_contents_35<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_built_in_standard_attributes = ber_read_36(r)?;
+    let f_built_in_standard_attributes = r.below(ber_read_36)?;
     let f_built_in_domain_defined_attributes = if matches!(r.peek_in(g)?, Some((wire::TagClass::Universal, 16))) {
-        Some(ber_read_48(r)?)
+        Some(r.below(ber_read_48)?)
     } else {
         None
     };
     let f_extension_attributes = if matches!(r.peek_in(g)?, Some((wire::TagClass::Universal, 17))) {
-        Some(ber_read_50(r)?)
+        Some(r.below(ber_read_50)?)
     } else {
         None
     };
@@ -6634,48 +6644,53 @@ fn ber_write_contents_36(v: &BuiltInStandardAttributes<'_>, w: &mut ber::Writer<
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_36<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<BuiltInStandardAttributes<'a>> {
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let f_country_name = if matches!(r.peek_in(g)?, Some((wire::TagClass::Application, 1))) {
-        Some(ber_read_37(r)?)
+        Some(r.below(ber_read_37)?)
     } else {
         None
     };
     let f_administration_domain_name = if matches!(r.peek_in(g)?, Some((wire::TagClass::Application, 2))) {
-        Some(ber_read_38(r)?)
+        Some(r.below(ber_read_38)?)
     } else {
         None
     };
     let f_network_address = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 0))) {
-        Some(ber_read_189(r)?)
+        Some(r.below(ber_read_189)?)
     } else {
         None
     };
     let f_terminal_identifier = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 1))) {
-        Some(ber_read_190(r)?)
+        Some(r.below(ber_read_190)?)
     } else {
         None
     };
     let f_private_domain_name = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 2))) {
-        Some(ber_read_191(r)?)
+        Some(r.below(ber_read_191)?)
     } else {
         None
     };
     let f_organization_name = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 3))) {
-        Some(ber_read_192(r)?)
+        Some(r.below(ber_read_192)?)
     } else {
         None
     };
     let f_numeric_user_identifier = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 4))) {
-        Some(ber_read_193(r)?)
+        Some(r.below(ber_read_193)?)
     } else {
         None
     };
     let f_personal_name = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 5))) {
-        Some(ber_read_194(r)?)
+        Some(r.below(ber_read_194)?)
     } else {
         None
     };
     let f_organizational_unit_names = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 6))) {
-        Some(ber_read_195(r)?)
+        Some(r.below(ber_read_195)?)
     } else {
         None
     };
@@ -6694,8 +6709,8 @@ fn ber_write_195(v: &wire::SequenceOf<'_, wire::Text<'_>>, w: &mut ber::Writer<'
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_195<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, wire::Text<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::ContextSpecific, 6)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_47)?;
+        let g = r.open(wire::TagClass::ContextSpecific, 6)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_47))?;
         r.close(g)?;
         v
     };
@@ -6713,7 +6728,7 @@ fn ber_write_194(v: &PersonalName<'_>, w: &mut ber::Writer<'_>, der: bool) -> wi
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_194<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PersonalName<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::ContextSpecific, 5)?;
+        let g = r.open(wire::TagClass::ContextSpecific, 5)?;
         let v = ber_read_contents_45(r, &g)?;
         r.close(g)?;
         v
@@ -6759,7 +6774,7 @@ fn ber_write_191(v: &PrivateDomainName<'_>, w: &mut ber::Writer<'_>, der: bool) 
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_191<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PrivateDomainName<'a>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 2)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 2)?;
     let v = ber_read_contents_42(r)?;
     r.close(t0)?;
     Ok(v)
@@ -6804,8 +6819,8 @@ fn ber_write_contents_37(v: &CountryName<'_>, w: &mut ber::Writer<'_>, der: bool
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_37<'a>(r: &mut ber::Reader<'a>) -> wire::Result<CountryName<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 18)) => Ok(CountryName::X121DccCode(ber_read_196(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(CountryName::Iso3166Alpha2Code(ber_read_197(r)?)),
+        Some((wire::TagClass::Universal, 18)) => Ok(CountryName::X121DccCode(r.below(ber_read_196)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(CountryName::Iso3166Alpha2Code(r.below(ber_read_197)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -6849,8 +6864,8 @@ fn ber_write_contents_38(v: &AdministrationDomainName<'_>, w: &mut ber::Writer<'
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_38<'a>(r: &mut ber::Reader<'a>) -> wire::Result<AdministrationDomainName<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 18)) => Ok(AdministrationDomainName::Numeric(ber_read_198(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(AdministrationDomainName::Printable(ber_read_199(r)?)),
+        Some((wire::TagClass::Universal, 18)) => Ok(AdministrationDomainName::Numeric(r.below(ber_read_198)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(AdministrationDomainName::Printable(r.below(ber_read_199)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -6894,8 +6909,8 @@ fn ber_write_contents_42(v: &PrivateDomainName<'_>, w: &mut ber::Writer<'_>, der
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_42<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PrivateDomainName<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 18)) => Ok(PrivateDomainName::Numeric(ber_read_200(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(PrivateDomainName::Printable(ber_read_201(r)?)),
+        Some((wire::TagClass::Universal, 18)) => Ok(PrivateDomainName::Numeric(r.below(ber_read_200)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(PrivateDomainName::Printable(r.below(ber_read_201)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -6953,6 +6968,11 @@ fn ber_read_contents_45<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     let mut f_given_name = None;
     let mut f_initials = None;
     let mut f_generation_qualifier = None;
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let mut last = None;
     while let Some(tag) = r.peek_in(g)? {
         if r.der() {
@@ -6960,10 +6980,10 @@ fn ber_read_contents_45<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
         }
 
         match tag {
-            (wire::TagClass::ContextSpecific, 0) if f_surname.is_none() => f_surname = Some(ber_read_202(r)?),
-            (wire::TagClass::ContextSpecific, 1) if f_given_name.is_none() => f_given_name = Some(ber_read_203(r)?),
-            (wire::TagClass::ContextSpecific, 2) if f_initials.is_none() => f_initials = Some(ber_read_204(r)?),
-            (wire::TagClass::ContextSpecific, 3) if f_generation_qualifier.is_none() => f_generation_qualifier = Some(ber_read_205(r)?),
+            (wire::TagClass::ContextSpecific, 0) if f_surname.is_none() => f_surname = Some(r.below(ber_read_202)?),
+            (wire::TagClass::ContextSpecific, 1) if f_given_name.is_none() => f_given_name = Some(r.below(ber_read_203)?),
+            (wire::TagClass::ContextSpecific, 2) if f_initials.is_none() => f_initials = Some(r.below(ber_read_204)?),
+            (wire::TagClass::ContextSpecific, 3) if f_generation_qualifier.is_none() => f_generation_qualifier = Some(r.below(ber_read_205)?),
             _ => return Err(wire::Error::decode("Expected the tag of a member.", r.position())),
         }
     }
@@ -7041,11 +7061,11 @@ fn ber_read_contents_49<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_type = ber_read_206(r)?;
+    let f_type = r.below(ber_read_206)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_value = ber_read_207(r)?;
+    let f_value = r.below(ber_read_207)?;
 
     Ok(BuiltInDomainDefinedAttribute { r#type: f_type, value: f_value })
 }
@@ -7090,11 +7110,11 @@ fn ber_read_contents_51<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_extension_attribute_type = ber_read_208(r)?;
+    let f_extension_attribute_type = r.below(ber_read_208)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_extension_attribute_value = ber_read_209(r)?;
+    let f_extension_attribute_value = r.below(ber_read_209)?;
 
     Ok(ExtensionAttribute { extension_attribute_type: f_extension_attribute_type, extension_attribute_value: f_extension_attribute_value })
 }
@@ -7109,7 +7129,7 @@ fn ber_write_209(v: &wire::Octets<'_>, w: &mut ber::Writer<'_>, der: bool) -> wi
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_209<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::Octets<'a>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 1)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 1)?;
     let v = wire::Octets::new(r.any()?);
     r.close(t0)?;
     Ok(v)
@@ -7157,6 +7177,11 @@ fn ber_read_contents_55<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     let mut f_given_name = None;
     let mut f_initials = None;
     let mut f_generation_qualifier = None;
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let mut last = None;
     while let Some(tag) = r.peek_in(g)? {
         if r.der() {
@@ -7164,10 +7189,10 @@ fn ber_read_contents_55<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
         }
 
         match tag {
-            (wire::TagClass::ContextSpecific, 0) if f_surname.is_none() => f_surname = Some(ber_read_210(r)?),
-            (wire::TagClass::ContextSpecific, 1) if f_given_name.is_none() => f_given_name = Some(ber_read_211(r)?),
-            (wire::TagClass::ContextSpecific, 2) if f_initials.is_none() => f_initials = Some(ber_read_212(r)?),
-            (wire::TagClass::ContextSpecific, 3) if f_generation_qualifier.is_none() => f_generation_qualifier = Some(ber_read_213(r)?),
+            (wire::TagClass::ContextSpecific, 0) if f_surname.is_none() => f_surname = Some(r.below(ber_read_210)?),
+            (wire::TagClass::ContextSpecific, 1) if f_given_name.is_none() => f_given_name = Some(r.below(ber_read_211)?),
+            (wire::TagClass::ContextSpecific, 2) if f_initials.is_none() => f_initials = Some(r.below(ber_read_212)?),
+            (wire::TagClass::ContextSpecific, 3) if f_generation_qualifier.is_none() => f_generation_qualifier = Some(r.below(ber_read_213)?),
             _ => return Err(wire::Error::decode("Expected the tag of a member.", r.position())),
         }
     }
@@ -7244,8 +7269,8 @@ fn ber_write_contents_59(v: &PhysicalDeliveryCountryName<'_>, w: &mut ber::Write
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_59<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PhysicalDeliveryCountryName<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 18)) => Ok(PhysicalDeliveryCountryName::X121DccCode(ber_read_214(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(PhysicalDeliveryCountryName::Iso3166Alpha2Code(ber_read_215(r)?)),
+        Some((wire::TagClass::Universal, 18)) => Ok(PhysicalDeliveryCountryName::X121DccCode(r.below(ber_read_214)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(PhysicalDeliveryCountryName::Iso3166Alpha2Code(r.below(ber_read_215)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -7289,8 +7314,8 @@ fn ber_write_contents_60(v: &PostalCode<'_>, w: &mut ber::Writer<'_>, der: bool)
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_60<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PostalCode<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 18)) => Ok(PostalCode::NumericCode(ber_read_216(r)?)),
-        Some((wire::TagClass::Universal, 19)) => Ok(PostalCode::PrintableCode(ber_read_217(r)?)),
+        Some((wire::TagClass::Universal, 18)) => Ok(PostalCode::NumericCode(r.below(ber_read_216)?)),
+        Some((wire::TagClass::Universal, 19)) => Ok(PostalCode::PrintableCode(r.below(ber_read_217)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -7342,6 +7367,11 @@ fn ber_write_contents_67(v: &UnformattedPostalAddress<'_>, w: &mut ber::Writer<'
 fn ber_read_contents_67<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<UnformattedPostalAddress<'a>> {
     let mut f_printable_address = None;
     let mut f_teletex_string = None;
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let mut last = None;
     while let Some(tag) = r.peek_in(g)? {
         if r.der() {
@@ -7349,8 +7379,8 @@ fn ber_read_contents_67<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
         }
 
         match tag {
-            (wire::TagClass::Universal, 16) if f_printable_address.is_none() => f_printable_address = Some(ber_read_219(r)?),
-            (wire::TagClass::Universal, 20) if f_teletex_string.is_none() => f_teletex_string = Some(ber_read_220(r)?),
+            (wire::TagClass::Universal, 16) if f_printable_address.is_none() => f_printable_address = Some(r.below(ber_read_219)?),
+            (wire::TagClass::Universal, 20) if f_teletex_string.is_none() => f_teletex_string = Some(r.below(ber_read_220)?),
             _ => return Err(wire::Error::decode("Expected the tag of a member.", r.position())),
         }
     }
@@ -7384,8 +7414,8 @@ fn ber_write_219(v: &wire::SequenceOf<'_, wire::Text<'_>>, w: &mut ber::Writer<'
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_219<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, wire::Text<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_218)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_218))?;
         r.close(g)?;
         v
     };
@@ -7425,6 +7455,11 @@ fn ber_write_contents_73(v: &PDSParameter<'_>, w: &mut ber::Writer<'_>, der: boo
 fn ber_read_contents_73<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<PDSParameter<'a>> {
     let mut f_printable_string = None;
     let mut f_teletex_string = None;
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let mut last = None;
     while let Some(tag) = r.peek_in(g)? {
         if r.der() {
@@ -7432,8 +7467,8 @@ fn ber_read_contents_73<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
         }
 
         match tag {
-            (wire::TagClass::Universal, 19) if f_printable_string.is_none() => f_printable_string = Some(ber_read_221(r)?),
-            (wire::TagClass::Universal, 20) if f_teletex_string.is_none() => f_teletex_string = Some(ber_read_222(r)?),
+            (wire::TagClass::Universal, 19) if f_printable_string.is_none() => f_printable_string = Some(r.below(ber_read_221)?),
+            (wire::TagClass::Universal, 20) if f_teletex_string.is_none() => f_teletex_string = Some(r.below(ber_read_222)?),
             _ => return Err(wire::Error::decode("Expected the tag of a member.", r.position())),
         }
     }
@@ -7481,8 +7516,8 @@ fn ber_write_contents_74(v: &ExtendedNetworkAddress<'_>, w: &mut ber::Writer<'_>
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_74<'a>(r: &mut ber::Reader<'a>) -> wire::Result<ExtendedNetworkAddress<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 16)) => Ok(ExtendedNetworkAddress::E1634Address(ber_read_225(r)?)),
-        Some((wire::TagClass::ContextSpecific, 0)) => Ok(ExtendedNetworkAddress::PsapAddress(ber_read_226(r)?)),
+        Some((wire::TagClass::Universal, 16)) => Ok(ExtendedNetworkAddress::E1634Address(r.below(ber_read_225)?)),
+        Some((wire::TagClass::ContextSpecific, 0)) => Ok(ExtendedNetworkAddress::PsapAddress(r.below(ber_read_226)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -7498,7 +7533,7 @@ fn ber_write_226(v: &PresentationAddress<'_>, w: &mut ber::Writer<'_>, der: bool
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_226<'a>(r: &mut ber::Reader<'a>) -> wire::Result<PresentationAddress<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::ContextSpecific, 0)?;
+        let g = r.open(wire::TagClass::ContextSpecific, 0)?;
         let v = ber_read_contents_75(r, &g)?;
         r.close(g)?;
         v
@@ -7517,7 +7552,7 @@ fn ber_write_225(v: &ExtendedNetworkAddressE1634Address<'_>, w: &mut ber::Writer
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_225<'a>(r: &mut ber::Reader<'a>) -> wire::Result<ExtendedNetworkAddressE1634Address<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
         let v = ber_read_contents_225(r, &g)?;
         r.close(g)?;
         v
@@ -7539,9 +7574,9 @@ fn ber_read_contents_225<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_number = ber_read_223(r)?;
+    let f_number = r.below(ber_read_223)?;
     let f_sub_address = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 1))) {
-        Some(ber_read_224(r)?)
+        Some(r.below(ber_read_224)?)
     } else {
         None
     };
@@ -7594,25 +7629,30 @@ fn ber_write_contents_75(v: &PresentationAddress<'_>, w: &mut ber::Writer<'_>, d
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_75<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<PresentationAddress<'a>> {
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let f_p_selector = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 0))) {
-        Some(ber_read_227(r)?)
+        Some(r.below(ber_read_227)?)
     } else {
         None
     };
     let f_s_selector = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 1))) {
-        Some(ber_read_228(r)?)
+        Some(r.below(ber_read_228)?)
     } else {
         None
     };
     let f_t_selector = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 2))) {
-        Some(ber_read_229(r)?)
+        Some(r.below(ber_read_229)?)
     } else {
         None
     };
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_n_addresses = ber_read_231(r)?;
+    let f_n_addresses = r.below(ber_read_231)?;
 
     Ok(PresentationAddress { p_selector: f_p_selector, s_selector: f_s_selector, t_selector: f_t_selector, n_addresses: f_n_addresses })
 }
@@ -7629,10 +7669,10 @@ fn ber_write_231(v: &wire::SequenceOf<'_, wire::Octets<'_>>, w: &mut ber::Writer
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_231<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, wire::Octets<'a>>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 3)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 3)?;
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 17)?;
-        let v = wire::SequenceOf::read_ber(r, &g, true, ber_read_230)?;
+        let g = r.open(wire::TagClass::Universal, 17)?;
+        let v = wire::SequenceOf::read_ber(r, &g, true, |r| r.below(ber_read_230))?;
         r.close(g)?;
         v
     };
@@ -7666,7 +7706,7 @@ fn ber_write_229(v: &wire::Octets<'_>, w: &mut ber::Writer<'_>, der: bool) -> wi
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_229<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::Octets<'a>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 2)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 2)?;
     let v = r.octet_string(wire::TagClass::Universal, 4)?;
     r.close(t0)?;
     Ok(v)
@@ -7684,7 +7724,7 @@ fn ber_write_228(v: &wire::Octets<'_>, w: &mut ber::Writer<'_>, der: bool) -> wi
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_228<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::Octets<'a>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 1)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 1)?;
     let v = r.octet_string(wire::TagClass::Universal, 4)?;
     r.close(t0)?;
     Ok(v)
@@ -7702,7 +7742,7 @@ fn ber_write_227(v: &wire::Octets<'_>, w: &mut ber::Writer<'_>, der: bool) -> wi
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_227<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::Octets<'a>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 0)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 0)?;
     let v = r.octet_string(wire::TagClass::Universal, 4)?;
     r.close(t0)?;
     Ok(v)
@@ -7720,11 +7760,11 @@ fn ber_read_contents_78<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_type = ber_read_232(r)?;
+    let f_type = r.below(ber_read_232)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_value = ber_read_233(r)?;
+    let f_value = r.below(ber_read_233)?;
 
     Ok(TeletexDomainDefinedAttribute { r#type: f_type, value: f_value })
 }
@@ -7773,18 +7813,23 @@ fn ber_write_contents_79(v: &AuthorityKeyIdentifier<'_>, w: &mut ber::Writer<'_>
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_79<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<AuthorityKeyIdentifier<'a>> {
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let f_key_identifier = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 0))) {
-        Some(ber_read_234(r)?)
+        Some(r.below(ber_read_234)?)
     } else {
         None
     };
     let f_authority_cert_issuer = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 1))) {
-        Some(ber_read_235(r)?)
+        Some(r.below(ber_read_235)?)
     } else {
         None
     };
     let f_authority_cert_serial_number = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 2))) {
-        Some(ber_read_236(r)?)
+        Some(r.below(ber_read_236)?)
     } else {
         None
     };
@@ -7820,8 +7865,8 @@ fn ber_write_235(v: &wire::SequenceOf<'_, GeneralName<'_>>, w: &mut ber::Writer<
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_235<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, GeneralName<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::ContextSpecific, 1)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_96)?;
+        let g = r.open(wire::TagClass::ContextSpecific, 1)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_96))?;
         r.close(g)?;
         v
     };
@@ -7855,13 +7900,18 @@ fn ber_write_contents_83(v: &PrivateKeyUsagePeriod, w: &mut ber::Writer<'_>, der
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_83<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<PrivateKeyUsagePeriod> {
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let f_not_before = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 0))) {
-        Some(ber_read_237(r)?)
+        Some(r.below(ber_read_237)?)
     } else {
         None
     };
     let f_not_after = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 1))) {
-        Some(ber_read_238(r)?)
+        Some(r.below(ber_read_238)?)
     } else {
         None
     };
@@ -7917,9 +7967,9 @@ fn ber_read_contents_85<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_policy_identifier = ber_read_86(r)?;
+    let f_policy_identifier = r.below(ber_read_86)?;
     let f_policy_qualifiers = if matches!(r.peek_in(g)?, Some((wire::TagClass::Universal, 16))) {
-        Some(ber_read_239(r)?)
+        Some(r.below(ber_read_239)?)
     } else {
         None
     };
@@ -7938,8 +7988,8 @@ fn ber_write_239(v: &wire::SequenceOf<'_, PolicyQualifierInfo<'_>>, w: &mut ber:
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_239<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, PolicyQualifierInfo<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_87)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_87))?;
         r.close(g)?;
         v
     };
@@ -7958,11 +8008,11 @@ fn ber_read_contents_87<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_policy_qualifier_id = ber_read_88(r)?;
+    let f_policy_qualifier_id = r.below(ber_read_88)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_qualifier = ber_read_240(r)?;
+    let f_qualifier = r.below(ber_read_240)?;
 
     Ok(PolicyQualifierInfo { policy_qualifier_id: f_policy_qualifier_id, qualifier: f_qualifier })
 }
@@ -7992,13 +8042,18 @@ fn ber_write_contents_90(v: &UserNotice<'_>, w: &mut ber::Writer<'_>, der: bool)
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_90<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<UserNotice<'a>> {
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let f_notice_ref = if matches!(r.peek_in(g)?, Some((wire::TagClass::Universal, 16))) {
-        Some(ber_read_91(r)?)
+        Some(r.below(ber_read_91)?)
     } else {
         None
     };
     let f_explicit_text = if matches!(r.peek_in(g)?, Some((wire::TagClass::Universal, 12) | (wire::TagClass::Universal, 22) | (wire::TagClass::Universal, 26) | (wire::TagClass::Universal, 30))) {
-        Some(ber_read_92(r)?)
+        Some(r.below(ber_read_92)?)
     } else {
         None
     };
@@ -8018,11 +8073,11 @@ fn ber_read_contents_91<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_organization = ber_read_92(r)?;
+    let f_organization = r.below(ber_read_92)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_notice_numbers = ber_read_242(r)?;
+    let f_notice_numbers = r.below(ber_read_242)?;
 
     Ok(NoticeReference { organization: f_organization, notice_numbers: f_notice_numbers })
 }
@@ -8038,8 +8093,8 @@ fn ber_write_242(v: &wire::SequenceOf<'_, wire::Integer<'_>>, w: &mut ber::Write
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_242<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, wire::Integer<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::Universal, 16)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_241)?;
+        let g = r.open(wire::TagClass::Universal, 16)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_241))?;
         r.close(g)?;
         v
     };
@@ -8076,10 +8131,10 @@ fn ber_write_contents_92(v: &DisplayText<'_>, w: &mut ber::Writer<'_>, der: bool
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_92<'a>(r: &mut ber::Reader<'a>) -> wire::Result<DisplayText<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::Universal, 22)) => Ok(DisplayText::Ia5String(ber_read_243(r)?)),
-        Some((wire::TagClass::Universal, 26)) => Ok(DisplayText::VisibleString(ber_read_244(r)?)),
-        Some((wire::TagClass::Universal, 30)) => Ok(DisplayText::BmpString(ber_read_245(r)?)),
-        Some((wire::TagClass::Universal, 12)) => Ok(DisplayText::Utf8String(ber_read_246(r)?)),
+        Some((wire::TagClass::Universal, 22)) => Ok(DisplayText::Ia5String(r.below(ber_read_243)?)),
+        Some((wire::TagClass::Universal, 26)) => Ok(DisplayText::VisibleString(r.below(ber_read_244)?)),
+        Some((wire::TagClass::Universal, 30)) => Ok(DisplayText::BmpString(r.below(ber_read_245)?)),
+        Some((wire::TagClass::Universal, 12)) => Ok(DisplayText::Utf8String(r.below(ber_read_246)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -8152,11 +8207,11 @@ fn ber_read_contents_247<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_issuer_domain_policy = ber_read_86(r)?;
+    let f_issuer_domain_policy = r.below(ber_read_86)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_subject_domain_policy = ber_read_86(r)?;
+    let f_subject_domain_policy = r.below(ber_read_86)?;
 
     Ok(PolicyMappingsItem { issuer_domain_policy: f_issuer_domain_policy, subject_domain_policy: f_subject_domain_policy })
 }
@@ -8179,15 +8234,15 @@ fn ber_write_contents_96(v: &GeneralName<'_>, w: &mut ber::Writer<'_>, der: bool
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_96<'a>(r: &mut ber::Reader<'a>) -> wire::Result<GeneralName<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::ContextSpecific, 0)) => Ok(GeneralName::OtherName(ber_read_248(r)?)),
-        Some((wire::TagClass::ContextSpecific, 1)) => Ok(GeneralName::Rfc822Name(ber_read_249(r)?)),
-        Some((wire::TagClass::ContextSpecific, 2)) => Ok(GeneralName::DNSName(ber_read_250(r)?)),
-        Some((wire::TagClass::ContextSpecific, 3)) => Ok(GeneralName::X400Address(ber_read_251(r)?)),
-        Some((wire::TagClass::ContextSpecific, 4)) => Ok(GeneralName::DirectoryName(ber_read_252(r)?)),
-        Some((wire::TagClass::ContextSpecific, 5)) => Ok(GeneralName::EdiPartyName(ber_read_253(r)?)),
-        Some((wire::TagClass::ContextSpecific, 6)) => Ok(GeneralName::UniformResourceIdentifier(ber_read_254(r)?)),
-        Some((wire::TagClass::ContextSpecific, 7)) => Ok(GeneralName::IPAddress(ber_read_255(r)?)),
-        Some((wire::TagClass::ContextSpecific, 8)) => Ok(GeneralName::RegisteredID(ber_read_256(r)?)),
+        Some((wire::TagClass::ContextSpecific, 0)) => Ok(GeneralName::OtherName(r.below(ber_read_248)?)),
+        Some((wire::TagClass::ContextSpecific, 1)) => Ok(GeneralName::Rfc822Name(r.below(ber_read_249)?)),
+        Some((wire::TagClass::ContextSpecific, 2)) => Ok(GeneralName::DNSName(r.below(ber_read_250)?)),
+        Some((wire::TagClass::ContextSpecific, 3)) => Ok(GeneralName::X400Address(r.below(ber_read_251)?)),
+        Some((wire::TagClass::ContextSpecific, 4)) => Ok(GeneralName::DirectoryName(r.below(ber_read_252)?)),
+        Some((wire::TagClass::ContextSpecific, 5)) => Ok(GeneralName::EdiPartyName(r.below(ber_read_253)?)),
+        Some((wire::TagClass::ContextSpecific, 6)) => Ok(GeneralName::UniformResourceIdentifier(r.below(ber_read_254)?)),
+        Some((wire::TagClass::ContextSpecific, 7)) => Ok(GeneralName::IPAddress(r.below(ber_read_255)?)),
+        Some((wire::TagClass::ContextSpecific, 8)) => Ok(GeneralName::RegisteredID(r.below(ber_read_256)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -8248,7 +8303,7 @@ fn ber_write_253(v: &EDIPartyName<'_>, w: &mut ber::Writer<'_>, der: bool) -> wi
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_253<'a>(r: &mut ber::Reader<'a>) -> wire::Result<EDIPartyName<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::ContextSpecific, 5)?;
+        let g = r.open(wire::TagClass::ContextSpecific, 5)?;
         let v = ber_read_contents_98(r, &g)?;
         r.close(g)?;
         v
@@ -8266,7 +8321,7 @@ fn ber_write_252(v: &Name<'_>, w: &mut ber::Writer<'_>, der: bool) -> wire::Resu
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_252<'a>(r: &mut ber::Reader<'a>) -> wire::Result<Name<'a>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 4)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 4)?;
     let v = ber_read_contents_17(r)?;
     r.close(t0)?;
     Ok(v)
@@ -8283,7 +8338,7 @@ fn ber_write_251(v: &ORAddress<'_>, w: &mut ber::Writer<'_>, der: bool) -> wire:
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_251<'a>(r: &mut ber::Reader<'a>) -> wire::Result<ORAddress<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::ContextSpecific, 3)?;
+        let g = r.open(wire::TagClass::ContextSpecific, 3)?;
         let v = ber_read_contents_35(r, &g)?;
         r.close(g)?;
         v
@@ -8330,7 +8385,7 @@ fn ber_write_248(v: &AnotherName<'_>, w: &mut ber::Writer<'_>, der: bool) -> wir
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_248<'a>(r: &mut ber::Reader<'a>) -> wire::Result<AnotherName<'a>> {
     let v = {
-        let g = r.constructed(wire::TagClass::ContextSpecific, 0)?;
+        let g = r.open(wire::TagClass::ContextSpecific, 0)?;
         let v = ber_read_contents_97(r, &g)?;
         r.close(g)?;
         v
@@ -8350,11 +8405,11 @@ fn ber_read_contents_97<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::R
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_type_id = ber_read_257(r)?;
+    let f_type_id = r.below(ber_read_257)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_value = ber_read_258(r)?;
+    let f_value = r.below(ber_read_258)?;
 
     Ok(AnotherName { type_id: f_type_id, value: f_value })
 }
@@ -8369,7 +8424,7 @@ fn ber_write_258(v: &wire::Octets<'_>, w: &mut ber::Writer<'_>, der: bool) -> wi
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_258<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::Octets<'a>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 0)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 0)?;
     let v = wire::Octets::new(r.any()?);
     r.close(t0)?;
     Ok(v)
@@ -8403,15 +8458,20 @@ fn ber_write_contents_98(v: &EDIPartyName<'_>, w: &mut ber::Writer<'_>, der: boo
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_98<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<EDIPartyName<'a>> {
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let f_name_assigner = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 0))) {
-        Some(ber_read_259(r)?)
+        Some(r.below(ber_read_259)?)
     } else {
         None
     };
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_party_name = ber_read_260(r)?;
+    let f_party_name = r.below(ber_read_260)?;
 
     Ok(EDIPartyName { name_assigner: f_name_assigner, party_name: f_party_name })
 }
@@ -8426,7 +8486,7 @@ fn ber_write_260(v: &DirectoryString<'_>, w: &mut ber::Writer<'_>, der: bool) ->
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_260<'a>(r: &mut ber::Reader<'a>) -> wire::Result<DirectoryString<'a>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 1)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 1)?;
     let v = ber_read_contents_21(r)?;
     r.close(t0)?;
     Ok(v)
@@ -8442,7 +8502,7 @@ fn ber_write_259(v: &DirectoryString<'_>, w: &mut ber::Writer<'_>, der: bool) ->
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_259<'a>(r: &mut ber::Reader<'a>) -> wire::Result<DirectoryString<'a>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 0)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 0)?;
     let v = ber_read_contents_21(r)?;
     r.close(t0)?;
     Ok(v)
@@ -8461,8 +8521,13 @@ fn ber_write_contents_101(v: &BasicConstraints<'_>, w: &mut ber::Writer<'_>, der
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_101<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<BasicConstraints<'a>> {
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let f_c_a = if matches!(r.peek_in(g)?, Some((wire::TagClass::Universal, 1))) {
-        let x = ber_read_261(r)?;
+        let x = r.below(ber_read_261)?;
 
         if r.der() && !(x) {
             return Err(wire::Error::decode("A member is encoded with its default value, which DER leaves out.", r.position()));
@@ -8473,7 +8538,7 @@ fn ber_read_contents_101<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::
         false
     };
     let f_path_len_constraint = if matches!(r.peek_in(g)?, Some((wire::TagClass::Universal, 2))) {
-        Some(ber_read_262(r)?)
+        Some(r.below(ber_read_262)?)
     } else {
         None
     };
@@ -8528,13 +8593,18 @@ fn ber_write_contents_102(v: &NameConstraints<'_>, w: &mut ber::Writer<'_>, der:
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_102<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<NameConstraints<'a>> {
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let f_permitted_subtrees = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 0))) {
-        Some(ber_read_263(r)?)
+        Some(r.below(ber_read_263)?)
     } else {
         None
     };
     let f_excluded_subtrees = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 1))) {
-        Some(ber_read_264(r)?)
+        Some(r.below(ber_read_264)?)
     } else {
         None
     };
@@ -8553,8 +8623,8 @@ fn ber_write_264(v: &wire::SequenceOf<'_, GeneralSubtree<'_>>, w: &mut ber::Writ
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_264<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, GeneralSubtree<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::ContextSpecific, 1)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_104)?;
+        let g = r.open(wire::TagClass::ContextSpecific, 1)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_104))?;
         r.close(g)?;
         v
     };
@@ -8572,8 +8642,8 @@ fn ber_write_263(v: &wire::SequenceOf<'_, GeneralSubtree<'_>>, w: &mut ber::Writ
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_263<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, GeneralSubtree<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::ContextSpecific, 0)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_104)?;
+        let g = r.open(wire::TagClass::ContextSpecific, 0)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_104))?;
         r.close(g)?;
         v
     };
@@ -8597,9 +8667,9 @@ fn ber_read_contents_104<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_base = ber_read_96(r)?;
+    let f_base = r.below(ber_read_96)?;
     let f_minimum = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 0))) {
-        let x = ber_read_265(r)?;
+        let x = r.below(ber_read_265)?;
 
         if r.der() && !(x != wire::Integer::new(0)) {
             return Err(wire::Error::decode("A member is encoded with its default value, which DER leaves out.", r.position()));
@@ -8610,7 +8680,7 @@ fn ber_read_contents_104<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::
         wire::Integer::new(0)
     };
     let f_maximum = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 1))) {
-        Some(ber_read_266(r)?)
+        Some(r.below(ber_read_266)?)
     } else {
         None
     };
@@ -8665,13 +8735,18 @@ fn ber_write_contents_106(v: &PolicyConstraints<'_>, w: &mut ber::Writer<'_>, de
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_106<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<PolicyConstraints<'a>> {
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let f_require_explicit_policy = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 0))) {
-        Some(ber_read_267(r)?)
+        Some(r.below(ber_read_267)?)
     } else {
         None
     };
     let f_inhibit_policy_mapping = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 1))) {
-        Some(ber_read_268(r)?)
+        Some(r.below(ber_read_268)?)
     } else {
         None
     };
@@ -8729,18 +8804,23 @@ fn ber_write_contents_109(v: &DistributionPoint<'_>, w: &mut ber::Writer<'_>, de
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_109<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<DistributionPoint<'a>> {
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let f_distribution_point = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 0))) {
-        Some(ber_read_269(r)?)
+        Some(r.below(ber_read_269)?)
     } else {
         None
     };
     let f_reasons = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 1))) {
-        Some(ber_read_270(r)?)
+        Some(r.below(ber_read_270)?)
     } else {
         None
     };
     let f_c_rl_issuer = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 2))) {
-        Some(ber_read_271(r)?)
+        Some(r.below(ber_read_271)?)
     } else {
         None
     };
@@ -8759,8 +8839,8 @@ fn ber_write_271(v: &wire::SequenceOf<'_, GeneralName<'_>>, w: &mut ber::Writer<
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_271<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, GeneralName<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::ContextSpecific, 2)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_96)?;
+        let g = r.open(wire::TagClass::ContextSpecific, 2)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_96))?;
         r.close(g)?;
         v
     };
@@ -8791,7 +8871,7 @@ fn ber_write_269(v: &DistributionPointName<'_>, w: &mut ber::Writer<'_>, der: bo
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_269<'a>(r: &mut ber::Reader<'a>) -> wire::Result<DistributionPointName<'a>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 0)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 0)?;
     let v = ber_read_contents_110(r)?;
     r.close(t0)?;
     Ok(v)
@@ -8808,8 +8888,8 @@ fn ber_write_contents_110(v: &DistributionPointName<'_>, w: &mut ber::Writer<'_>
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_110<'a>(r: &mut ber::Reader<'a>) -> wire::Result<DistributionPointName<'a>> {
     match r.peek_tag() {
-        Some((wire::TagClass::ContextSpecific, 0)) => Ok(DistributionPointName::FullName(ber_read_272(r)?)),
-        Some((wire::TagClass::ContextSpecific, 1)) => Ok(DistributionPointName::NameRelativeToCRLIssuer(ber_read_273(r)?)),
+        Some((wire::TagClass::ContextSpecific, 0)) => Ok(DistributionPointName::FullName(r.below(ber_read_272)?)),
+        Some((wire::TagClass::ContextSpecific, 1)) => Ok(DistributionPointName::NameRelativeToCRLIssuer(r.below(ber_read_273)?)),
         _ => Err(wire::Error::decode("Expected the tag of an alternative of the CHOICE.", r.position())),
     }
 }
@@ -8825,8 +8905,8 @@ fn ber_write_273(v: &wire::SequenceOf<'_, AttributeTypeAndValue<'_>>, w: &mut be
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_273<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, AttributeTypeAndValue<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::ContextSpecific, 1)?;
-        let v = wire::SequenceOf::read_ber(r, &g, true, ber_read_3)?;
+        let g = r.open(wire::TagClass::ContextSpecific, 1)?;
+        let v = wire::SequenceOf::read_ber(r, &g, true, |r| r.below(ber_read_3))?;
         r.close(g)?;
         v
     };
@@ -8844,8 +8924,8 @@ fn ber_write_272(v: &wire::SequenceOf<'_, GeneralName<'_>>, w: &mut ber::Writer<
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_272<'a>(r: &mut ber::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, GeneralName<'a>>> {
     let v = {
-        let g = r.constructed(wire::TagClass::ContextSpecific, 0)?;
-        let v = wire::SequenceOf::read_ber(r, &g, false, ber_read_96)?;
+        let g = r.open(wire::TagClass::ContextSpecific, 0)?;
+        let v = wire::SequenceOf::read_ber(r, &g, false, |r| r.below(ber_read_96))?;
         r.close(g)?;
         v
     };
@@ -8864,11 +8944,11 @@ fn ber_read_contents_117<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_access_method = ber_read_274(r)?;
+    let f_access_method = r.below(ber_read_274)?;
     if !r.more(g)? {
         return Err(wire::Error::decode("A member is missing and has no default value.", r.position()));
     }
-    let f_access_location = ber_read_96(r)?;
+    let f_access_location = r.below(ber_read_96)?;
 
     Ok(AccessDescription { access_method: f_access_method, access_location: f_access_location })
 }
@@ -8915,13 +8995,18 @@ fn ber_write_contents_120(v: &IssuingDistributionPoint<'_>, w: &mut ber::Writer<
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn ber_read_contents_120<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::Result<IssuingDistributionPoint<'a>> {
+    if r.more(g)? {
+        r.enter()?;
+        r.leave();
+    }
+
     let f_distribution_point = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 0))) {
-        Some(ber_read_275(r)?)
+        Some(r.below(ber_read_275)?)
     } else {
         None
     };
     let f_only_contains_user_certs = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 1))) {
-        let x = ber_read_276(r)?;
+        let x = r.below(ber_read_276)?;
 
         if r.der() && !(x) {
             return Err(wire::Error::decode("A member is encoded with its default value, which DER leaves out.", r.position()));
@@ -8932,7 +9017,7 @@ fn ber_read_contents_120<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::
         false
     };
     let f_only_contains_ca_certs = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 2))) {
-        let x = ber_read_277(r)?;
+        let x = r.below(ber_read_277)?;
 
         if r.der() && !(x) {
             return Err(wire::Error::decode("A member is encoded with its default value, which DER leaves out.", r.position()));
@@ -8943,12 +9028,12 @@ fn ber_read_contents_120<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::
         false
     };
     let f_only_some_reasons = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 3))) {
-        Some(ber_read_278(r)?)
+        Some(r.below(ber_read_278)?)
     } else {
         None
     };
     let f_indirect_crl = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 4))) {
-        let x = ber_read_279(r)?;
+        let x = r.below(ber_read_279)?;
 
         if r.der() && !(x) {
             return Err(wire::Error::decode("A member is encoded with its default value, which DER leaves out.", r.position()));
@@ -8959,7 +9044,7 @@ fn ber_read_contents_120<'a>(r: &mut ber::Reader<'a>, g: &ber::Region) -> wire::
         false
     };
     let f_only_contains_attribute_certs = if matches!(r.peek_in(g)?, Some((wire::TagClass::ContextSpecific, 5))) {
-        let x = ber_read_280(r)?;
+        let x = r.below(ber_read_280)?;
 
         if r.der() && !(x) {
             return Err(wire::Error::decode("A member is encoded with its default value, which DER leaves out.", r.position()));
@@ -9065,7 +9150,7 @@ fn ber_write_275(v: &DistributionPointName<'_>, w: &mut ber::Writer<'_>, der: bo
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn ber_read_275<'a>(r: &mut ber::Reader<'a>) -> wire::Result<DistributionPointName<'a>> {
-    let t0 = r.constructed(wire::TagClass::ContextSpecific, 0)?;
+    let t0 = r.open(wire::TagClass::ContextSpecific, 0)?;
     let v = ber_read_contents_110(r)?;
     r.close(t0)?;
     Ok(v)

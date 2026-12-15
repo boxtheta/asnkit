@@ -673,28 +673,38 @@ def bmp_string_encode(text: str) -> bytes:
     return text.encode("utf-16-be")
 
 
-def bmp_string_decode(data: bytes | bytearray) -> str:
-    """The text of a BMPString in the 2-octet form. A surrogate is not a
-    character.
+# What the octets of a restricted character string are not when they
+# are not its characters, by the encoding of its characters, in the
+# words of the other runtimes. Latin-1 is any octets.
+_NOT_THE_STRING = {
+    "utf-8": "The string is not UTF-8.",
+    "ascii": "The string is not ASCII.",
+    "utf-16-be": "The string is not a BMPString.",
+    "utf-32-be": "The string is not UTF-32.",
+}
+
+
+def string_text(encoding: str, data: bytes | bytearray, offset: int | None) -> str:
+    """The text of a restricted character string of the octets `data`,
+    its characters in `encoding`, as BER, DER, OER, PER and UPER have
+    them. Octets that are not its characters are a `DecodeError` at
+    `offset`, as the other runtimes have it. A surrogate is not a
+    character, and a BMPString is in the 2-octet form, of which each
+    character is in the BMP (X.690 8.23.8, X.696 27.4).
 
     """
 
-    if len(data) % 2 != 0:
-        raise DecodeError("Expected a BMPString of an even number of octets.")
+    try:
+        text = bytes(data).decode(encoding)
+    except UnicodeDecodeError:
+        raise DecodeError(_NOT_THE_STRING[encoding], offset) from None
 
-    units = [
-        int.from_bytes(data[offset : offset + 2], "big")
-        for offset in range(0, len(data), 2)
-    ]
+    # A pair of surrogates is one character of UTF-16, but two that are
+    # not characters of a BMPString.
+    if encoding == "utf-16-be" and 2 * len(text) != len(data):
+        raise DecodeError(_NOT_THE_STRING[encoding], offset)
 
-    for unit in units:
-        if 0xD800 <= unit <= 0xDFFF:
-            raise DecodeError(
-                "Expected a character in the BMP, but got the surrogate "
-                "0x{:04X}.".format(unit)
-            )
-
-    return "".join(map(chr, units))
+    return text
 
 
 def format_bytes(tag: bytes | bytearray) -> str:

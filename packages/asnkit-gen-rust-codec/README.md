@@ -238,21 +238,22 @@ Where it differs from the runtime, on purpose:
 - A `SEQUENCE` that is not extensible and has more in it than its members
   is an error in BER and DER, where the runtime skips what is after
   them.
-- Data is nested 128 levels deep at most, as the code counts them: in
-  BER and DER each constructed TLV, an explicit tag, a part of a string
-  and what is skipped of an addition too, and in UPER each `SEQUENCE`,
-  `SET` and `CHOICE`, in an open type too. The runtime counts 128 levels
-  of types below the type decoded, an explicit tag at the level of what
-  it is around, and so decodes some data that the code refuses, as a
-  string in parts 127 deep in a member, and refuses some that it
-  decodes.
+- A value is encoded however deep it is, where the runtime refuses one
+  nested more than 128 levels below the type it encodes. Data is
+  decoded as deep as the runtime decodes it, 128 levels below the type
+  decoded at most: each member, alternative and element is a level
+  below what it is in, in an open type too, an explicit tag is at the
+  level of what it is around, each part of a string in parts of BER is
+  a level below what it is in, and what is skipped of an addition is as
+  deep as a value.
 
 ## How it is tested
 
 `tests/generated.rs` builds the code of RFC 5280 and of other shapes of
 types, and checks that what it encodes the runtime decodes and encodes
 the same, that the certificates of `asnkitrt` come back as they were,
-and that decoding and encoding them allocates nothing.
+that decoding and encoding them allocates nothing, and that it decodes
+data as deep as the runtime decodes, and refuses it a level deeper.
 `tests/vectors` generates a separate module for each supported codec
 of each specification, and checks it against the repository's BER, DER
 and UPER vectors:

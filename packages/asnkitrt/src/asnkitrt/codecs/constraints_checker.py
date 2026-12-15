@@ -3,13 +3,21 @@
 #
 # SPDX-License-Identifier: MIT
 
-"""ASN.1 constraints checker."""
+"""ASN.1 constraints checker.
+
+A value of another Python type than that of its ASN.1 type is not
+checked, as the type checker and the codec tell what is wrong with it,
+and as the runtimes for Rust and the JVM have it. An INTEGER is the one
+exception, as they have it too: a value that is neither an int nor the
+name of one of its named numbers is an `EncodeError`.
+
+"""
 
 import string
 from copy import copy
 from typing import Any
 
-from . import ConstraintsError, ErrorWithLocation, Item, NamedNumbersMixin
+from . import ConstraintsError, EncodeError, ErrorWithLocation, Item, NamedNumbersMixin
 from . import compiler
 from . import depth
 from ..errors import CompileError
@@ -134,6 +142,9 @@ class WithComponent(object):
         self.alternatives = alternatives
 
     def check(self, data):
+        if not isinstance(data, (list, tuple)):
+            return
+
         errors = []
 
         for element in self.alternatives:
@@ -263,6 +274,9 @@ class String(Type):
         self.permitted_alphabet = permitted_alphabet
 
     def encode(self, data):
+        if not isinstance(data, str):
+            return
+
         length = len(data)
 
         if not self.is_in_range(length):
@@ -301,6 +315,11 @@ class Integer(NamedNumbersMixin, Type):
     def encode(self, data):
         data = self.to_number(data)
 
+        if not isinstance(data, int):
+            raise EncodeError(
+                "Expected data of type int or str, but got {}.".format(data)
+            )
+
         if not self.is_in_range(data):
             raise ConstraintsError(
                 "Expected an integer {}, but got {}.".format(
@@ -325,7 +344,14 @@ class BitString(Type):
         self.set_size_range(minimum, maximum, has_extension_marker)
 
     def encode(self, data):
+        # A list of two is taken as the tuple, as the codecs take it.
+        if not (isinstance(data, (tuple, list)) and len(data) == 2):
+            return
+
         number_of_bits = data[1]
+
+        if not isinstance(number_of_bits, int):
+            return
 
         if not self.is_in_range(number_of_bits):
             raise ConstraintsError(
@@ -346,6 +372,9 @@ class Bytes(Type):
         self.set_size_range(minimum, maximum, has_extension_marker)
 
     def encode(self, data):
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            return
+
         length = len(data)
 
         if not self.is_in_range(length):
@@ -360,6 +389,9 @@ class Dict(Type):
         self.members = members
 
     def encode(self, data):
+        if not isinstance(data, dict):
+            return
+
         for member in self.members:
             name = member.name
 
@@ -381,6 +413,9 @@ class List(Type):
         self.set_size_range(minimum, maximum, has_extension_marker)
 
     def encode(self, data):
+        if not isinstance(data, (list, tuple)):
+            return
+
         length = len(data)
 
         if not self.is_in_range(length):
@@ -411,6 +446,10 @@ class Choice(Type):
         return format_or(sorted(self.name_to_member))
 
     def encode(self, data):
+        # A list of two is taken as the tuple, as the codecs take it.
+        if not (isinstance(data, (tuple, list)) and len(data) == 2):
+            return
+
         value = data[0]
 
         if value in self.name_to_member:

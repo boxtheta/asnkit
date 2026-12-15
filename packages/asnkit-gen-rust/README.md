@@ -71,7 +71,10 @@ Options, given with `--plugin-opt KEY=VALUE`:
 
 An anonymous inner type is named after the type that contains it and the
 member. A type that contains itself, directly or through other types, is
-wrapped in a `Box`. Names are converted to Rust style (`fooBar` becomes
+wrapped in a `Box`. A `SEQUENCE OF` or `SET OF` that holds itself, or
+another list that does, with no `SEQUENCE`, `SET` or `CHOICE` between,
+as `T ::= SEQUENCE OF T`, is a newtype of its `Vec`,
+`pub struct T(pub Vec<T>)`, which encodes as the list. Names are converted to Rust style (`fooBar` becomes
 `foo_bar`, `Foo-Bar` becomes `FooBar`), with `#[serde(rename)]` keeping
 the ASN.1 name. Names that collide after conversion get a number
 appended.

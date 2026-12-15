@@ -387,6 +387,8 @@ pub(crate) fn skip_any(data: &[u8], at: usize, depth: usize) -> Result<usize> {
 #[derive(Debug, Clone, Copy)]
 pub struct Region {
     end: Option<usize>,
+    /// If the TLV is a level, as [`Reader::constructed`] counts it.
+    level: bool,
 }
 
 /// Reads BER, or DER that it checks is DER.
@@ -395,6 +397,8 @@ pub struct Reader<'a> {
     pub(crate) data: &'a [u8],
     pub(crate) position: usize,
     der: bool,
+    /// How many levels below the value decoded it reads: of values, or of
+    /// the TLVs [`Reader::constructed`] counts.
     depth: usize,
 }
 
@@ -485,22 +489,66 @@ impl<'a> Reader<'a> {
     }
 
     /// A constructed TLV of the tag `class` and `number`, as an explicit
-    /// tag, a SEQUENCE or a SEQUENCE OF is. Returns its contents, which
-    /// [`Reader::close`] ends.
+    /// tag, a SEQUENCE or a SEQUENCE OF is, which is a level: the code
+    /// asnkit-gen-rust-codec 2.0.0 made counts each as one. Returns its
+    /// contents, which [`Reader::close`] ends.
     pub fn constructed(&mut self, class: TagClass, number: u64) -> Result<Region> {
         if self.depth >= MAX_DEPTH {
             return decode_error("The data is nested too deeply.", self.position);
         }
 
+        let region = self.open(class, number)?;
+
+        self.depth += 1;
+
+        Ok(Region {
+            level: true,
+            ..region
+        })
+    }
+
+    /// A constructed TLV of the tag `class` and `number`, as
+    /// [`Reader::constructed`] reads one, which is not a level: the levels
+    /// are those of values, which [`Reader::below`] counts, as the runtime
+    /// does. Returns its contents, which [`Reader::close`] ends.
+    pub fn open(&mut self, class: TagClass, number: u64) -> Result<Region> {
         let (_, after) = self.expect_tag(class, number, Some(true))?;
         let (length, start) = read_length(self.data, after, self.der, self.der)?;
 
-        self.depth += 1;
         self.position = start;
 
         Ok(Region {
             end: length.map(|length| start + length),
+            level: false,
         })
+    }
+
+    /// Goes into a value a level below the one it is in, as a member, an
+    /// alternative or an element is, as deep as values may be.
+    pub fn enter(&mut self) -> Result<()> {
+        if self.depth >= MAX_DEPTH {
+            return decode_error("The data is nested too deeply.", self.position);
+        }
+
+        self.depth += 1;
+
+        Ok(())
+    }
+
+    pub fn leave(&mut self) {
+        self.depth -= 1;
+    }
+
+    /// The value `read` reads a level below the one it is in, see
+    /// [`Reader::enter`].
+    pub fn below<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.enter()?;
+
+        let value = read(self)?;
+
+        self.leave();
+
+        Ok(value)
     }
 
     /// Checks that the element of a SET OF from `start` to where it is
@@ -548,7 +596,9 @@ impl<'a> Reader<'a> {
 
     /// Ends `region`, of which all is read.
     pub fn close(&mut self, region: Region) -> Result<()> {
-        self.depth -= 1;
+        if region.level {
+            self.depth -= 1;
+        }
 
         match region.end {
             Some(end) if self.position == end => Ok(()),
@@ -615,7 +665,10 @@ impl<'a> Reader<'a> {
                 self.depth += 1;
                 self.position = contents;
 
-                let region = Region { end: None };
+                let region = Region {
+                    end: None,
+                    level: false,
+                };
 
                 while self.more(&region)? {
                     self.any()?;
@@ -673,7 +726,9 @@ impl<'a> Reader<'a> {
         ))
     }
 
-    /// Checks the parts of a constructed string, and counts their bytes.
+    /// Checks the parts of a constructed string, `depth` below it, and
+    /// counts their bytes. The string is at the depth of the reader, and
+    /// as deep as values may be, each part a level below what it is in.
     fn parts(
         &mut self,
         end: Option<usize>,
@@ -682,7 +737,7 @@ impl<'a> Reader<'a> {
         previous_unused: &mut u8,
         depth: usize,
     ) -> Result<()> {
-        if self.depth + depth >= MAX_DEPTH {
+        if self.depth + depth > MAX_DEPTH {
             return decode_error("The data is nested too deeply.", self.position);
         }
 

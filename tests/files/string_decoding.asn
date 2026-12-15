@@ -1,0 +1,33 @@
+-- The restricted character string types, each as the member s of a
+-- SEQUENCE after an INTEGER, one of known multiplier with a fixed size,
+-- and a SEQUENCE OF UTF8String. tests/files/string_decoding.json has
+-- what the decoders of BER, DER, OER, PER and UPER make of octets that
+-- are not the characters of these types, and where they say it is.
+
+StringDecoding DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+
+U8 ::= SEQUENCE { id INTEGER, s UTF8String }
+
+IA5 ::= SEQUENCE { id INTEGER, s IA5String }
+
+PR ::= SEQUENCE { id INTEGER, s PrintableString }
+
+NU ::= SEQUENCE { id INTEGER, s NumericString }
+
+VI ::= SEQUENCE { id INTEGER, s VisibleString }
+
+BMP ::= SEQUENCE { id INTEGER, s BMPString }
+
+UNI ::= SEQUENCE { id INTEGER, s UniversalString }
+
+GEN ::= SEQUENCE { id INTEGER, s GeneralString }
+
+TEL ::= SEQUENCE { id INTEGER, s TeletexString }
+
+-- Of two characters, which OER and PER write with no length (X.696
+-- 27.2, X.691 30.5.6).
+BMP2 ::= SEQUENCE { id INTEGER, s BMPString (SIZE (2)) }
+
+U8L ::= SEQUENCE OF UTF8String
+
+END

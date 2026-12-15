@@ -34,6 +34,24 @@ fn decode_error<T>(what: &'static str, position: usize) -> Result<T> {
     Err(Error::decode(what, position))
 }
 
+/// The error with its offset in bytes, of the byte of the bit it was in:
+/// the reader, that of PER, counts bits, and OER is of bytes.
+fn in_bytes(error: Error) -> Error {
+    match error {
+        Error::Decode(what, offset, location) => Error::Decode(what, offset / 8, location),
+        error => error,
+    }
+}
+
+/// The error of what counts bytes with its offset in bits, as those of
+/// the reader are until [`decode`] makes them bytes again.
+fn in_bits(error: Error) -> Error {
+    match error {
+        Error::Decode(what, offset, location) => Error::Decode(what, 8 * offset, location),
+        error => error,
+    }
+}
+
 pub fn encode(types: &Types, id: TypeId, value: &Value) -> Result<Vec<u8>> {
     let mut w = Writer::new(false);
 
@@ -51,7 +69,7 @@ pub fn decode<'a>(types: &'a Types, id: TypeId, data: &'a [u8]) -> Result<Value<
         depth: 0,
     };
 
-    Coder { types }.decode_type(id, &mut r, 0)
+    Coder { types }.decode_type(id, &mut r, 0).map_err(in_bytes)
 }
 
 // The length of a field.
@@ -984,7 +1002,9 @@ impl<'a> Coder<'a> {
                     let bytes = r.octets(length)?;
 
                     // The contents of CER and DER (X.696 12.4).
-                    decode_real(&bytes, r.position / 8, true).map(Value::Real)
+                    decode_real(&bytes, r.position / 8, true)
+                        .map(Value::Real)
+                        .map_err(in_bits)
                 }
                 Some(RealFormat::Binary32) => {
                     let bytes = r.octets(4)?;
@@ -1038,7 +1058,9 @@ impl<'a> Coder<'a> {
                 let length = get_length(r)?;
                 let bytes = r.octets(length)?;
 
-                ObjectIdentifier::decode(bytes, r.position / 8, false).map(Value::ObjectIdentifier)
+                ObjectIdentifier::decode(bytes, r.position / 8, false)
+                    .map(Value::ObjectIdentifier)
+                    .map_err(in_bits)
             }
             Kind::Enumerated { root, additions } => {
                 let first = r.uint(8)? as i128;

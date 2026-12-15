@@ -997,7 +997,7 @@ class UPerTest(BaseTest):
 
         self.assertEqual(
             str(cm.exception),
-            "A: Expected a value in the permitted alphabet, but got 11.",
+            "A: Expected a value in the permitted alphabet. (At offset: 12)",
         )
 
     def test_printable_string(self):

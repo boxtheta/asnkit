@@ -17,6 +17,41 @@ security fixes.
   codecs write.
 - `asnkitrt` (Python): the `with_seconds` argument of
   `generalized_time_from_datetime()` and `utc_time_from_datetime()`.
+- The release workflow publishes `org.boxtheta:asnkitrt`, the runtime
+  for the JVM, to Maven Central, signed, as well as to GitHub Packages.
+  2.0.0 is on Maven Central too, published by hand. `RELEASING.md`
+  names the secrets of the repository the workflow needs.
+- `asnkitrt::wire` (Rust): `ber::Reader::open()`, `enter()`, `leave()`
+  and `below()`, and `per::Reader::below()`, with which the code
+  `asnkit-gen-rust-codec` makes counts the levels of a value as the
+  runtime does.
+
+### Changed
+
+- `asnkit-gen-rust-codec`: the code it makes decodes data as deep as
+  the runtime does, 128 levels below the type decoded, and refuses it a
+  level deeper. Each member, alternative and element is a level, in an
+  open type too, and an explicit tag is at the level of what it is
+  around. In BER and DER it counted each constructed TLV, and so
+  decoded a level less than the runtime, as a string in parts 127 deep
+  in a member, far less through explicit tags, and more where a
+  `CHOICE` has no tag of its own. In UPER it did not count a `SEQUENCE
+  OF` or a `SET OF`, and decoded `Json ::= CHOICE { number INTEGER,
+  array SEQUENCE OF Json }` with 64 arrays around a number, which the
+  runtime refuses. Generate the code again: code that 2.0.0 made still
+  builds with this runtime, and counts as it did, but for a string in
+  parts of BER, which it reads a level deeper.
+- The offset of a decoding error of OER is in bytes, as it is
+  documented, in the runtimes for Rust and Python and in those made of
+  the runtime for Rust. It was in bits, but for a `REAL` and an `OBJECT
+  IDENTIFIER` in Rust, and `asnkitcc convert` told the bits as `(at
+  byte 16)` where it now tells `(at byte 2)`.
+- `asnkitrt` (Python): `check_constraints` leaves a value of another
+  Python type than that of its type, as an `int` for an `IA5String`, to
+  the type checker and the codec, as the other runtimes do. It raised a
+  bare `TypeError` or `IndexError`. An `INTEGER` that is neither an
+  `int` nor the name of a named number is an `EncodeError` at its
+  member.
 
 ### Fixed
 
@@ -26,6 +61,28 @@ security fixes.
   `202612130351Z`, and is now written as it is read. The offset is
   written as before, and the form with no seconds is still read. BER
   and OER encode as before.
+- `asnkit-gen-rust`: a type that is a `SEQUENCE OF` or a `SET OF` of
+  itself with no `SEQUENCE`, `SET` or `CHOICE` between, as `LL ::=
+  SEQUENCE OF LL`, or of another list that comes back to it, is a
+  struct of its own that holds the `Vec`, `pub struct LL(pub Vec<LL>);`,
+  and is encoded as the list. The alias it wrote, `pub type LL =
+  Vec<LL>;`, did not compile.
+- `asnkit-gen-python`: such a type is a type alias of a list of itself,
+  `LL: TypeAlias = "list[LL]"`, where the plugin ended in a
+  `RecursionError`, and a list that holds itself through a `CHOICE`
+  written in it, as `Inline ::= SEQUENCE OF CHOICE { list Inline, ...
+  }`, is generated, where it was an error of two types of one name.
+- `asnkitrt` (Python): octets that are not the characters of a string
+  in BER, DER, OER, PER and UPER are told as the runtimes for Rust and
+  the JVM tell them, as `Question.question: The string is not UTF-8.`
+  with the offset of the string, and no longer as `Malformed data:
+  UnicodeDecodeError` with neither member nor offset. A character
+  outside the permitted alphabet in PER and UPER has the words and the
+  offset of the runtime for Rust, and a `UniversalString` with a value
+  beyond U+10FFFF is a `DecodeError`, where it was a `ValueError`.
+- `asnkitrt` (Python), DER: a `BMPString` with a pair of surrogates is
+  refused, and a character beyond the Basic Multilingual Plane is not
+  written as one, as in BER and the other runtimes.
 
 ## [2.0.0] - 2026-12-12
 

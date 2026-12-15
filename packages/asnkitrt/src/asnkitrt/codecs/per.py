@@ -33,6 +33,7 @@ from . import (
     restricted_utc_time_from_datetime,
     restricted_utc_time_to_datetime,
     reports_decode_errors,
+    string_text,
 )
 from .ber import (
     decode_object_identifier,
@@ -826,21 +827,26 @@ class KnownMultiplierStringType(Sized, Type):
 
         return self.characters.index(code) if self.by_index else code
 
-    def decode_character(self, value):
+    def read_character(self, decoder):
+        """Reads a character. What is not one is an error where it ends, as
+        the runtime for Rust has it.
+
+        """
+
+        value = decoder.read_non_negative_binary_integer(self.bits_per_character)
         code = self.characters.at(value) if self.by_index else value
 
         if code is None or code not in self.characters:
             raise DecodeError(
-                "Expected a value in the permitted alphabet, but got {:d}.".format(
-                    value
-                )
+                "Expected a value in the permitted alphabet.",
+                offset=decoder.number_of_read_bits(),
             )
 
-        # Half of a surrogate pair is not a character (X.680 41).
-        if 0xD800 <= code <= 0xDFFF:
-            raise DecodeError(
-                "Expected a character, but got the surrogate {:#x}.".format(code)
-            )
+        # Half of a surrogate pair is not a character (X.680 41), and
+        # neither is a code beyond Unicode, which a UniversalString of 32
+        # bits a character can have.
+        if 0xD800 <= code <= 0xDFFF or code > 0x10FFFF:
+            raise DecodeError("Bad character.", offset=decoder.number_of_read_bits())
 
         return chr(code)
 
@@ -907,12 +913,7 @@ class KnownMultiplierStringType(Sized, Type):
 
         decoder.spend(length)
 
-        return "".join(
-            self.decode_character(
-                decoder.read_non_negative_binary_integer(self.bits_per_character)
-            )
-            for _ in range(length)
-        )
+        return "".join(self.read_character(decoder) for _ in range(length))
 
     def decode_unbound(self, decoder):
         decoder.align()
@@ -922,13 +923,7 @@ class KnownMultiplierStringType(Sized, Type):
             decoder.spend(length)
 
             for _ in range(length):
-                characters.append(
-                    self.decode_character(
-                        decoder.read_non_negative_binary_integer(
-                            self.bits_per_character
-                        )
-                    )
-                )
+                characters.append(self.read_character(decoder))
 
         return "".join(characters)
 
@@ -2022,7 +2017,9 @@ class UTF8String(Type):
         for length in decoder.read_length_determinant_chunks():
             encoded.append(decoder.read_bytes(length))
 
-        return b"".join(encoded).decode("utf-8")
+        # What is not UTF-8 is found where its octets end, as the runtime
+        # for Rust has it.
+        return string_text("utf-8", b"".join(encoded), decoder.number_of_read_bits())
 
 
 class NumericString(KnownMultiplierStringType):

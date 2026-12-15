@@ -778,7 +778,7 @@ fn uper_write_12(v: &wire::SequenceOf<'_, PairsItem>, w: &mut per::Writer<'_>) -
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn uper_read_12<'a>(r: &mut per::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, PairsItem>> {
-    let v = wire::SequenceOf::read_uper(r, None, uper_read_75)?;
+    let v = wire::SequenceOf::read_uper(r, None, |r| r.below(uper_read_75))?;
 
     Ok(v)
 }
@@ -804,7 +804,7 @@ fn uper_write_11(v: &wire::SequenceOf<'_, wire::SequenceOf<'_, u8>>, w: &mut per
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn uper_read_11<'a>(r: &mut per::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, wire::SequenceOf<'a, u8>>> {
-    let v = wire::SequenceOf::read_uper(r, None, uper_read_72)?;
+    let v = wire::SequenceOf::read_uper(r, None, |r| r.below(uper_read_72))?;
 
     Ok(v)
 }
@@ -817,7 +817,7 @@ fn uper_write_72(v: &wire::SequenceOf<'_, u8>, w: &mut per::Writer<'_>) -> wire:
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn uper_read_72<'a>(r: &mut per::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, u8>> {
-    let v = wire::SequenceOf::read_uper(r, None, uper_read_71)?;
+    let v = wire::SequenceOf::read_uper(r, None, |r| r.below(uper_read_71))?;
 
     Ok(v)
 }
@@ -985,20 +985,17 @@ fn uper_write_contents_0(v: &Keywords<'_>, w: &mut per::Writer<'_>) -> wire::Res
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_0<'a>(r: &mut per::Reader<'a>) -> wire::Result<Keywords<'a>> {
-    r.enter()?;
     let p0 = r.bit()?;
-    let f_type = uper_read_20(r)?;
-    let f_self_ = uper_read_21(r)?;
+    let f_type = r.below(uper_read_20)?;
+    let f_self_ = r.below(uper_read_21)?;
     let f_match = if p0 {
-        Some(uper_read_22(r)?)
+        Some(r.below(uper_read_22)?)
     } else {
         None
     };
-    let f_foo_bar = uper_read_23(r)?;
-    let f_foo_bar_2 = uper_read_24(r)?;
-    let f_crate_ = uper_read_25(r)?;
-
-    r.leave();
+    let f_foo_bar = r.below(uper_read_23)?;
+    let f_foo_bar_2 = r.below(uper_read_24)?;
+    let f_crate_ = r.below(uper_read_25)?;
 
     Ok(Keywords { r#type: f_type, self_: f_self_, r#match: f_match, foo_bar: f_foo_bar, foo_bar_2: f_foo_bar_2, crate_: f_crate_ })
 }
@@ -1107,17 +1104,14 @@ fn uper_write_contents_1(v: &Sizes, w: &mut per::Writer<'_>) -> wire::Result<()>
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_1<'a>(r: &mut per::Reader<'a>) -> wire::Result<Sizes> {
-    r.enter()?;
-    let f_a = uper_read_26(r)?;
-    let f_b = uper_read_27(r)?;
-    let f_c = uper_read_28(r)?;
-    let f_d = uper_read_29(r)?;
-    let f_e = uper_read_30(r)?;
-    let f_f = uper_read_31(r)?;
-    let f_g = uper_read_32(r)?;
-    let f_h = uper_read_33(r)?;
-
-    r.leave();
+    let f_a = r.below(uper_read_26)?;
+    let f_b = r.below(uper_read_27)?;
+    let f_c = r.below(uper_read_28)?;
+    let f_d = r.below(uper_read_29)?;
+    let f_e = r.below(uper_read_30)?;
+    let f_f = r.below(uper_read_31)?;
+    let f_g = r.below(uper_read_32)?;
+    let f_h = r.below(uper_read_33)?;
 
     Ok(Sizes { a: f_a, b: f_b, c: f_c, d: f_d, e: f_e, f: f_f, g: f_g, h: f_h })
 }
@@ -1282,19 +1276,15 @@ fn uper_write_contents_4(v: &Shape<'_>, w: &mut per::Writer<'_>) -> wire::Result
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_4<'a>(r: &mut per::Reader<'a>) -> wire::Result<Shape<'a>> {
-    r.enter()?;
-
     let v = match per::read_choice_index(r, 6)? {
-        0 => Shape::Circle(uper_read_47(r)?),
-        1 => Shape::Square(uper_read_50(r)?),
-        2 => Shape::Nothing(uper_read_51(r)?),
-        3 => Shape::Many(uper_read_52(r)?),
-        4 => Shape::Octets(uper_read_53(r)?),
-        5 => Shape::Named(uper_read_54(r)?),
+        0 => Shape::Circle(r.below(uper_read_47)?),
+        1 => Shape::Square(r.below(uper_read_50)?),
+        2 => Shape::Nothing(r.below(uper_read_51)?),
+        3 => Shape::Many(r.below(uper_read_52)?),
+        4 => Shape::Octets(r.below(uper_read_53)?),
+        5 => Shape::Named(r.below(uper_read_54)?),
         _ => return Err(wire::Error::decode("Expected the index of an alternative of the CHOICE.", r.position())),
     };
-
-    r.leave();
 
     Ok(v)
 }
@@ -1333,7 +1323,7 @@ fn uper_write_52(v: &wire::SequenceOf<'_, Shape<'_>>, w: &mut per::Writer<'_>) -
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn uper_read_52<'a>(r: &mut per::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, Shape<'a>>> {
-    let v = wire::SequenceOf::read_uper(r, None, uper_read_4)?;
+    let v = wire::SequenceOf::read_uper(r, None, |r| r.below(uper_read_4))?;
 
     Ok(v)
 }
@@ -1394,16 +1384,13 @@ fn uper_write_contents_50(v: &ShapeSquare, w: &mut per::Writer<'_>) -> wire::Res
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_50<'a>(r: &mut per::Reader<'a>) -> wire::Result<ShapeSquare> {
-    r.enter()?;
     let p0 = r.bit()?;
-    let f_side = uper_read_48(r)?;
+    let f_side = r.below(uper_read_48)?;
     let f_color = if p0 {
-        Some(uper_read_49(r)?)
+        Some(r.below(uper_read_49)?)
     } else {
         None
     };
-
-    r.leave();
 
     Ok(ShapeSquare { side: f_side, color: f_color })
 }
@@ -1454,22 +1441,19 @@ fn uper_write_contents_6(v: &Tree, w: &mut per::Writer<'_>) -> wire::Result<()> 
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_6<'a>(r: &mut per::Reader<'a>) -> wire::Result<Tree> {
-    r.enter()?;
     let p0 = r.bit()?;
     let p1 = r.bit()?;
-    let f_value = uper_read_55(r)?;
+    let f_value = r.below(uper_read_55)?;
     let f_left = if p0 {
-        Some(Box::new(uper_read_56(r)?))
+        Some(Box::new(r.below(uper_read_56)?))
     } else {
         None
     };
     let f_right = if p1 {
-        Some(Box::new(uper_read_57(r)?))
+        Some(Box::new(r.below(uper_read_57)?))
     } else {
         None
     };
-
-    r.leave();
 
     Ok(Tree { value: f_value, left: f_left, right: f_right })
 }
@@ -1532,15 +1516,11 @@ fn uper_write_contents_7(v: &Node, w: &mut per::Writer<'_>) -> wire::Result<()> 
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_7<'a>(r: &mut per::Reader<'a>) -> wire::Result<Node> {
-    r.enter()?;
-
     let v = match per::read_choice_index(r, 2)? {
-        0 => Node::Leaf(uper_read_58(r)?),
-        1 => Node::Tree(Box::new(uper_read_59(r)?)),
+        0 => Node::Leaf(r.below(uper_read_58)?),
+        1 => Node::Tree(Box::new(r.below(uper_read_59)?)),
         _ => return Err(wire::Error::decode("Expected the index of an alternative of the CHOICE.", r.position())),
     };
-
-    r.leave();
 
     Ok(v)
 }
@@ -1601,39 +1581,36 @@ fn uper_write_contents_8(v: &Defaults<'_>, w: &mut per::Writer<'_>) -> wire::Res
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_8<'a>(r: &mut per::Reader<'a>) -> wire::Result<Defaults<'a>> {
-    r.enter()?;
     let p0 = r.bit()?;
     let p1 = r.bit()?;
     let p2 = r.bit()?;
     let p3 = r.bit()?;
     let p4 = r.bit()?;
     let f_count = if p0 {
-        uper_read_60(r)?
+        r.below(uper_read_60)?
     } else {
         3
     };
     let f_enabled = if p1 {
-        uper_read_61(r)?
+        r.below(uper_read_61)?
     } else {
         true
     };
     let f_color = if p2 {
-        uper_read_62(r)?
+        r.below(uper_read_62)?
     } else {
         Color::Green
     };
     let f_list = if p3 {
-        Some(uper_read_64(r)?)
+        Some(r.below(uper_read_64)?)
     } else {
         None
     };
     let f_anything = if p4 {
-        Some(uper_read_65(r)?)
+        Some(r.below(uper_read_65)?)
     } else {
         None
     };
-
-    r.leave();
 
     Ok(Defaults { count: f_count, enabled: f_enabled, color: f_color, list: f_list, anything: f_anything })
 }
@@ -1659,7 +1636,7 @@ fn uper_write_64(v: &wire::SequenceOf<'_, u8>, w: &mut per::Writer<'_>) -> wire:
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn uper_read_64<'a>(r: &mut per::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, u8>> {
-    let v = wire::SequenceOf::read_uper(r, None, uper_read_63)?;
+    let v = wire::SequenceOf::read_uper(r, None, |r| r.below(uper_read_63))?;
 
     Ok(v)
 }
@@ -1731,10 +1708,7 @@ fn uper_write_contents_9(v: &Any, w: &mut per::Writer<'_>) -> wire::Result<()> {
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_9<'a>(r: &mut per::Reader<'a>) -> wire::Result<Any> {
-    r.enter()?;
-    let f_x = uper_read_66(r)?;
-
-    r.leave();
+    let f_x = r.below(uper_read_66)?;
 
     Ok(Any { x: f_x })
 }
@@ -1789,9 +1763,8 @@ fn uper_write_contents_10(v: &Extensible<'_>, w: &mut per::Writer<'_>) -> wire::
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_10<'a>(r: &mut per::Reader<'a>) -> wire::Result<Extensible<'a>> {
-    r.enter()?;
     let extended = r.bit()?;
-    let f_first = uper_read_67(r)?;
+    let f_first = r.below(uper_read_67)?;
     let mut f_second = None;
     let mut f_third = None;
     let mut f_fourth = None;
@@ -1808,10 +1781,10 @@ fn uper_read_contents_10<'a>(r: &mut per::Reader<'a>) -> wire::Result<Extensible
             }
 
             match index {
-                0 => f_second = Some(per::read_open_type(r, uper_read_68)?),
+                0 => f_second = Some(r.below(|r| per::read_open_type(r, uper_read_68))?),
                 1 => per::read_open_type(r, |r| {
-                        f_third = Some(uper_read_69(r)?);
-                        f_fourth = Some(uper_read_70(r)?);
+                        f_third = Some(r.below(uper_read_69)?);
+                        f_fourth = Some(r.below(uper_read_70)?);
                         Ok(())
                     })?,
                 _ => {
@@ -1820,8 +1793,6 @@ fn uper_read_contents_10<'a>(r: &mut per::Reader<'a>) -> wire::Result<Extensible
             }
         }
     }
-
-    r.leave();
 
     Ok(Extensible { first: f_first, second: f_second, third: f_third, fourth: f_fourth })
 }
@@ -1896,11 +1867,8 @@ fn uper_write_contents_75(v: &PairsItem, w: &mut per::Writer<'_>) -> wire::Resul
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_75<'a>(r: &mut per::Reader<'a>) -> wire::Result<PairsItem> {
-    r.enter()?;
-    let f_a = uper_read_73(r)?;
-    let f_b = uper_read_74(r)?;
-
-    r.leave();
+    let f_a = r.below(uper_read_73)?;
+    let f_b = r.below(uper_read_74)?;
 
     Ok(PairsItem { a: f_a, b: f_b })
 }
@@ -1944,12 +1912,9 @@ fn uper_write_contents_15(v: &Outer<'_>, w: &mut per::Writer<'_>) -> wire::Resul
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_15<'a>(r: &mut per::Reader<'a>) -> wire::Result<Outer<'a>> {
-    r.enter()?;
-    let f_inner = uper_read_77(r)?;
-    let f_list = uper_read_80(r)?;
-    let f_choice = uper_read_84(r)?;
-
-    r.leave();
+    let f_inner = r.below(uper_read_77)?;
+    let f_list = r.below(uper_read_80)?;
+    let f_choice = r.below(uper_read_84)?;
 
     Ok(Outer { inner: f_inner, list: f_list, choice: f_choice })
 }
@@ -1975,7 +1940,7 @@ fn uper_write_80(v: &wire::SequenceOf<'_, OuterListItem>, w: &mut per::Writer<'_
 
 #[allow(dead_code, unused_variables, clippy::let_unit_value)]
 fn uper_read_80<'a>(r: &mut per::Reader<'a>) -> wire::Result<wire::SequenceOf<'a, OuterListItem>> {
-    let v = wire::SequenceOf::read_uper(r, None, uper_read_79)?;
+    let v = wire::SequenceOf::read_uper(r, None, |r| r.below(uper_read_79))?;
 
     Ok(v)
 }
@@ -2014,10 +1979,7 @@ fn uper_write_contents_77(v: &OuterInner2, w: &mut per::Writer<'_>) -> wire::Res
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_77<'a>(r: &mut per::Reader<'a>) -> wire::Result<OuterInner2> {
-    r.enter()?;
-    let f_value = uper_read_76(r)?;
-
-    r.leave();
+    let f_value = r.below(uper_read_76)?;
 
     Ok(OuterInner2 { value: f_value })
 }
@@ -2046,10 +2008,7 @@ fn uper_write_contents_79(v: &OuterListItem, w: &mut per::Writer<'_>) -> wire::R
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_79<'a>(r: &mut per::Reader<'a>) -> wire::Result<OuterListItem> {
-    r.enter()?;
-    let f_value = uper_read_78(r)?;
-
-    r.leave();
+    let f_value = r.below(uper_read_78)?;
 
     Ok(OuterListItem { value: f_value })
 }
@@ -2086,15 +2045,11 @@ fn uper_write_contents_84(v: &OuterChoice, w: &mut per::Writer<'_>) -> wire::Res
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_84<'a>(r: &mut per::Reader<'a>) -> wire::Result<OuterChoice> {
-    r.enter()?;
-
     let v = match per::read_choice_index(r, 2)? {
-        0 => OuterChoice::A(uper_read_81(r)?),
-        1 => OuterChoice::B(uper_read_83(r)?),
+        0 => OuterChoice::A(r.below(uper_read_81)?),
+        1 => OuterChoice::B(r.below(uper_read_83)?),
         _ => return Err(wire::Error::decode("Expected the index of an alternative of the CHOICE.", r.position())),
     };
-
-    r.leave();
 
     Ok(v)
 }
@@ -2135,10 +2090,7 @@ fn uper_write_contents_83(v: &OuterChoiceB, w: &mut per::Writer<'_>) -> wire::Re
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_83<'a>(r: &mut per::Reader<'a>) -> wire::Result<OuterChoiceB> {
-    r.enter()?;
-    let f_value = uper_read_82(r)?;
-
-    r.leave();
+    let f_value = r.below(uper_read_82)?;
 
     Ok(OuterChoiceB { value: f_value })
 }
@@ -2167,10 +2119,7 @@ fn uper_write_contents_16(v: &OuterInner, w: &mut per::Writer<'_>) -> wire::Resu
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_16<'a>(r: &mut per::Reader<'a>) -> wire::Result<OuterInner> {
-    r.enter()?;
-    let f_clash = uper_read_85(r)?;
-
-    r.leave();
+    let f_clash = r.below(uper_read_85)?;
 
     Ok(OuterInner { clash: f_clash })
 }
@@ -2204,20 +2153,17 @@ fn uper_write_contents_19(v: &Named<'_>, w: &mut per::Writer<'_>) -> wire::Resul
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_19<'a>(r: &mut per::Reader<'a>) -> wire::Result<Named<'a>> {
-    r.enter()?;
     let p0 = r.bit()?;
-    let f_permissions = uper_read_86(r)?;
+    let f_permissions = r.below(uper_read_86)?;
     let f_flags = if p0 {
-        uper_read_87(r)?
+        r.below(uper_read_87)?
     } else {
         NamedFlags(wire::BitString::new(&[0x80], 1))
     };
-    let f_level = uper_read_88(r)?;
-    let f_version = uper_read_89(r)?;
-    let f_big = uper_read_90(r)?;
-    let f_mode = uper_read_93(r)?;
-
-    r.leave();
+    let f_level = r.below(uper_read_88)?;
+    let f_version = r.below(uper_read_89)?;
+    let f_big = r.below(uper_read_90)?;
+    let f_mode = r.below(uper_read_93)?;
 
     Ok(Named { permissions: f_permissions, flags: f_flags, level: f_level, version: f_version, big: f_big, mode: f_mode })
 }
@@ -2325,15 +2271,11 @@ fn uper_write_contents_93(v: &NamedMode, w: &mut per::Writer<'_>) -> wire::Resul
 
 #[allow(dead_code, unused_variables, unreachable_code, clippy::let_unit_value)]
 fn uper_read_contents_93<'a>(r: &mut per::Reader<'a>) -> wire::Result<NamedMode> {
-    r.enter()?;
-
     let v = match per::read_choice_index(r, 2)? {
-        0 => NamedMode::Fast(uper_read_91(r)?),
-        1 => NamedMode::Off(uper_read_92(r)?),
+        0 => NamedMode::Fast(r.below(uper_read_91)?),
+        1 => NamedMode::Off(r.below(uper_read_92)?),
         _ => return Err(wire::Error::decode("Expected the index of an alternative of the CHOICE.", r.position())),
     };
-
-    r.leave();
 
     Ok(v)
 }
